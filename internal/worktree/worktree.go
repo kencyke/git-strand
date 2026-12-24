@@ -18,7 +18,6 @@ import (
 	"strings"
 
 	"github.com/kencyke/git-drill/internal/git"
-	"github.com/kencyke/git-drill/internal/proc"
 )
 
 const (
@@ -224,7 +223,7 @@ func (l layout) ensureIgnored(ctx context.Context, g git.Git, name string, messa
 	if err == nil {
 		return nil
 	}
-	if !exitedWith(err, 1) {
+	if !git.ExitedWith(err, 1) {
 		return err
 	}
 
@@ -279,11 +278,4 @@ func currentWorkingTree(ctx context.Context, g git.Git) (string, error) {
 		return "", nil
 	}
 	return g.Output(ctx, "rev-parse", "--show-toplevel")
-}
-
-// exitedWith reports whether err is a program that ran and exited with code.
-// git uses 1 for an answer of "no" to commands that ask a question.
-func exitedWith(err error, code int) bool {
-	failed, ok := errors.AsType[*proc.Error](err)
-	return ok && failed.ExitCode == code
 }

@@ -7,6 +7,7 @@ import (
 
 	"github.com/urfave/cli/v3"
 
+	"github.com/kencyke/git-drill/internal/snapshot"
 	"github.com/kencyke/git-drill/internal/worktree"
 )
 
@@ -60,6 +61,9 @@ func report(err error, stderr io.Writer) int {
 			message += fmt.Sprintf("To go on: git -C %s submodule update --init --recursive\n", incomplete.Path)
 		}
 		message += fmt.Sprintf("To start again, first: git drill worktree remove %s\n", incomplete.Name)
+	}
+	if exists, ok := errors.AsType[*snapshot.ExistsError](err); ok {
+		message += fmt.Sprintf("To take the name again, first: git drill snapshot remove %s\n", exists.Name)
 	}
 	// The only exit code urfave/cli picks itself is 3, for "help <unknown topic>".
 	if coder, ok := errors.AsType[cli.ExitCoder](err); ok && coder.ExitCode() == libraryUnknownHelpTopic {

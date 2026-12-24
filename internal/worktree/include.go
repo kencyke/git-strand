@@ -57,7 +57,7 @@ func selectIgnored(ctx context.Context, g git.Git, source string) (ignoredFiles,
 	// Of those, the ones that git ignores.
 	input := strings.NewReader(strings.Join(matched, "\x00") + "\x00")
 	files.paths, err = top.WithStdin(input).OutputZ(ctx, "check-ignore", "--stdin", "-z")
-	if exitedWith(err, 1) {
+	if git.ExitedWith(err, 1) {
 		return files, nil // git ignores none of them
 	}
 	return files, err

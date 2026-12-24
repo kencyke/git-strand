@@ -1,0 +1,99 @@
+package cli
+
+import (
+	"context"
+	"errors"
+	"fmt"
+
+	"github.com/urfave/cli/v3"
+
+	"github.com/kencyke/git-drill/internal/snapshot"
+)
+
+const flagMessage = "message"
+
+func snapshotCommand() *cli.Command {
+	return &cli.Command{
+		Name:  "snapshot",
+		Usage: "record a working tree as a commit, without moving its branch",
+		Description: `"git commit" moves a branch, rewrites the index and runs hooks. "git drill snapshot create" records the working tree as it is, with the changes that are not committed and the files that are not tracked, as a commit that a ref of its own names. The branch, HEAD and the index stay as they are, so the work goes on while something else, such as a job on a cluster, runs on the commit.
+
+The ref of the snapshot <name> is refs/snapshots/<name>. Every worktree of the repository has it, so a snapshot made in one worktree is merged or picked in another:
+
+    git cherry-pick snapshots/<name>
+
+A snapshot is not moved once it is made. git does the rest: "git push <remote> refs/snapshots/<name>" publishes one, "git push <remote> --delete refs/snapshots/<name>" takes it back, and "git for-each-ref refs/snapshots" lists them.
+
+A name has parts separated by '/', which start with a letter or a digit and have only letters, digits, '.', '_' and '-'.`,
+		Commands: []*cli.Command{
+			snapshotCreateCommand(),
+			snapshotRemoveCommand(),
+		},
+	}
+}
+
+func snapshotCreateCommand() *cli.Command {
+	return &cli.Command{
+		Name:      "create",
+		Usage:     "make a commit of the working tree and a ref for it",
+		ArgsUsage: "<name>",
+		Description: `Makes a commit of the working tree on top of HEAD, and the ref refs/snapshots/<name> for it. The commit has what "git add --all" would add: the changes, staged or not, and the untracked files, but no file that git ignores. It is made in the user's name, as "git commit" makes one, and no hook runs. If the working tree has nothing that HEAD lacks, the snapshot is HEAD itself.
+
+The id of the commit is printed on standard output and everything else on standard error, which lists what the commit has that HEAD lacks:
+
+    commit=$(git drill snapshot create fix-login)
+
+Asked again for a snapshot that exists, the command prints the same commit if the working tree, HEAD and the message are the same. Otherwise it fails and leaves the snapshot as it is.
+
+A commit records a submodule as the commit that the submodule is at. So the command fails if a submodule has changes of its own, or is at a commit that is on none of its remotes. It also fails while a path is unmerged.`,
+		Flags: []cli.Flag{
+			&cli.StringFlag{Name: flagMessage, Aliases: []string{"m"}, Usage: "use `message` as the message of the commit instead of \"Snapshot <name>\""},
+		},
+		Action: func(ctx context.Context, cmd *cli.Command) error {
+			args := cmd.Args().Slice()
+			if len(args) == 0 {
+				return newUsageError(cmd, errors.New("missing <name>"))
+			}
+			if len(args) > 1 {
+				return newUsageError(cmd, fmt.Errorf("unexpected argument '%s'", args[1]))
+			}
+			if err := snapshot.CheckName(args[0]); err != nil {
+				return newUsageError(cmd, err)
+			}
+			o := snapshot.CreateOptions{Name: args[0], Message: cmd.String(flagMessage)}
+			commit, err := snapshot.Create(ctx, gitFrom(ctx), o, cmd.Root().ErrWriter)
+			if err != nil {
+				return err
+			}
+			_, err = fmt.Fprintln(cmd.Root().Writer, commit)
+			return err
+		},
+	}
+}
+
+func snapshotRemoveCommand() *cli.Command {
+	return &cli.Command{
+		Name:      "remove",
+		Usage:     "remove the refs of snapshots",
+		ArgsUsage: "<name>...",
+		Description: `Removes the ref refs/snapshots/<name> of each snapshot, and says on standard error which commit it was. If one of them does not exist, none is removed.
+
+The command does not look whether a snapshot was merged: one that was not is what an experiment that failed leaves behind. git prunes a commit that nothing names, but not at once. Until then the id brings the snapshot back:
+
+    git update-ref refs/snapshots/<name> <commit>
+
+A snapshot that was pushed stays on the remote until it is removed there as well.`,
+		Action: func(ctx context.Context, cmd *cli.Command) error {
+			args := cmd.Args().Slice()
+			if len(args) == 0 {
+				return newUsageError(cmd, errors.New("missing <name>"))
+			}
+			for _, name := range args {
+				if err := snapshot.CheckName(name); err != nil {
+					return newUsageError(cmd, err)
+				}
+			}
+			return snapshot.Remove(ctx, gitFrom(ctx), args, cmd.Root().ErrWriter)
+		},
+	}
+}

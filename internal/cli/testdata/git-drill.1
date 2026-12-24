@@ -5,6 +5,7 @@ git\-drill \- extra git commands
 .nf
 \fBgit drill\fR [<options>] <command> [<args>]
 \fBgit drill worktree\fR add|remove
+\fBgit drill snapshot\fR create|remove
 \fBgit drill man\fR
 \fBgit drill completion\fR bash|zsh|fish
 .fi
@@ -79,6 +80,55 @@ Ignored files do not count: they are removed with the worktree, as by "git workt
 .TP
 \fB\-f\fR, \fB\-\-force\fR
 Remove the worktree without looking for work that is lost with it.
+.SS "snapshot"
+Record a working tree as a commit, without moving its branch.
+.PP
+"git commit" moves a branch, rewrites the index and runs hooks. "git drill snapshot create" records the working tree as it is, with the changes that are not committed and the files that are not tracked, as a commit that a ref of its own names. The branch, HEAD and the index stay as they are, so the work goes on while something else, such as a job on a cluster, runs on the commit.
+.PP
+The ref of the snapshot <name> is refs/snapshots/<name>. Every worktree of the repository has it, so a snapshot made in one worktree is merged or picked in another:
+.PP
+.RS "4"
+.nf
+git cherry\-pick snapshots/<name>
+.fi
+.RE
+.PP
+A snapshot is not moved once it is made. git does the rest: "git push <remote> refs/snapshots/<name>" publishes one, "git push <remote> \-\-delete refs/snapshots/<name>" takes it back, and "git for\-each\-ref refs/snapshots" lists them.
+.PP
+A name has parts separated by '/', which start with a letter or a digit and have only letters, digits, '.', '_' and '\-'.
+.SS "snapshot create <name>"
+Make a commit of the working tree and a ref for it.
+.PP
+Makes a commit of the working tree on top of HEAD, and the ref refs/snapshots/<name> for it. The commit has what "git add \-\-all" would add: the changes, staged or not, and the untracked files, but no file that git ignores. It is made in the user's name, as "git commit" makes one, and no hook runs. If the working tree has nothing that HEAD lacks, the snapshot is HEAD itself.
+.PP
+The id of the commit is printed on standard output and everything else on standard error, which lists what the commit has that HEAD lacks:
+.PP
+.RS "4"
+.nf
+commit=$(git drill snapshot create fix\-login)
+.fi
+.RE
+.PP
+Asked again for a snapshot that exists, the command prints the same commit if the working tree, HEAD and the message are the same. Otherwise it fails and leaves the snapshot as it is.
+.PP
+A commit records a submodule as the commit that the submodule is at. So the command fails if a submodule has changes of its own, or is at a commit that is on none of its remotes. It also fails while a path is unmerged.
+.TP
+\fB\-m\fR \fI<message>\fR, \fB\-\-message\fR=\fI<message>\fR
+Use message as the message of the commit instead of "Snapshot <name>".
+.SS "snapshot remove <name>..."
+Remove the refs of snapshots.
+.PP
+Removes the ref refs/snapshots/<name> of each snapshot, and says on standard error which commit it was. If one of them does not exist, none is removed.
+.PP
+The command does not look whether a snapshot was merged: one that was not is what an experiment that failed leaves behind. git prunes a commit that nothing names, but not at once. Until then the id brings the snapshot back:
+.PP
+.RS "4"
+.nf
+git update\-ref refs/snapshots/<name> <commit>
+.fi
+.RE
+.PP
+A snapshot that was pushed stays on the remote until it is removed there as well.
 .SS "man"
 Print the manual page.
 .PP

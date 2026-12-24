@@ -63,6 +63,53 @@ config/secrets.json
 
 `remove` lists what would be lost and exits with status 3 if the worktree, or one of its submodules, has uncommitted changes or untracked files, if a submodule has commits that are on none of its remotes or has stashes, or if the worktree has commits on a detached HEAD that are on no branch, tag or remote. A submodule of a worktree has a repository of its own, which goes with the worktree. `--force` removes the worktree all the same. Ignored files do not count.
 
+### `git drill snapshot`
+
+`git commit` moves a branch, rewrites the index and runs hooks. `git drill snapshot create` records a working tree as it is, with the changes that are not committed and the files that are not tracked, as a commit that a ref of its own names. The branch, `HEAD` and the index stay as they are, so the work goes on while something else, such as a job on a cluster, runs on the commit.
+
+```sh
+commit=$(git drill snapshot create fix-login)   # refs/snapshots/fix-login
+git drill snapshot remove fix-login
+```
+
+| Command | Does |
+|---|---|
+| `git drill snapshot create <name>` | makes a commit of the working tree on top of `HEAD`, with the message of `-m` or `Snapshot <name>`, and the ref `refs/snapshots/<name>` for it |
+| `git drill snapshot remove <name>...` | removes the refs and says which commits they were |
+
+The commit has what `git add --all` would add: the changes, staged or not, and the untracked files, but no file that git ignores. It is made in the user's name, as `git commit` makes one. If the working tree has nothing that `HEAD` lacks, the snapshot is `HEAD` itself. `create` prints the id of the commit on standard output and everything else on standard error, which lists what the commit has that `HEAD` lacks.
+
+A snapshot is not moved once it is made, so its name can stand for what a job ran on. Asked again for a snapshot that exists, `create` prints the same commit if the working tree, `HEAD` and the message are the same, and fails otherwise.
+
+Every worktree of the repository has the ref, and git does the rest:
+
+| To | Run |
+|---|---|
+| publish a snapshot | `git push origin refs/snapshots/<name>` |
+| take it into a branch | `git cherry-pick snapshots/<name>`, or `git merge snapshots/<name>` to take the commits below it as well |
+| make it the commit of the branch it was made on | `git reset snapshots/<name>` in that working tree, while nothing has changed there since |
+| remove it from the remote | `git push origin --delete refs/snapshots/<name>` |
+| list the snapshots | `git for-each-ref refs/snapshots` |
+
+For several agents that work at once, each in a worktree of its own:
+
+```sh
+cd "$(git drill worktree add exp-a)"
+# ... edit ...
+commit=$(git drill snapshot create exp-a)
+git push origin refs/snapshots/exp-a          # a job fetches $commit
+
+# In the main working tree, if the job did well:
+git cherry-pick snapshots/exp-a
+git drill snapshot remove exp-a
+git push origin --delete refs/snapshots/exp-a
+git drill worktree remove --force exp-a       # there, the changes were never committed
+```
+
+A commit records a submodule as the commit that the submodule is at. So `create` fails if a submodule has changes of its own or is at a commit that is on none of its remotes, as it does while a path is unmerged.
+
+`remove` does not look whether a snapshot was merged: one that was not is what an experiment that failed leaves behind. git prunes a commit that nothing names, but not at once, and until then `git update-ref refs/snapshots/<name> <commit>` brings the snapshot back.
+
 ## Help
 
 | Command | Shows |
@@ -94,6 +141,7 @@ The devcontainer has everything needed: Go, git and golangci-lint.
 | `main.go` | the entry point |
 | `internal/cli` | the command line: one file per command, which only reads flags and arguments |
 | `internal/worktree` | what `git drill worktree` does |
+| `internal/snapshot` | what `git drill snapshot` does |
 | `internal/git` | running git and splitting its machine-readable output |
 | `internal/proc` | starting processes; the only package that imports `os/exec` |
 | `internal/manpage` | rendering the manual page from the command definitions |

@@ -11,6 +11,7 @@ package git
 
 import (
 	"context"
+	"errors"
 	"io"
 	"slices"
 	"strings"
@@ -116,6 +117,13 @@ func (g Git) OutputZ(ctx context.Context, args ...string) ([]string, error) {
 // output is for the user to read, such as push or worktree add.
 func (g Git) Run(ctx context.Context, args ...string) error {
 	return g.runner.Run(ctx, g.command(args))
+}
+
+// ExitedWith reports whether err is a program that ran and exited with code.
+// git uses 1 for an answer of "no" to commands that ask a question.
+func ExitedWith(err error, code int) bool {
+	failed, ok := errors.AsType[*proc.Error](err)
+	return ok && failed.ExitCode == code
 }
 
 func (g Git) command(args []string) proc.Command {
