@@ -33,8 +33,6 @@ go.work.sum
 # .idea/
 # .vscode/
 
-reference_codes/
-
 # Build outputs
 /build/
 /dist/
