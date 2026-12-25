@@ -11,10 +11,11 @@ mkdir share/man/man1
 cp stdout share/man/man1/git-drill.1
 env MANPATH=$WORK/share/man
 env MANPAGER=cat
-env MANWIDTH=80
+# Wide enough for the first line of NAME: man pads a line that it has to break.
+env MANWIDTH=120
 
 exec git drill --help
-stdout 'git-drill - extra git commands'
+stdout 'git-drill - git commands for coding agent sessions that work in parallel$'
 stdout 'git drill completion bash\|zsh\|fish'
 
 ! exec git drill man extra

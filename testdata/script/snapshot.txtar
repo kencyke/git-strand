@@ -47,7 +47,7 @@ cp $WORK/newer.txt app.txt
 stderr '^git-drill: the snapshot ''topic'' exists and is another commit, [0-9a-f]+; a snapshot is not moved$'
 stderr '^To take the name again, first: git drill snapshot remove topic$'
 
-# git publishes it: a job fetches the commit from there.
+# git publishes it: an experiment that runs elsewhere fetches the commit from there.
 exec git push --quiet origin refs/snapshots/topic
 exec git -C $WORK/remote.git rev-parse refs/snapshots/topic
 cmp stdout $WORK/commit

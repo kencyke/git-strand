@@ -36,7 +36,8 @@ PATH="${prefix}/bin:${PATH}"
 export PATH
 git drill --version
 # git answers --help with "man git-drill"; man finds the page next to the binary's prefix.
-MANPAGER='cat' git drill --help | grep -F 'git-drill - extra git commands'
+# The width leaves room for the line: man pads a line that it has to break.
+MANWIDTH=120 MANPAGER='cat' git drill --help | grep -F 'git-drill - git commands for coding agent sessions that work in parallel'
 # The page names the same version as the binary.
 version="$(git drill --version | cut -d ' ' -f 3)"
 # The first line of the page is its title; roff writes a hyphen as "\-".

@@ -1,4 +1,5 @@
-// Command git-drill adds subcommands to git. Put it on PATH and git runs it as "git drill".
+// Command git-drill adds subcommands to git for coding agent sessions that
+// work in parallel. Put it on PATH and git runs it as "git drill".
 package main
 
 import (

@@ -49,9 +49,9 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 func New(o Options) *cli.Command {
 	return &cli.Command{
 		Name:      rootName,
-		Usage:     "extra git commands",
+		Usage:     "git commands for coding agent sessions that work in parallel",
 		UsageText: "git drill [global options] <command> [command options] [arguments]",
-		Description: `Run a command as "git drill <command>".
+		Description: `The commands are for multiple sessions of a coding agent that work in one repository at once, each in a worktree of its own. Run a command as "git drill <command>".
 
 "git drill -h" prints a summary of the commands and "git drill <command> -h" the options of one command. "git drill --help" opens the manual page.`,
 		Version: o.Version,
