@@ -47,7 +47,7 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 // Command and flag definitions must not vary by operating system: the man page
 // shipped in every release archive is generated once, on the build host.
 func New(o Options) *cli.Command {
-	return &cli.Command{
+	root := &cli.Command{
 		Name:      rootName,
 		Usage:     "git commands for coding agent sessions that work in parallel",
 		UsageText: "git drill [global options] <command> [command options] [arguments]",
@@ -81,6 +81,22 @@ func New(o Options) *cli.Command {
 			}
 			return context.WithValue(ctx, gitKey{}, git.New(runner)), nil
 		},
+	}
+	withoutHelpCommand(root)
+	return root
+}
+
+// withoutHelpCommand keeps the library from adding its "help" command, and
+// the alias "h", to the commands below cmd that have no commands of their
+// own. There the first argument is the user's: "git drill snapshot create h"
+// makes the snapshot h. Help for these commands is "-h".
+func withoutHelpCommand(cmd *cli.Command) {
+	if len(cmd.Commands) == 0 {
+		cmd.HideHelpCommand = true
+		return
+	}
+	for _, sub := range cmd.Commands {
+		withoutHelpCommand(sub)
 	}
 }
 

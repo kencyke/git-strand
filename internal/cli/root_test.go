@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -122,5 +123,50 @@ func TestGitFailureIsReportedOnce(t *testing.T) {
 	}
 	if !strings.HasPrefix(stderr, "git-drill: `git rev-parse --show-toplevel` exited with 128: ") || strings.Count(stderr, "\n") != 1 {
 		t.Errorf("stderr = %q, want one line naming the failed git command", stderr)
+	}
+}
+
+// The library gives every command a "help" command with the alias "h". Where
+// a command takes a name, the first argument is the user's.
+func TestHelpIsANameLikeAnyOther(t *testing.T) {
+	for _, name := range []string{"help", "h"} {
+		t.Run(name, func(t *testing.T) {
+			repo := gittest.NewRepo(t)
+			repo.WriteFile(".gitignore", ".worktrees\n")
+			head := repo.Commit("first")
+			t.Chdir(repo.Dir)
+
+			stdout, stderr, code := run(t, "snapshot", "create", name)
+			if code != exitOK || stdout != head+"\n" {
+				t.Errorf("snapshot create: exit code = %d, stdout = %q, stderr = %q, want the commit %q alone", code, stdout, stderr, head)
+			}
+			if got := repo.Git("rev-parse", "refs/snapshots/"+name); got != head {
+				t.Errorf("refs/snapshots/%s = %q, want %q", name, got, head)
+			}
+
+			path := filepath.Join(repo.Dir, ".worktrees", name)
+			stdout, stderr, code = run(t, "worktree", "add", name)
+			if code != exitOK || stdout != path+"\n" {
+				t.Errorf("worktree add: exit code = %d, stdout = %q, stderr = %q, want the path %q alone", code, stdout, stderr, path)
+			}
+
+			if stdout, stderr, code = run(t, "worktree", "remove", name); code != exitOK || stdout != "" {
+				t.Errorf("worktree remove: exit code = %d, stdout = %q, stderr = %q", code, stdout, stderr)
+			}
+			if stdout, stderr, code = run(t, "snapshot", "remove", name); code != exitOK || stdout != "" {
+				t.Errorf("snapshot remove: exit code = %d, stdout = %q, stderr = %q", code, stdout, stderr)
+			}
+		})
+	}
+}
+
+// A command that takes no arguments does not take "help" either.
+func TestHelpIsNoArgumentOfACommandWithoutCommands(t *testing.T) {
+	for _, args := range [][]string{{"man", "help"}, {"completion", "bash", "h"}} {
+		stdout, stderr, code := run(t, args...)
+		want := "git-drill: unexpected argument '" + args[len(args)-1] + "'\n"
+		if code != exitUsage || stdout != "" || !strings.HasPrefix(stderr, want) {
+			t.Errorf("%q: exit code = %d, stdout = %q, stderr = %q, want a usage error that starts with %q", args, code, stdout, stderr, want)
+		}
 	}
 }

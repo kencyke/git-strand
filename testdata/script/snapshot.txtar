@@ -79,6 +79,12 @@ exec git for-each-ref refs/snapshots
 ! exec git drill snapshot remove topic
 stderr '^git-drill: there is no snapshot ''topic'': the repository has no refs/snapshots/topic$'
 
+# "help" and "h" are names like any other; help is -h.
+exec git drill snapshot create h
+stdout '^[0-9a-f]+$'
+exec git drill snapshot remove h
+stderr '^Removed refs/snapshots/h '
+
 # A name is not a ref.
 ! exec git drill snapshot remove ../heads/main
 stderr '^git-drill: invalid snapshot name ''\.\./heads/main'': '

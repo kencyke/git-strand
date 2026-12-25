@@ -40,6 +40,8 @@ fish:
 	})
 	for _, shell := range cmd.Commands {
 		shell.Usage = "print the completion script for " + shell.Name
+		// The library makes these commands after New has run.
+		withoutHelpCommand(shell)
 		switch shell.Name {
 		case "bash":
 			shell.Action = printScript(completion.Bash)
