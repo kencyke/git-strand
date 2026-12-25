@@ -23,7 +23,8 @@ man/man1/git-drill.1
 LIST
 for archive in "${dist}"/git-drill_*.tar.gz; do
     echo "${archive##*/}"
-    tar -tzf "${archive}" | grep -v '/$' | sort >"${work}/got"
+    # The list above is in the order of the C locale, whatever the user's is.
+    tar -tzf "${archive}" | grep -v '/$' | LC_ALL=C sort >"${work}/got"
     diff "${work}/want" "${work}/got"
 done
 
