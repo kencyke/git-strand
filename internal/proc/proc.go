@@ -144,7 +144,7 @@ func traceLine(c Command) string {
 	b.WriteString("+ ")
 	for _, entry := range c.Env {
 		name, value, _ := strings.Cut(entry, "=")
-		b.WriteString(name + "=" + quote(value) + " ")
+		b.WriteString(name + "=" + Quote(value) + " ")
 	}
 	b.WriteString(commandLine(c.Name, c.Args))
 	if c.Dir != "" {
@@ -155,15 +155,15 @@ func traceLine(c Command) string {
 
 func commandLine(name string, args []string) string {
 	words := make([]string, 0, 1+len(args))
-	words = append(words, quote(name))
+	words = append(words, Quote(name))
 	for _, arg := range args {
-		words = append(words, quote(arg))
+		words = append(words, Quote(arg))
 	}
 	return strings.Join(words, " ")
 }
 
-// quote renders a word so that pasting it into a POSIX shell gives the same word.
-func quote(word string) string {
+// Quote renders a word so that pasting it into a POSIX shell gives the same word.
+func Quote(word string) string {
 	const safe = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789%+,-./:=@_^"
 	if word != "" && strings.Trim(word, safe) == "" {
 		return word

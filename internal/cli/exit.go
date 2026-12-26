@@ -7,6 +7,7 @@ import (
 
 	"github.com/urfave/cli/v3"
 
+	"github.com/kencyke/git-drill/internal/proc"
 	"github.com/kencyke/git-drill/internal/snapshot"
 	"github.com/kencyke/git-drill/internal/worktree"
 )
@@ -58,9 +59,11 @@ func report(err error, stderr io.Writer) int {
 	}
 	if incomplete, ok := errors.AsType[*worktree.IncompleteError](err); ok {
 		if incomplete.SubmodulesPending {
-			message += fmt.Sprintf("To go on: git -C %s submodule update --init --recursive\n", incomplete.Path)
+			message += fmt.Sprintf("To go on: git -C %s submodule update --init --recursive\n", proc.Quote(incomplete.Path))
 		}
-		message += fmt.Sprintf("To start again, first: git drill worktree remove %s\n", incomplete.Name)
+		// With --force: a submodule that git cloned and could not check out
+		// looks to "remove" like one whose every file was deleted.
+		message += fmt.Sprintf("To start again, first: git drill worktree remove --force %s\n", incomplete.Name)
 	}
 	if exists, ok := errors.AsType[*snapshot.ExistsError](err); ok {
 		message += fmt.Sprintf("To take the name again, first: git drill snapshot remove %s\n", exists.Name)

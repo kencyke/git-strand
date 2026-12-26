@@ -140,6 +140,25 @@ func TestWorktreeRemoveSaysWhereTheCommitsAre(t *testing.T) {
 	check(gitDir)
 }
 
+// A shell must take the path as it is in the command of the message.
+func TestWorktreeAddQuotesThePathForAShell(t *testing.T) {
+	repo := gittest.NewRepo(t)
+	upstream := gittest.InitRepo(t)
+	upstream.Commit("on main")
+	repo.AddSubmodule(upstream, "vendor/lib")
+	repo.Git("config", "drill.worktreeDir", "my worktrees")
+	t.Chdir(repo.Dir)
+	if err := os.RemoveAll(upstream.Dir); err != nil {
+		t.Fatal(err)
+	}
+
+	_, stderr, _ := run(t, "worktree", "add", "topic")
+
+	if want := "\nTo go on: git -C '" + filepath.Join(repo.Dir, "my worktrees", "topic") + "' submodule update --init --recursive\n"; !strings.Contains(stderr, want) {
+		t.Errorf("stderr = %q, want it to contain %q", stderr, want)
+	}
+}
+
 func TestWorktreeAddSaysHowToGoOnAfterAFailure(t *testing.T) {
 	repo := gittest.NewRepo(t)
 	sub := gittest.InitRepo(t)
@@ -159,11 +178,39 @@ func TestWorktreeAddSaysHowToGoOnAfterAFailure(t *testing.T) {
 	for _, want := range []string{
 		"git-drill: the worktree " + path + " is incomplete: `git submodule update --init --recursive` in " + path + " exited with ",
 		"\nTo go on: git -C " + path + " submodule update --init --recursive\n",
-		"\nTo start again, first: git drill worktree remove topic\n",
+		"\nTo start again, first: git drill worktree remove --force topic\n",
 	} {
 		if !strings.Contains(stderr, want) {
 			t.Errorf("stderr = %q, want it to contain %q", stderr, want)
 		}
+	}
+}
+
+// git clones a submodule before it finds that the commit is missing, and
+// leaves the clone without a checkout. "remove" takes that for deleted files,
+// so the message names --force.
+func TestWorktreeAddSaysHowToStartAgainAfterASubmoduleWasCloned(t *testing.T) {
+	repo := gittest.NewRepo(t)
+	upstream := gittest.InitRepo(t)
+	upstream.WriteFile("lib.txt", "lib")
+	upstream.Commit("on main")
+	repo.AddSubmodule(upstream, "vendor/lib")
+	repo.Git("switch", "--quiet", "-c", "lost")
+	repo.Git("update-index", "--cacheinfo", "160000,"+strings.Repeat("1", 40)+",vendor/lib")
+	repo.Git("commit", "--quiet", "-m", "record a commit that nobody has")
+	repo.Git("switch", "--quiet", "main")
+	t.Chdir(repo.Dir)
+
+	_, stderr, code := run(t, "worktree", "add", "lost")
+
+	if want := "\nTo start again, first: git drill worktree remove --force lost\n"; code != exitFailure || !strings.Contains(stderr, want) {
+		t.Fatalf("add: exit code = %d, stderr = %q, want a failure that says %q", code, stderr, want)
+	}
+	if _, stderr, code := run(t, "worktree", "remove", "lost"); code != exitUnsaved || !strings.Contains(stderr, "  D  vendor/lib/lib.txt\n") {
+		t.Errorf("remove: exit code = %d, stderr = %q, want it to take the clone for deleted files", code, stderr)
+	}
+	if _, stderr, code := run(t, "worktree", "remove", "--force", "lost"); code != exitOK {
+		t.Errorf("remove --force: exit code = %d, stderr = %q", code, stderr)
 	}
 }
 
