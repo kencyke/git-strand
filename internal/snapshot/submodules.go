@@ -23,6 +23,48 @@ type gitlink struct {
 	commit string
 }
 
+// addSubmodules puts each submodule of the working tree at top that is checked
+// out into the index as the commit it is at. "git add" passes over one that has
+// "ignore = all" in .gitmodules, and "git update-index" does not look there.
+func addSubmodules(ctx context.Context, g git.Git, top string) error {
+	entries, err := g.OutputZ(ctx, "ls-files", "--stage", "-z")
+	if err != nil {
+		return err
+	}
+	var paths strings.Builder
+	for _, entry := range entries {
+		// "<mode> <object> <stage>\t<path>"
+		meta, path, _ := strings.Cut(entry, "\t")
+		if !strings.HasPrefix(meta, gitlinkMode+" ") {
+			continue
+		}
+		if is, err := isCheckedOut(submoduleDir(top, path)); err != nil {
+			return err
+		} else if is {
+			paths.WriteString(path + "\x00")
+		}
+	}
+	if paths.Len() == 0 {
+		return nil
+	}
+	_, err = g.WithStdin(strings.NewReader(paths.String())).Output(ctx, "update-index", "-z", "--stdin")
+	return err
+}
+
+// submoduleDir returns the directory of the submodule at path, as git writes
+// it, in the working tree at top.
+func submoduleDir(top, path string) string { return filepath.Join(top, filepath.FromSlash(path)) }
+
+// isCheckedOut reports whether the submodule at dir has a .git of its own.
+// Without one, git there would answer for the repository around it.
+func isCheckedOut(dir string) (bool, error) {
+	_, err := os.Lstat(filepath.Join(dir, ".git"))
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
 // checkSubmodules reports what of the working tree at top the tree cannot
 // carry. A tree records a submodule only as the commit it is at: changes in
 // the submodule are left out, and so are the files of a repository that
@@ -49,12 +91,11 @@ func checkSubmodules(ctx context.Context, g git.Git, top, tree, head string) (wa
 		if !slices.Contains(declared, link.path) {
 			return nil, fmt.Errorf("%s is a git repository that .gitmodules does not declare, so nothing says where to fetch it from. Remove it, have git ignore it, or add it as a submodule", link.path)
 		}
-		dir := filepath.Join(top, filepath.FromSlash(link.path))
-		// Without a .git of its own, git there would answer for the repository around it.
-		if _, err := os.Lstat(filepath.Join(dir, ".git")); errors.Is(err, fs.ErrNotExist) {
-			continue
-		} else if err != nil {
+		dir := submoduleDir(top, link.path)
+		if is, err := isCheckedOut(dir); err != nil {
 			return nil, err
+		} else if !is {
+			continue
 		}
 		sub, err := g.InOtherRepo(ctx, dir)
 		if err != nil {

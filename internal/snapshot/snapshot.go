@@ -157,7 +157,7 @@ func Create(ctx context.Context, g git.Git, o CreateOptions, messages io.Writer)
 		return "", err
 	}
 
-	tree, err := writeTree(ctx, g)
+	tree, err := writeTree(ctx, g, top)
 	if err != nil {
 		return "", err
 	}
@@ -218,12 +218,14 @@ func Create(ctx context.Context, g git.Git, o CreateOptions, messages io.Writer)
 }
 
 // writeTree returns the tree that "git add --all" followed by "git
-// write-tree" would write, and leaves the index as it is.
+// write-tree" would write for the working tree at top, which g runs in, and
+// leaves the index as it is. Unlike "git add", it also takes the submodules
+// that .gitmodules has git ignore.
 //
 // A file whose index entry is marked assume-unchanged or skip-worktree goes
 // in as the index records it: the index git works on starts as a copy of the
 // real one.
-func writeTree(ctx context.Context, g git.Git) (string, error) {
+func writeTree(ctx context.Context, g git.Git, top string) (string, error) {
 	unmerged, err := g.OutputZ(ctx, "ls-files", "--unmerged", "-z")
 	if err != nil {
 		return "", err
@@ -246,11 +248,14 @@ func writeTree(ctx context.Context, g git.Git) (string, error) {
 	if err := copyIndex(index, scratchIndex); err != nil {
 		return "", err
 	}
-	// Only these two commands see the copy.
+	// Only the commands from here on see the copy.
 	g = g.WithEnv("GIT_INDEX_FILE=" + scratchIndex)
 	// A repository inside the working tree is added as a commit, with a hint
 	// about submodules. checkSubmodules says what to do about one.
 	if _, err := g.Output(ctx, "-c", "advice.addEmbeddedRepo=false", "add", "--all"); err != nil {
+		return "", err
+	}
+	if err := addSubmodules(ctx, g, top); err != nil {
 		return "", err
 	}
 	return g.Output(ctx, "write-tree")

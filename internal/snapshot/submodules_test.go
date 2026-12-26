@@ -56,6 +56,39 @@ func unpublished(commit string) string {
 	return "Warning: the submodule vendor/sub is at " + commit + ", which none of its remote-tracking branches reaches.\n"
 }
 
+// "git add --all" passes over a submodule that is set to be ignored.
+func TestCreateRecordsASubmoduleThatGitIsToldToIgnore(t *testing.T) {
+	for name, ignore := range map[string]func(repo gittest.Repo){
+		"in .gitmodules": func(repo gittest.Repo) {
+			repo.Git("config", "--file", ".gitmodules", "submodule.vendor/sub.ignore", "all")
+			repo.Git("commit", "--quiet", "-m", "ignore", ".gitmodules")
+		},
+		"in the configuration": func(repo gittest.Repo) {
+			repo.Git("config", "submodule.vendor/sub.ignore", "all")
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			repo, _ := repoWithSubmodule(t)
+			ignore(repo)
+			inSubmodule(t, repo, "commit", "--quiet", "--allow-empty", "-m", "local")
+			local := inSubmodule(t, repo, "rev-parse", "HEAD")
+			index := repo.Git("ls-files", "--stage")
+
+			commit, messages := create(t, repo.Dir, snapshot.CreateOptions{Name: "exp"})
+
+			if got, want := repo.Git("ls-tree", commit, "vendor/sub"), "160000 commit "+local+"\tvendor/sub"; got != want {
+				t.Errorf("vendor/sub in the snapshot = %q, want %q", got, want)
+			}
+			if want := "\n  A\ta.txt\n  M\tvendor/sub\n" + unpublished(local); !strings.HasSuffix(messages, want) {
+				t.Errorf("messages = %q, want them to end with %q", messages, want)
+			}
+			if got := repo.Git("ls-files", "--stage"); got != index {
+				t.Errorf("index = %q, want it as it was, %q", got, index)
+			}
+		})
+	}
+}
+
 // A snapshot can stay where it is made, so that a commit that no remote has is
 // no error. But "git push --recurse-submodules=check" does not always see it.
 // No remote is there to answer here.
