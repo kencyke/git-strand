@@ -434,6 +434,212 @@ func TestAddKeepsAWorktreeWhoseSubmodulesItCouldNotCheckOut(t *testing.T) {
 	}
 }
 
+// refsOfSubmodule returns the refs of the submodule at dir.
+func refsOfSubmodule(t *testing.T, dir string) string {
+	t.Helper()
+	refs, err := gitIn(dir).Output(t.Context(), "for-each-ref", "--format=%(refname)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return refs
+}
+
+// git clones the submodules of a new worktree from their remotes, which lack
+// a commit that was made here and not pushed. The main working tree has it.
+func TestAddTakesACommitOfASubmoduleFromTheMainWorkingTree(t *testing.T) {
+	tests := []struct {
+		name string
+		// work is done in the main working tree of repo, which has vendor/middle
+		// and its submodule deps/leaf checked out. It leaves a branch "local"
+		// and returns the subject of the commit that each submodule is at there.
+		work func(t *testing.T, repo gittest.Repo) map[string]string
+	}{
+		{
+			name: "commit that a branch of the submodule is at",
+			work: func(t *testing.T, repo gittest.Repo) map[string]string {
+				middle := filepath.Join(repo.Dir, "vendor", "middle")
+				run(t, middle, "switch", "--quiet", "-c", "kept")
+				run(t, middle, "commit", "--quiet", "--allow-empty", "-m", "local work")
+				// The tag stays where it is: only the commit is taken.
+				run(t, middle, "tag", "-m", "local tag", "local-tag")
+				return map[string]string{"vendor/middle": "local work", "vendor/middle/deps/leaf": "leaf"}
+			},
+		},
+		{
+			// No ref is at it, so that git hands it out by its id alone.
+			name: "commit below the one that the submodule is at",
+			work: func(t *testing.T, repo gittest.Repo) map[string]string {
+				middle := filepath.Join(repo.Dir, "vendor", "middle")
+				run(t, middle, "commit", "--quiet", "--allow-empty", "-m", "local work")
+				repo.Git("switch", "--quiet", "-c", "local")
+				repo.Commit("use the local work")
+				repo.Git("switch", "--quiet", "main")
+				run(t, middle, "commit", "--quiet", "--allow-empty", "-m", "more local work")
+				return map[string]string{"vendor/middle": "local work", "vendor/middle/deps/leaf": "leaf"}
+			},
+		},
+		{
+			name: "commits of a submodule and of its own submodule",
+			work: func(t *testing.T, repo gittest.Repo) map[string]string {
+				middle := filepath.Join(repo.Dir, "vendor", "middle")
+				run(t, filepath.Join(middle, "deps", "leaf"), "commit", "--quiet", "--allow-empty", "-m", "local in the leaf")
+				run(t, middle, "commit", "--quiet", "--all", "-m", "use the leaf")
+				return map[string]string{"vendor/middle": "use the leaf", "vendor/middle/deps/leaf": "local in the leaf"}
+			},
+		},
+		{
+			// git checks out a submodule that it has just cloned whatever
+			// update is configured, and rebases one that it finds cloned.
+			name: "commit of a submodule that is configured to be rebased",
+			work: func(t *testing.T, repo gittest.Repo) map[string]string {
+				repo.Git("config", "submodule.vendor/middle.update", "rebase")
+				run(t, filepath.Join(repo.Dir, "vendor", "middle"), "commit", "--quiet", "--allow-empty", "-m", "local work")
+				return map[string]string{"vendor/middle": "local work", "vendor/middle/deps/leaf": "leaf"}
+			},
+		},
+		{
+			// A client that asks with an older version of the protocol gets
+			// only what a ref is at.
+			name: "commit below a branch, with version 0 of the protocol configured",
+			work: func(t *testing.T, repo gittest.Repo) map[string]string {
+				t.Setenv("GIT_CONFIG_COUNT", "3")
+				t.Setenv("GIT_CONFIG_KEY_2", "protocol.version")
+				t.Setenv("GIT_CONFIG_VALUE_2", "0")
+				middle := filepath.Join(repo.Dir, "vendor", "middle")
+				run(t, middle, "commit", "--quiet", "--allow-empty", "-m", "local work")
+				repo.Git("switch", "--quiet", "-c", "local")
+				repo.Commit("use the local work")
+				repo.Git("switch", "--quiet", "main")
+				run(t, middle, "commit", "--quiet", "--allow-empty", "-m", "more local work")
+				return map[string]string{"vendor/middle": "local work", "vendor/middle/deps/leaf": "leaf"}
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			repo, plain := withSubmodules(t)
+			repo.Git("submodule", "--quiet", "update", "--init", "--recursive")
+			want := tt.work(t, repo)
+			if repo.Git("branch", "--list", "local") == "" {
+				repo.Git("switch", "--quiet", "-c", "local")
+				repo.Commit("use the local work")
+				repo.Git("switch", "--quiet", "main")
+			}
+			refs := refsOf(t, repo)
+
+			path, messages := add(t, repo.Dir, worktree.AddOptions{Name: "local"})
+
+			for submodule, subject := range want {
+				dir := filepath.Join(path, filepath.FromSlash(submodule))
+				got, err := gitIn(dir).Output(t.Context(), "log", "-1", "--format=%s")
+				if err != nil {
+					t.Fatal(err)
+				}
+				if got != subject {
+					t.Errorf("%s is at %q, want %q", submodule, got, subject)
+				}
+				// As a clone that git made, and nothing more: on no branch,
+				// with the branches where the remote has them.
+				if branch, _ := gitIn(dir).Output(t.Context(), "branch", "--show-current"); branch != "" {
+					t.Errorf("%s is on the branch %q, want it on none", submodule, branch)
+				}
+				if unpushed, err := gitIn(dir).UnpublishedTips(t.Context(), "--branches"); err != nil || len(unpushed) > 0 {
+					t.Errorf("branches of %s reach %q, %v, want only what the remote has", submodule, unpushed, err)
+				}
+				if got, want := refsOfSubmodule(t, dir), refsOfSubmodule(t, filepath.Join(plain, filepath.FromSlash(submodule))); got != want {
+					t.Errorf("refs of %s = %q, want those of a clone, %q", submodule, got, want)
+				}
+			}
+			if status, err := gitIn(path).Output(t.Context(), "status", "--porcelain"); err != nil || status != "" {
+				t.Errorf("status of the worktree = %q, %v, want it clean", status, err)
+			}
+			if !strings.Contains(messages, " of vendor/middle from the main working tree: git did not get it from the remote.\n") {
+				t.Errorf("messages = %q, want them to say that a commit of vendor/middle was taken", messages)
+			}
+			if got := refsOf(t, repo); got != refs {
+				t.Errorf("refs of the main working tree after Add:\n%s\nwant them as before:\n%s", got, refs)
+			}
+		})
+	}
+}
+
+// git does not hand out a commit from a repository whose work tree is gone,
+// as that of a submodule which the main working tree does not have checked
+// out. The checkout fails as it does without the main working tree.
+// HEAD comes from the working tree that the command runs in, and so does a
+// commit of a submodule that only that working tree has.
+func TestAddTakesACommitOfASubmoduleFromTheWorkingTreeItRunsIn(t *testing.T) {
+	repo, first := withSubmodules(t)
+	middle := filepath.Join(first, "vendor", "middle")
+	run(t, middle, "commit", "--quiet", "--allow-empty", "-m", "local work")
+	run(t, first, "commit", "--quiet", "--all", "-m", "use the local work")
+	before := refsOfSubmodule(t, middle)
+
+	second, messages := add(t, first, worktree.AddOptions{Name: "second"})
+
+	want := " of vendor/middle from the working tree " + first + ": git did not get it from the remote.\n"
+	if !strings.Contains(messages, want) {
+		t.Errorf("messages = %q, want them to contain %q", messages, want)
+	}
+	for submodule, want := range map[string]string{"vendor/middle": "local work", "vendor/middle/deps/leaf": "leaf"} {
+		subject, err := gitIn(filepath.Join(second, filepath.FromSlash(submodule))).Output(t.Context(), "log", "-1", "--format=%s")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if subject != want {
+			t.Errorf("%s is at %q, want %q", submodule, subject, want)
+		}
+	}
+	if after := refsOfSubmodule(t, middle); after != before {
+		t.Errorf("refs of vendor/middle where the command ran = %q, want them as before: %q", after, before)
+	}
+	if refs := refsOfSubmodule(t, filepath.Join(second, "vendor", "middle")); strings.Contains(refs, "refs/tags") || strings.Count(refs, "refs/heads/") != 1 {
+		t.Errorf("refs of vendor/middle in the new worktree = %q, want those of a clone alone", refs)
+	}
+	// The main working tree does not have the commit, and is not asked for it.
+	if _, err := gitIn(filepath.Join(repo.Dir, "vendor", "middle")).Output(t.Context(), "cat-file", "-e", "HEAD~0"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestAddLeavesASubmoduleThatTheMainWorkingTreeHasNotCheckedOut(t *testing.T) {
+	repo, _ := withSubmodules(t)
+	run(t, filepath.Join(repo.Dir, "vendor", "middle"), "commit", "--quiet", "--allow-empty", "-m", "local work")
+	repo.Git("switch", "--quiet", "-c", "local")
+	repo.Commit("use the local work")
+	repo.Git("switch", "--quiet", "main")
+	if err := os.RemoveAll(filepath.Join(repo.Dir, "vendor")); err != nil {
+		t.Fatal(err)
+	}
+
+	_, err := worktree.Add(t.Context(), gitIn(repo.Dir), worktree.AddOptions{Name: "local"}, io.Discard)
+
+	incomplete, ok := errors.AsType[*worktree.IncompleteError](err)
+	if !ok || !incomplete.SubmodulesPending {
+		t.Fatalf("error = %v, want an IncompleteError for the submodules", err)
+	}
+	// Another failure would be joined to it, on a line of its own.
+	if strings.Contains(err.Error(), "\n") {
+		t.Errorf("error = %v, want the failure of the checkout alone", err)
+	}
+}
+
+// A commit that nobody has is still what stops the checkout.
+func TestAddOfASubmoduleCommitThatTheMainWorkingTreeLacksToo(t *testing.T) {
+	repo, _ := withSubmodules(t)
+	repo.Git("switch", "--quiet", "-c", "lost")
+	repo.Git("update-index", "--cacheinfo", "160000,"+strings.Repeat("1", 40)+",vendor/middle")
+	repo.Git("commit", "--quiet", "-m", "record a commit that nobody has")
+	repo.Git("switch", "--quiet", "main")
+
+	_, err := worktree.Add(t.Context(), gitIn(repo.Dir), worktree.AddOptions{Name: "lost"}, io.Discard)
+
+	incomplete, ok := errors.AsType[*worktree.IncompleteError](err)
+	if !ok || !incomplete.SubmodulesPending {
+		t.Fatalf("error = %v, want an IncompleteError for the submodules", err)
+	}
+}
+
 // git lists the repository of a submodule, inside the one around it, as its
 // main worktree.
 func TestAddInASubmodule(t *testing.T) {
@@ -481,6 +687,32 @@ func TestAddInARepositoryThatDoesNotNameItsWorkingTree(t *testing.T) {
 		t.Errorf("path = %q, want %q", path, want)
 	}
 	if err := remove(t, main, worktree.RemoveOptions{Name: "topic"}); err != nil {
+		t.Fatalf("Remove: %v", err)
+	}
+	checkRemoved(t, path)
+}
+
+// The clone in the new worktree starts at a later commit than the shallow
+// submodule of the main working tree, and lacks what the commit was made on.
+func TestAddTakesACommitOfAShallowSubmoduleWithItsHistory(t *testing.T) {
+	repo := gittest.NewRepo(t)
+	upstream := gittest.InitRepo(t)
+	upstream.Commit("first")
+	upstream.Commit("second")
+	url := "file://" + upstream.Dir
+	repo.Git("submodule", "--quiet", "add", "--depth", "1", "--", url, "vendor/lib")
+	repo.Git("config", "--file", ".gitmodules", "submodule.vendor/lib.shallow", "true")
+	run(t, filepath.Join(repo.Dir, "vendor", "lib"), "commit", "--quiet", "--allow-empty", "-m", "local work")
+	repo.Commit("use the local work")
+	upstream.Commit("third")
+
+	path, _ := add(t, repo.Dir, worktree.AddOptions{Name: "topic"})
+
+	log, err := gitIn(filepath.Join(path, "vendor", "lib")).Output(t.Context(), "log", "--format=%s")
+	if want := "local work\nsecond"; err != nil || log != want {
+		t.Errorf("history of the submodule = %q, %v, want %q", log, err, want)
+	}
+	if err := remove(t, repo.Dir, worktree.RemoveOptions{Name: "topic"}); err != nil {
 		t.Fatalf("Remove: %v", err)
 	}
 	checkRemoved(t, path)

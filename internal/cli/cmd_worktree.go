@@ -42,6 +42,8 @@ func worktreeAddCommand() *cli.Command {
 
 It then copies ignored files from the working tree the command is run in, and checks out the submodules, recursively. To take the files and HEAD from another working tree, run the command there with "git -C <directory> drill worktree add".
 
+git clones each submodule from its remote. A commit that it does not get from there, as one that was made here and is not pushed, is taken from the submodule of the working tree the command is run in, or else of the main working tree, if it is checked out there and has the commit. The command says so on standard error. Nothing but the commit is taken, and no ref is made for it: the new worktree has repositories of its own for its submodules, as before.
+
 The files copied are those that match a pattern in the .worktreeinclude file at the top of that working tree and that git ignores. The file has the syntax of .gitignore and git does the matching, so a tracked file is never copied. A file that the new worktree already has is left as it is. Without a .worktreeinclude nothing is copied.
 
 The path of the new worktree is printed on standard output and everything else on standard error:
@@ -100,7 +102,7 @@ git removes a worktree that has submodules only with --force, which also turns o
 
 Otherwise it lists what it found, removes nothing and exits with status 3. With --force it does not look, and removes the worktree at once.
 
-The commits of a submodule are those that its HEAD, an entry of its stash or a ref other than a tag reaches. One is safe once a remote-tracking branch of the submodule reaches it, or HEAD or a ref of the same submodule in the main working tree. No remote is asked. So push it, or fetch it into the main working tree:
+The commits of a submodule are those that its HEAD, an entry of its stash or a ref other than a tag reaches. One is safe once a remote-tracking branch of the submodule reaches it, or HEAD or a ref of the same submodule in the main working tree. No remote is asked. So push it, or fetch it into the main working tree, from where "git drill worktree add" also takes it for a new worktree:
 
     git -C <submodule> fetch <worktree>/<submodule> <commit>:refs/heads/<branch>
 

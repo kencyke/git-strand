@@ -97,6 +97,17 @@ exec git switch --quiet main
 exec git submodule --quiet update
 mv $WORK/lib.gone $WORK/lib
 
+# The remote does not have that commit. A new worktree for the branch takes it
+# from the main working tree.
+exec git drill worktree add local
+stderr '^Took commit [0-9a-f]+ of vendor/lib from the main working tree: git did not get it from the remote\.$'
+exec git -C .worktrees/local/vendor/lib log -1 --format=%s
+stdout '^local work$'
+exec git -C .worktrees/local status --porcelain
+! stdout .
+exec git drill worktree remove local
+! exists .worktrees/local
+
 # Commits of the worktree itself that no ref reaches keep the worktree as
 # well, until they have a branch.
 exec git drill worktree add review main --detach
@@ -127,6 +138,59 @@ cmp stdout $WORK/snapshot-lib
 exec git show snapshots/plain:note.txt
 stdout '^not committed$'
 cd $WORK/app
+
+# A snapshot that is taken into a branch. Once the branch of the worktree is
+# the snapshot, the worktree has no changes and goes without --force, which
+# would not look: a commit of a submodule that only the worktree has, and that
+# the branch records now, still keeps it.
+exec git drill worktree add exp-a
+cp $WORK/note.txt .worktrees/exp-a/note.txt
+exec git -C .worktrees/exp-a/vendor/lib commit --quiet --allow-empty -m 'tried in exp-a'
+cd .worktrees/exp-a
+exec git drill snapshot create exp-a
+exec git reset --quiet snapshots/exp-a
+exec git status --porcelain
+! stdout .
+cd $WORK/app
+exec git cherry-pick snapshots/exp-a
+exec git drill snapshot remove exp-a
+exec sh -c 'git drill worktree remove exp-a; test $? -eq 3'
+stderr '^  commit [0-9a-f]+ in vendor/lib, which only this worktree has: tried in exp-a$'
+! stderr note\.txt
+exists .worktrees/exp-a/note.txt
+exec sh -c 'git -C vendor/lib fetch --quiet "$PWD/.worktrees/exp-a/vendor/lib" "$(git -C .worktrees/exp-a/vendor/lib rev-parse HEAD):refs/heads/exp-a"'
+exec git drill worktree remove exp-a
+! stderr .
+! exists .worktrees/exp-a
+
+# A worktree made from another one has HEAD from there, and takes a commit of
+# a submodule that only that one has from there as well.
+exec git drill worktree add first
+exec git -C .worktrees/first/vendor/lib commit --quiet --allow-empty -m 'first work'
+exec git -C .worktrees/first commit --quiet --all -m 'use the first work'
+cd .worktrees/first
+exec git drill worktree add next
+stderr '^Took commit [0-9a-f]+ of vendor/lib from the working tree .*/app/\.worktrees/first: git did not get it from the remote\.$'
+cd $WORK/app
+exec git -C .worktrees/next/vendor/lib log -1 --format=%s
+stdout '^first work$'
+exec git drill worktree remove --force next
+
+# git keeps the repository of a submodule that is not checked out any more,
+# and removes it with the worktree. Nothing in the working tree tells of the
+# commits that it alone has, and they keep the worktree all the same, until
+# the repository of the main working tree has them.
+exec git -C .worktrees/first submodule --quiet deinit --force vendor/lib
+exec git -C .worktrees/first status --porcelain
+! stdout .
+exec sh -c 'git drill worktree remove first; test $? -eq 3'
+stderr '^  commit [0-9a-f]+ in .*/app/\.git/worktrees/first/modules/vendor/lib, which only this worktree has: first work$'
+exists .worktrees/first
+exec sh -c 'dir=$PWD/.git/worktrees/first/modules/vendor/lib && git --git-dir="$dir" --work-tree="$dir" push --quiet "$PWD/.git/modules/vendor/lib" HEAD:refs/heads/first-work'
+exec git drill worktree remove first
+! exists .worktrees/first
+exec git -C vendor/lib log -1 --format=%s first-work
+stdout '^first work$'
 
 # A worktree whose directory was deleted by hand goes as with git.
 exec git drill worktree add deleted

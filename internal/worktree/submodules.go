@@ -3,6 +3,8 @@ package worktree
 import (
 	"context"
 	"errors"
+	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -17,6 +19,9 @@ import (
 // remote-tracking branches. git does not record where a tag came from, and a
 // clone has all those of the remote.
 var submoduleRevisions = []string{"--exclude=refs/tags/*", "--exclude=refs/remotes/*", "--all"}
+
+// gitlinkMode is the mode of a submodule in a tree.
+const gitlinkMode = "160000"
 
 // gitDirs are the directories that git keeps a worktree in.
 type gitDirs struct {
@@ -47,15 +52,22 @@ func resolved(path string) string {
 // a submodule of the worktree, goes: the one that the main working tree has
 // for the same submodule. It is empty if there is none.
 func (d gitDirs) counterpartOf(gitDir string) (string, error) {
+	return d.sameIn(d.common, gitDir)
+}
+
+// sameIn returns the repository that another working tree, which git keeps in
+// other, has for the submodule whose repository here is at gitDir. It is
+// empty if there is none.
+func (d gitDirs) sameIn(other, gitDir string) (string, error) {
 	// git has the repository of a submodule in "modules" of the one around
 	// it, for a worktree as for the main working tree.
 	rel, err := filepath.Rel(d.top, gitDir)
 	if err != nil || !filepath.IsLocal(rel) || !strings.HasPrefix(filepath.ToSlash(rel), "modules/") {
 		return "", nil
 	}
-	counterpart := filepath.Join(d.common, rel)
+	counterpart := filepath.Join(other, rel)
 	// Every repository has a HEAD. A directory without one only has others
-	// below it: "modules/vendor" if the main working tree has a submodule
+	// below it: "modules/vendor" if the other working tree has a submodule
 	// with the name vendor/lib, and this one has the name vendor.
 	if _, err := os.Stat(filepath.Join(counterpart, "HEAD")); errors.Is(err, fs.ErrNotExist) {
 		return "", nil
@@ -63,6 +75,180 @@ func (d gitDirs) counterpartOf(gitDir string) (string, error) {
 		return "", err
 	}
 	return counterpart, nil
+}
+
+// around returns the repository that has the submodule at path as its own:
+// the worktree top at dir, or the one of submodules that path is inside. rel
+// is the path of the submodule there. Both paths are from the top of the
+// worktree, with slashes.
+func around(top git.Git, dir, path string, submodules []string) (repo git.Git, rel string) {
+	repo, rel = top, path
+	for _, other := range submodules {
+		// The innermost one leaves the shortest path.
+		if inside, ok := strings.CutPrefix(path, other+"/"); ok && len(inside) < len(rel) {
+			repo, rel = top.In(filepath.Join(dir, filepath.FromSlash(other))), inside
+		}
+	}
+	return repo, rel
+}
+
+// noLazyFetch keeps git from fetching, in a partial clone, an object that the
+// repository lacks.
+const noLazyFetch = "GIT_NO_LAZY_FETCH=1"
+
+// workingTree is a working tree that a new worktree takes commits of its
+// submodules from.
+type workingTree struct {
+	// path is its top, and gitDir what git keeps it in.
+	path, gitDir string
+	// name is what a message calls it.
+	name string
+}
+
+// workingTreesAt returns the working trees at source, where the command ran,
+// and at main, the main working tree, in the order they are asked. source is
+// empty if the command ran in no working tree.
+func workingTreesAt(ctx context.Context, top git.Git, source, main string) ([]workingTree, error) {
+	trees := []workingTree{{path: main, name: "the main working tree"}}
+	if source != "" && source != main {
+		trees = slices.Insert(trees, 0, workingTree{path: source, name: "the working tree " + source})
+	}
+	for i := range trees {
+		gitDir, err := top.In(trees[i].path).Output(ctx, "rev-parse", "--absolute-git-dir")
+		if err != nil {
+			return nil, err
+		}
+		trees[i].gitDir = resolved(gitDir)
+	}
+	return trees, nil
+}
+
+// checkOutSubmodules checks out the submodules of the worktree at path, which
+// top runs in, at any depth. git clones each one from its remote, and fails
+// at the first whose remote lacks the commit that is recorded. takeFrom then
+// looks for it in the working trees others, and git goes on from there.
+func checkOutSubmodules(ctx context.Context, top git.Git, path string, others []workingTree, messages io.Writer) error {
+	for {
+		err := top.StdoutToStderr().Run(ctx, "submodule", "update", "--init", "--recursive")
+		if err == nil || ctx.Err() != nil {
+			return err
+		}
+		// Each round leaves one more submodule at its commit, so they end.
+		taken, takeErr := takeFrom(ctx, top, path, others, messages)
+		if takeErr != nil {
+			return errors.Join(err, takeErr)
+		}
+		if !taken {
+			return err
+		}
+	}
+}
+
+// takeFrom looks at the submodules of the worktree at path that git has
+// cloned and that lack the commit they are recorded at. Where one of the
+// working trees others has the same submodule checked out with that commit in
+// its repository, the commit is fetched from the first that does, by its id,
+// and checked out, as git would have done. It reports whether that was done
+// for any.
+//
+// No ref is made, in either repository: HEAD of the submodule is what reaches
+// the commit.
+func takeFrom(ctx context.Context, top git.Git, path string, others []workingTree, messages io.Writer) (bool, error) {
+	dirs, err := gitDirsOf(ctx, top)
+	if err != nil {
+		return false, err
+	}
+	submodules, err := submodulesOf(ctx, top)
+	if err != nil {
+		return false, err
+	}
+	taken := false
+	// git clones the submodules of a submodule once that one is at its commit.
+	// So each one listed is recorded by a HEAD that the worktree asks for.
+	for _, submodule := range submodules {
+		dir := filepath.Join(path, filepath.FromSlash(submodule))
+		sub := top.In(dir)
+		repo, rel := around(top, path, submodule, submodules)
+		// "<mode> <type> <object>\t<path>"
+		recorded, err := repo.Output(ctx, "ls-tree", "HEAD", "--", rel)
+		if err != nil {
+			return taken, err
+		}
+		fields := strings.Fields(recorded)
+		if len(fields) < 3 || fields[0] != gitlinkMode {
+			continue
+		}
+		commit := fields[2]
+		gitDir, err := sub.Output(ctx, "rev-parse", "--absolute-git-dir")
+		if err != nil {
+			return taken, err
+		}
+		// Without a repository of its own, git in the directory of a submodule
+		// answers for the worktree around it.
+		if gitDir = resolved(gitDir); gitDir == dirs.top {
+			continue
+		}
+		// A clone of an empty repository has no HEAD to name.
+		head, err := sub.Output(ctx, "rev-parse", "--verify", "--quiet", "HEAD^{commit}")
+		if err != nil && !git.ExitedWith(err, 1) {
+			return taken, err
+		}
+		if head == commit {
+			continue
+		}
+		// If the submodule has the commit, what stopped git is something else.
+		if has, err := hasCommit(ctx, sub, commit); err != nil || has {
+			if err != nil {
+				return taken, err
+			}
+			continue
+		}
+		for _, other := range others {
+			same, err := dirs.sameIn(other.gitDir, gitDir)
+			if err != nil {
+				return taken, err
+			}
+			// The repository names its work tree, and git does not hand out a
+			// commit from one whose work tree is gone.
+			from := filepath.Join(other.path, filepath.FromSlash(submodule))
+			if same == "" || !checkedOutAt(ctx, top, from, same) {
+				continue
+			}
+			if has, err := hasCommit(ctx, top.In(from), commit); err != nil || !has {
+				if err != nil {
+					return taken, err
+				}
+				continue
+			}
+			// Only version 2 of the protocol hands out a commit that no ref is at.
+			// Asked for by its id, the commit comes without a ref and without tags.
+			// If the submodule there is shallow, the commit can lack history that is
+			// missing here too. Without --update-shallow, git then keeps the commit,
+			// does not note where its history ends, and fails to walk it later.
+			if _, err := sub.Output(ctx, "-c", "protocol.version=2", "fetch", "--quiet", "--update-shallow", "--", from, commit); err != nil {
+				return taken, err
+			}
+			if _, err := sub.Output(ctx, "checkout", "--quiet", "--detach", commit, "--"); err != nil {
+				return taken, err
+			}
+			if _, err := fmt.Fprintf(messages, "Took commit %s of %s from %s: git did not get it from the remote.\n", commit, submodule, other.name); err != nil {
+				return taken, err
+			}
+			taken = true
+			break
+		}
+	}
+	return taken, nil
+}
+
+// hasCommit reports whether the repository that g runs in has the commit id.
+func hasCommit(ctx context.Context, g git.Git, id string) (bool, error) {
+	// A partial clone would fetch a commit that it lacks.
+	_, err := g.WithEnv(noLazyFetch).Output(ctx, "rev-parse", "--verify", "--quiet", id+"^{commit}")
+	if git.ExitedWith(err, 1) {
+		return false, nil
+	}
+	return err == nil, err
 }
 
 // submodulesOf lists the submodules of the worktree top that are checked
@@ -143,4 +329,15 @@ func repositoriesIn(gitDir string) ([]string, error) {
 		return nil
 	}
 	return repos, walk(filepath.Join(gitDir, "modules"))
+}
+
+// checkedOutAt reports whether dir is the working tree of a submodule whose
+// repository is at gitDir. If git cannot tell, it is not.
+func checkedOutAt(ctx context.Context, g git.Git, dir, gitDir string) bool {
+	// Without a .git of its own, git there would answer for the repository around it.
+	if _, err := os.Lstat(filepath.Join(dir, ".git")); err != nil {
+		return false
+	}
+	at, err := g.In(dir).Output(ctx, "rev-parse", "--absolute-git-dir")
+	return err == nil && resolved(at) == gitDir
 }

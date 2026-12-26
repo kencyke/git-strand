@@ -72,6 +72,11 @@ func (e *IncompleteError) Unwrap() error { return e.Err }
 // that .worktreeinclude names from the working tree g runs in, and checks out
 // the submodules. It returns the path of the worktree.
 //
+// git clones each submodule from its remote. A commit that it does not get
+// from there, as one that was made here and not pushed, is taken from the
+// submodule of the working tree g runs in, or of the main working tree, if it
+// is checked out there and has it.
+//
 // What git prints, and what Add has to say, goes to messages and to the
 // standard error of g.
 func Add(ctx context.Context, g git.Git, o AddOptions, messages io.Writer) (string, error) {
@@ -127,8 +132,12 @@ func Add(ctx context.Context, g git.Git, o AddOptions, messages io.Writer) (stri
 		return "", incomplete
 	}
 	created, err := g.InOtherRepo(ctx, path)
+	var others []workingTree
 	if err == nil {
-		err = created.StdoutToStderr().Run(ctx, "submodule", "update", "--init", "--recursive")
+		others, err = workingTreesAt(ctx, created, source, l.main.path)
+	}
+	if err == nil {
+		err = checkOutSubmodules(ctx, created, path, others, messages)
 	}
 	if err != nil {
 		incomplete.Err, incomplete.SubmodulesPending = err, true
