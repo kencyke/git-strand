@@ -25,53 +25,61 @@ type gitlink struct {
 
 // checkSubmodules reports what of the working tree at top the tree cannot
 // carry. A tree records a submodule only as the commit it is at: changes in
-// the submodule are left out, and whoever checks the snapshot out has to
-// fetch that commit from where .gitmodules says the submodule is.
-func checkSubmodules(ctx context.Context, g git.Git, top, tree string) error {
+// the submodule are left out, and so are the files of a repository that
+// .gitmodules does not declare. A submodule that is not checked out is recorded
+// as the index has it.
+//
+// It returns a warning for each submodule that the tree moves to a commit that
+// no remote is known to have. That is no error, as a snapshot can stay where it
+// is made, and "git push --recurse-submodules=check" asks when it does not.
+func checkSubmodules(ctx context.Context, g git.Git, top, tree, head string) (warnings []string, err error) {
 	gitlinks, err := gitlinksOf(ctx, g, tree)
 	if err != nil {
-		return err
+		return nil, err
+	}
+	recorded, err := gitlinksOf(ctx, g, head)
+	if err != nil {
+		return nil, err
 	}
 	declared, err := declaredSubmodules(ctx, g, tree)
 	if err != nil {
-		return err
-	}
-	for _, path := range declared {
-		if !slices.ContainsFunc(gitlinks, func(l gitlink) bool { return l.path == path }) {
-			return fmt.Errorf(".gitmodules declares the submodule %s, but the working tree has no repository there. First: git submodule update --init", path)
-		}
+		return nil, err
 	}
 	for _, link := range gitlinks {
 		if !slices.Contains(declared, link.path) {
-			return fmt.Errorf("%s is a git repository that .gitmodules does not declare, so nothing says where to fetch it from. Remove it, have git ignore it, or add it as a submodule", link.path)
+			return nil, fmt.Errorf("%s is a git repository that .gitmodules does not declare, so nothing says where to fetch it from. Remove it, have git ignore it, or add it as a submodule", link.path)
 		}
 		dir := filepath.Join(top, filepath.FromSlash(link.path))
 		// Without a .git of its own, git there would answer for the repository around it.
 		if _, err := os.Lstat(filepath.Join(dir, ".git")); errors.Is(err, fs.ErrNotExist) {
-			return fmt.Errorf("the submodule %s is not checked out. First: git submodule update --init", link.path)
+			continue
 		} else if err != nil {
-			return err
+			return nil, err
 		}
 		sub, err := g.InOtherRepo(ctx, dir)
 		if err != nil {
-			return err
+			return nil, err
 		}
-		changes, err := sub.Output(ctx, "status", "--porcelain")
+		// The options fix what the user's configuration could hide.
+		changes, err := sub.Output(ctx, "status", "--porcelain", "--untracked-files=normal", "--ignore-submodules=none")
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if changes != "" {
-			return fmt.Errorf("the submodule %s has changes, which a snapshot cannot carry:\n  %s", link.path, strings.ReplaceAll(changes, "\n", "\n  "))
+			return nil, fmt.Errorf("the submodule %s has changes, which a snapshot cannot carry:\n  %s", link.path, strings.ReplaceAll(changes, "\n", "\n  "))
 		}
-		remote, err := sub.Output(ctx, "for-each-ref", "--count=1", "--contains", link.commit, "--format=%(refname)", "refs/remotes/")
+		if slices.Contains(recorded, link) {
+			continue
+		}
+		unpublished, err := sub.UnpublishedTips(ctx, link.commit)
 		if err != nil {
-			return err
+			return nil, err
 		}
-		if remote == "" {
-			return fmt.Errorf("the submodule %s is at %s, which is on none of its remote-tracking branches: the commit can be fetched from nowhere. Push it first", link.path, link.commit)
+		if len(unpublished) > 0 {
+			warnings = append(warnings, fmt.Sprintf("the submodule %s is at %s, which none of its remote-tracking branches reaches", link.path, link.commit))
 		}
 	}
-	return nil
+	return warnings, nil
 }
 
 // gitlinksOf lists the submodules that tree records, at any depth.

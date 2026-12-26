@@ -83,6 +83,9 @@ func (e *ExistsError) Error() string {
 // The commit has what "git add --all" would add. The branch, HEAD and the
 // index are left as they are, and no hook runs.
 //
+// It tells messages what the snapshot has, and warns of each submodule that it
+// moves to a commit that no remote is known to have.
+//
 // Asked again for a snapshot that exists, Create returns the same commit if
 // the working tree, HEAD and the message are the same, and an ExistsError
 // otherwise.
@@ -108,7 +111,8 @@ func Create(ctx context.Context, g git.Git, o CreateOptions, messages io.Writer)
 	if err != nil {
 		return "", err
 	}
-	if err := checkSubmodules(ctx, g, top, tree); err != nil {
+	warnings, err := checkSubmodules(ctx, g, top, tree, head)
+	if err != nil {
 		return "", err
 	}
 	existing, err := g.Output(ctx, "rev-parse", "--verify", "--quiet", ref+"^{commit}")
@@ -127,7 +131,7 @@ func Create(ctx context.Context, g git.Git, o CreateOptions, messages io.Writer)
 			// With the dates of the commit the snapshot is, git makes that
 			// very commit again if everything else is the same too, and
 			// another one if anything differs.
-			dates, err := g.Output(ctx, "show", "--no-patch", "--no-show-signature", "--format=%ad%n%cd", "--date=raw", existing)
+			dates, err := g.Output(ctx, "show", "--no-patch", "--no-show-signature", "--format=%ad%n%cd", "--date=raw", existing, "--")
 			if err != nil {
 				return "", err
 			}
@@ -152,7 +156,15 @@ func Create(ctx context.Context, g git.Git, o CreateOptions, messages io.Writer)
 			return "", err
 		}
 	}
-	return commit, describe(ctx, g, messages, description{ref: ref, commit: commit, head: head, existed: existing != ""})
+	if err := describe(ctx, g, messages, description{ref: ref, commit: commit, head: head, existed: existing != ""}); err != nil {
+		return commit, err
+	}
+	for _, warning := range warnings {
+		if _, err := fmt.Fprintf(messages, "Warning: %s.\n", warning); err != nil {
+			return commit, err
+		}
+	}
+	return commit, nil
 }
 
 // writeTree returns the tree that "git add --all" followed by "git
@@ -245,11 +257,11 @@ func describe(ctx context.Context, g git.Git, messages io.Writer, d description)
 		was = d.ref + " is already " + short
 	}
 	if d.commit == d.head {
-		_, err = fmt.Fprintf(messages, "%s, which is HEAD: the working tree has nothing else.\n", was)
+		_, err = fmt.Fprintf(messages, "%s, which is HEAD.\n", was)
 		return err
 	}
 	// Without renames, every line is one path.
-	changes, err := g.Output(ctx, "diff", "--name-status", "--no-renames", "--ignore-submodules=none", d.head, d.commit)
+	changes, err := g.Output(ctx, "diff", "--name-status", "--no-renames", "--ignore-submodules=none", d.head, d.commit, "--")
 	if err != nil {
 		return err
 	}

@@ -133,7 +133,7 @@ func TestCreateOfACleanWorkingTreeIsHead(t *testing.T) {
 	if commit != head || repo.Git("rev-parse", "refs/snapshots/exp") != head {
 		t.Errorf("commit = %s, want HEAD itself, %s, and the ref on it", commit, head)
 	}
-	want := "Created refs/snapshots/exp at " + repo.Git("rev-parse", "--short", head) + ", which is HEAD: the working tree has nothing else.\n"
+	want := "Created refs/snapshots/exp at " + repo.Git("rev-parse", "--short", head) + ", which is HEAD.\n"
 	if messages != want {
 		t.Errorf("messages = %q, want %q", messages, want)
 	}

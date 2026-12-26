@@ -54,6 +54,22 @@ stdout topic
 exec git drill worktree remove second
 ! exists .worktrees/second
 
+# A worktree that git made has the directories of the submodules and nothing
+# in them. A snapshot of it records the submodules as HEAD does.
+exec git worktree add --quiet -b plain .worktrees/plain
+! exists .worktrees/plain/vendor/lib/lib.txt
+cp $WORK/note.txt .worktrees/plain/note.txt
+cd .worktrees/plain
+exec git drill snapshot create plain
+! stderr Warning
+exec git ls-tree snapshots/plain vendor/lib
+cp stdout $WORK/snapshot-lib
+exec git ls-tree HEAD vendor/lib
+cmp stdout $WORK/snapshot-lib
+exec git show snapshots/plain:note.txt
+stdout '^not committed$'
+cd $WORK/app
+
 # What git does not take, git refuses: "$base" that a command failed to set
 # does not start a worktree from HEAD.
 ! exec git drill worktree add nowhere ''

@@ -99,7 +99,7 @@ A name has parts separated by '/', which start with a letter or a digit and have
 .SS "snapshot create <name>"
 Make a commit of the working tree and a ref for it.
 .PP
-Makes a commit of the working tree on top of HEAD, and the ref refs/snapshots/<name> for it. The commit has what "git add \-\-all" would add: the changes, staged or not, and the untracked files, but no file that git ignores. It is made in the user's name, as "git commit" makes one, and no hook runs. If the working tree has nothing that HEAD lacks, the snapshot is HEAD itself.
+Makes a commit of the working tree on top of HEAD, and the ref refs/snapshots/<name> for it. The commit has what "git add \-\-all" would add: the changes, staged or not, and the untracked files, but no file that git ignores and no change to one that is marked skip\-worktree or assume\-unchanged. It is made in the user's name, as "git commit" makes one, and no hook runs. If the working tree has nothing that HEAD lacks, the snapshot is HEAD itself.
 .PP
 The id of the commit is printed on standard output and everything else on standard error, which lists what the commit has that HEAD lacks:
 .PP
@@ -111,7 +111,15 @@ commit=$(git drill snapshot create fix\-login)
 .PP
 Asked again for a snapshot that exists, the command prints the same commit if the working tree, HEAD and the message are the same. Otherwise it fails and leaves the snapshot as it is.
 .PP
-A commit records a submodule as the commit that the submodule is at. So the command fails if a submodule has changes of its own, or is at a commit that is on none of its remotes. It also fails while a path is unmerged.
+A commit records a submodule as the commit that the submodule is at. So the command fails if a submodule has changes of its own, and if the working tree has a git repository that .gitmodules does not declare. A submodule that is not checked out is recorded as the index records it. The command also fails while a path is unmerged.
+.PP
+Whoever checks the snapshot out has to fetch the commits of its submodules. The command warns if the snapshot moves a submodule to a commit that none of its remote\-tracking branches reaches. git looks as well when the snapshot is pushed, in the submodules of the working tree that the push is run in, and refuses the push if it finds such a commit:
+.PP
+.RS "4"
+.nf
+git push \-\-recurse\-submodules=check origin refs/snapshots/<name>
+.fi
+.RE
 .TP
 \fB\-m\fR \fI<message>\fR, \fB\-\-message\fR=\fI<message>\fR
 Use message as the message of the commit instead of "Snapshot <name>".

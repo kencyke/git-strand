@@ -1,0 +1,125 @@
+package git_test
+
+import (
+	"os"
+	"slices"
+	"testing"
+
+	"github.com/kencyke/git-drill/internal/git"
+	"github.com/kencyke/git-drill/internal/proc"
+	"github.com/kencyke/git-drill/internal/testutil/gittest"
+)
+
+// cloneOf returns a clone of a new repository that has two commits on main
+// and the tag v1 at a commit that is on no branch.
+func cloneOf(t *testing.T) (clone gittest.Repo, upstream gittest.Repo) {
+	t.Helper()
+	gittest.Isolate(t)
+	upstream = gittest.InitRepo(t)
+	upstream.Commit("on main")
+	upstream.Commit("more on main")
+	upstream.Git("switch", "--quiet", "--detach")
+	upstream.Commit("released")
+	upstream.Git("tag", "v1")
+	upstream.Git("switch", "--quiet", "main")
+	clone = gittest.InitRepo(t)
+	clone.Git("remote", "add", "origin", upstream.Dir)
+	// Without --tags, git leaves out a tag that none of the branches reaches.
+	clone.Git("fetch", "--quiet", "--tags", "origin")
+	clone.Git("switch", "--quiet", "main")
+	return clone, upstream
+}
+
+func TestUnpublishedTips(t *testing.T) {
+	tests := []struct {
+		name string
+		// work is done in the clone, and returns the subjects of the tips.
+		work      func(clone gittest.Repo) []string
+		revisions []string
+	}{
+		{
+			name:      "nothing made in the clone",
+			work:      func(gittest.Repo) []string { return nil },
+			revisions: []string{"HEAD", "--branches"},
+		},
+		{
+			name: "commits made one on the other",
+			work: func(clone gittest.Repo) []string {
+				clone.Commit("first")
+				clone.Commit("second")
+				return []string{"second"}
+			},
+			revisions: []string{"HEAD", "--branches"},
+		},
+		{
+			name: "two branches that part at a commit made in the clone",
+			work: func(clone gittest.Repo) []string {
+				clone.Commit("shared")
+				clone.Git("switch", "--quiet", "-c", "side")
+				clone.Commit("on side")
+				clone.Git("switch", "--quiet", "main")
+				clone.Commit("on main here")
+				return []string{"on main here", "on side"}
+			},
+			revisions: []string{"HEAD", "--branches"},
+		},
+		{
+			name: "commit that only a revision that was not asked for reaches",
+			work: func(clone gittest.Repo) []string {
+				clone.Git("switch", "--quiet", "-c", "side")
+				clone.Commit("on side")
+				clone.Git("switch", "--quiet", "main")
+				return nil
+			},
+			revisions: []string{"HEAD"},
+		},
+		{
+			// git does not record that the tag came from the remote.
+			name:      "tag of the remote that is on no branch",
+			work:      func(gittest.Repo) []string { return []string{"released"} },
+			revisions: []string{"--tags"},
+		},
+		{
+			// git would not tell the revision from the file.
+			name: "file with the name of a revision",
+			work: func(clone gittest.Repo) []string {
+				clone.WriteFile("HEAD", "a file")
+				clone.Commit("add HEAD")
+				return []string{"add HEAD"}
+			},
+			revisions: []string{"HEAD"},
+		},
+		{
+			name: "branch without a commit",
+			work: func(clone gittest.Repo) []string {
+				clone.Git("switch", "--quiet", "--orphan", "empty")
+				return nil
+			},
+			revisions: []string{"HEAD"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			clone, upstream := cloneOf(t)
+			want := tt.work(clone)
+			// No remote is asked: this one is not there to answer.
+			if err := os.Rename(upstream.Dir, upstream.Dir+".gone"); err != nil {
+				t.Fatal(err)
+			}
+
+			tips, err := git.New(proc.Runner{}).In(clone.Dir).UnpublishedTips(t.Context(), tt.revisions...)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got []string
+			for _, id := range tips {
+				got = append(got, clone.Git("log", "-1", "--format=%s", id))
+			}
+			slices.Sort(got)
+			slices.Sort(want)
+			if !slices.Equal(got, want) {
+				t.Errorf("tips = %q, want %q", got, want)
+			}
+		})
+	}
+}
