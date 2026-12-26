@@ -94,6 +94,16 @@ func (g Git) Unreached(ctx context.Context, ids []string) ([]string, error) {
 	return left, nil
 }
 
+// HasCommit reports whether the repository has the commit id.
+func (g Git) HasCommit(ctx context.Context, id string) (bool, error) {
+	// A partial clone would fetch a commit that it lacks.
+	_, err := g.WithEnv(noLazyFetch).Output(ctx, "rev-parse", "--verify", "--quiet", id+"^{commit}")
+	if ExitedWith(err, 1) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
 // noLazyFetch keeps git from fetching, in a partial clone, an object that the
 // repository lacks.
 const noLazyFetch = "GIT_NO_LAZY_FETCH=1"

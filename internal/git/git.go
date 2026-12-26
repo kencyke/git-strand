@@ -25,6 +25,10 @@ import (
 // shared by the worktrees of a repository.
 var WorktreeRefs = []string{"bisect", "worktree", "rewritten"}
 
+// GitlinkMode is the mode of a tree or index entry that is a submodule: a
+// commit of another repository.
+const GitlinkMode = "160000"
+
 // Git runs git commands with a fixed working directory, environment and input.
 // The zero value is not usable; create one with New. Methods that return a Git
 // leave the receiver unchanged.
@@ -48,7 +52,8 @@ func New(runner proc.Runner) Git {
 // AtTop to go to the top of the working tree.
 //
 // For a directory of another repository, including another worktree and a
-// submodule, use InOtherRepo.
+// submodule, use InOtherRepo. A Git that came from there is cut loose from the
+// repository git-strand was started in, and In then holds for any directory.
 func (g Git) In(dir string) Git {
 	g.dir = dir
 	return g
@@ -94,6 +99,14 @@ func (g Git) InOtherRepo(ctx context.Context, dir string) (Git, error) {
 		g.env = slices.DeleteFunc(g.env, func(entry string) bool { return strings.HasPrefix(entry, name+"=") })
 	}
 	return g, nil
+}
+
+// InGitDir returns a Git for the repository at gitDir that does not look for
+// its work tree. The repository of a submodule names its work tree, and git
+// fails if that is gone, as it is while the working tree is on a branch
+// without the submodule. Only what needs no work tree runs there.
+func (g Git) InGitDir(gitDir string) Git {
+	return g.In(gitDir).WithEnv("GIT_DIR="+gitDir, "GIT_WORK_TREE="+gitDir)
 }
 
 // WithEnv returns a Git that adds the KEY=VALUE entries to git's environment.

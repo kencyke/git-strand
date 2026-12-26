@@ -166,12 +166,9 @@ func (l layout) path(name string) string { return filepath.Join(l.dir, name) }
 // find returns the linked worktree at path.
 func (l layout) find(path string) (entry, bool) {
 	// git lists the paths with symbolic links resolved.
-	resolved, err := filepath.EvalSymlinks(path)
-	if err != nil {
-		resolved = path
-	}
+	real := resolved(path)
 	for _, e := range l.linked {
-		if e.path == path || e.path == resolved {
+		if e.path == path || e.path == real {
 			return e, true
 		}
 	}

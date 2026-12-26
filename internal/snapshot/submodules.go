@@ -13,9 +13,6 @@ import (
 	"github.com/kencyke/git-strand/internal/git"
 )
 
-// gitlinkMode is the mode of a tree entry that is a commit of another repository.
-const gitlinkMode = "160000"
-
 // gitlink is a submodule as a tree records it.
 type gitlink struct {
 	// path is relative to the top of the working tree, with slashes.
@@ -35,7 +32,7 @@ func addSubmodules(ctx context.Context, g git.Git, top string) error {
 	for _, entry := range entries {
 		// "<mode> <object> <stage>\t<path>"
 		meta, path, _ := strings.Cut(entry, "\t")
-		if !strings.HasPrefix(meta, gitlinkMode+" ") {
+		if !strings.HasPrefix(meta, git.GitlinkMode+" ") {
 			continue
 		}
 		if is, err := isCheckedOut(submoduleDir(top, path)); err != nil {
@@ -133,7 +130,7 @@ func gitlinksOf(ctx context.Context, g git.Git, tree string) ([]gitlink, error) 
 	for _, record := range records {
 		// "<mode> <type> <object>\t<path>"
 		meta, path, _ := strings.Cut(record, "\t")
-		if fields := strings.Fields(meta); len(fields) == 3 && fields[0] == gitlinkMode {
+		if fields := strings.Fields(meta); len(fields) == 3 && fields[0] == git.GitlinkMode {
 			gitlinks = append(gitlinks, gitlink{path: path, commit: fields[2]})
 		}
 	}

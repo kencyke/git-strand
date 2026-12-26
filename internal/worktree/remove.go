@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 
@@ -119,17 +118,16 @@ func unsavedWork(ctx context.Context, g git.Git, path string) ([]string, error) 
 	}
 	checkedOut := make(map[string]string)
 	for _, submodule := range submodules {
-		sub := top.In(filepath.Join(path, filepath.FromSlash(submodule)))
+		sub := top.In(submoduleDir(path, submodule))
 		changed, err := changes(ctx, sub, submodule+"/")
 		if err != nil {
 			return nil, err
 		}
 		work = append(work, changed...)
-		gitDir, err := sub.Output(ctx, "rev-parse", "--absolute-git-dir")
+		gitDir, err := gitDirOf(ctx, sub)
 		if err != nil {
 			return nil, err
 		}
-		gitDir = resolved(gitDir)
 		checkedOut[gitDir] = submodule
 		if !slices.Contains(repos, gitDir) {
 			repos = append(repos, gitDir)
@@ -140,7 +138,7 @@ func unsavedWork(ctx context.Context, g git.Git, path string) ([]string, error) 
 		if err != nil {
 			return nil, err
 		}
-		lines, err := describeCommits(ctx, withoutWorkTree(top, gitDir), ids, cmp.Or(checkedOut[gitDir], gitDir))
+		lines, err := describeCommits(ctx, top.InGitDir(gitDir), ids, cmp.Or(checkedOut[gitDir], gitDir))
 		if err != nil {
 			return nil, err
 		}

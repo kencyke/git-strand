@@ -67,7 +67,7 @@ func modules(repo gittest.Repo, path ...string) string {
 // inGitDir returns a Git for the repository at gitDir. It names the work
 // tree, as git fails if the one that the repository names itself is gone.
 func inGitDir(gitDir string) git.Git {
-	return gitIn(gitDir).WithEnv("GIT_DIR="+gitDir, "GIT_WORK_TREE="+gitDir)
+	return gitIn(gitDir).InGitDir(gitDir)
 }
 
 // refsOf returns the refs of repo, and of the repositories that its main
