@@ -177,6 +177,41 @@ func TestTraceShowsEveryGitCommand(t *testing.T) {
 	}
 }
 
+// "git --git-dir=../.git --work-tree=.." passes the paths on as they are, and
+// they do not hold at the top of the working tree.
+func TestAtTopKeepsTheRepositoryThatRelativePathsName(t *testing.T) {
+	repo := gittest.NewRepo(t)
+	repo.WriteFile("docs/a.txt", "a\n")
+	other := gittest.InitRepo(t)
+	t.Setenv("GIT_DIR", "../.git")
+	t.Setenv("GIT_WORK_TREE", "..")
+
+	top, err := git.New(proc.Runner{}).In(filepath.Join(repo.Dir, "docs")).AtTop(t.Context(), repo.Dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := top.Output(t.Context(), "rev-parse", "--absolute-git-dir", "--show-toplevel")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := filepath.Join(repo.Dir, ".git") + "\n" + repo.Dir; got != want {
+		t.Errorf("AtTop: git dir and top = %q, want %q", got, want)
+	}
+
+	// And another repository is still found from its own directory.
+	otherGit, err := top.InOtherRepo(t.Context(), other.Dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err = otherGit.Output(t.Context(), "rev-parse", "--absolute-git-dir")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := filepath.Join(other.Dir, ".git"); got != want {
+		t.Errorf("InOtherRepo after AtTop: git dir = %q, want %q", got, want)
+	}
+}
+
 // git says where it keeps a ref: in the directory of the worktree, or in the
 // one that the worktrees share.
 func TestWorktreeRefsAreTheOnesThatAWorktreeHasForItself(t *testing.T) {

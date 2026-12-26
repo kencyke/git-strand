@@ -85,6 +85,26 @@ stdout '^[0-9a-f]+$'
 exec git strand snapshot remove h
 stderr '^Removed refs/strand/snapshots/h '
 
+# The paths that git was given are relative to where it was started, and the
+# commands work from the top. There, ../.git is the repository around this one.
+exec git init --quiet $WORK/outer
+exec git -C $WORK/outer commit --quiet --allow-empty -m outer
+exec git clone --quiet $WORK/app $WORK/outer/inner
+mkdir $WORK/outer/inner/docs
+cd $WORK/outer/inner/docs
+cp $WORK/newer.txt note.txt
+cp $WORK/newer.txt local.txt
+cp $WORK/include.txt ../.worktreeinclude
+cp $WORK/include.txt ../.git/info/exclude
+exec git --git-dir=../.git --work-tree=.. strand snapshot create relative
+stderr '^  A	docs/note\.txt$'
+exec git rev-parse --verify --quiet refs/strand/snapshots/relative
+exec git -C $WORK/outer for-each-ref refs/strand
+! stdout .
+exec git --git-dir=../.git --work-tree=.. strand worktree add relative
+exists ../.worktrees/relative/docs/local.txt
+cd $WORK/app
+
 # A name is not a ref.
 ! exec git strand snapshot remove ../heads/main
 stderr '^git-strand: invalid snapshot name ''\.\./heads/main'': '
@@ -102,3 +122,6 @@ newer
 -- status.txt --
  M app.txt
 ?? untracked.txt
+-- include.txt --
+/docs/local.txt
+/.worktrees/

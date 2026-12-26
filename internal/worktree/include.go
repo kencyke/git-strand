@@ -46,7 +46,10 @@ func selectIgnored(ctx context.Context, g git.Git, source string) (ignoredFiles,
 	}
 	files.listed = true
 
-	top := g.In(source)
+	top, err := g.AtTop(ctx, source)
+	if err != nil {
+		return files, err
+	}
 	// The untracked files that the patterns match. git does not descend into
 	// the worktrees and the submodules inside the working tree: they are
 	// repositories of their own.

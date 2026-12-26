@@ -149,7 +149,10 @@ func Create(ctx context.Context, g git.Git, o CreateOptions, messages io.Writer)
 		return "", err
 	}
 	// From the top: ls-files lists only what is below the directory it runs in.
-	g = g.In(top)
+	g, err = g.AtTop(ctx, top)
+	if err != nil {
+		return "", err
+	}
 	head, err := g.Output(ctx, "rev-parse", "--verify", "--quiet", "HEAD^{commit}")
 	if git.ExitedWith(err, 1) {
 		return "", errors.New("there is no commit yet: a snapshot is a commit on top of HEAD")

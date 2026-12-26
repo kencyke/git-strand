@@ -13,6 +13,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"os"
 	"slices"
 	"strings"
 
@@ -42,13 +43,31 @@ func New(runner proc.Runner) Git {
 	return Git{runner: runner}
 }
 
-// In returns a Git that runs in dir, a directory of the same repository.
+// In returns a Git that runs in dir, a directory of the same repository. If git
+// was told where the repository is, a relative path does not hold in dir; use
+// AtTop to go to the top of the working tree.
 //
 // For a directory of another repository, including another worktree and a
 // submodule, use InOtherRepo.
 func (g Git) In(dir string) Git {
 	g.dir = dir
 	return g
+}
+
+// AtTop returns a Git that runs in top, the top of the working tree that g runs
+// in. "git --git-dir=../.git --work-tree=.." passes on both paths as they are,
+// relative to the directory it was started in, so they are made absolute.
+func (g Git) AtTop(ctx context.Context, top string) (Git, error) {
+	_, hasGitDir := os.LookupEnv("GIT_DIR")
+	_, hasWorkTree := os.LookupEnv("GIT_WORK_TREE")
+	if hasGitDir || hasWorkTree {
+		gitDir, err := g.Output(ctx, "rev-parse", "--absolute-git-dir")
+		if err != nil {
+			return Git{}, err
+		}
+		g = g.WithEnv("GIT_DIR="+gitDir, "GIT_WORK_TREE="+top)
+	}
+	return g.In(top), nil
 }
 
 // InOtherRepo returns a Git that runs in dir and finds its repository from
@@ -62,6 +81,7 @@ func (g Git) InOtherRepo(ctx context.Context, dir string) (Git, error) {
 	}
 	g.dir = dir
 	g.unset = slices.Clip(g.unset)
+	g.env = slices.Clone(g.env)
 	for name := range strings.FieldsSeq(out) {
 		// Configuration given on the command line ("git -c key=value strand")
 		// is the user's and still applies. git makes the same exception when
@@ -70,6 +90,8 @@ func (g Git) InOtherRepo(ctx context.Context, dir string) (Git, error) {
 			continue
 		}
 		g.unset = append(g.unset, name)
+		// What AtTop has set comes after what is unset.
+		g.env = slices.DeleteFunc(g.env, func(entry string) bool { return strings.HasPrefix(entry, name+"=") })
 	}
 	return g, nil
 }
