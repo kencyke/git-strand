@@ -84,6 +84,11 @@ func checkSubmodules(ctx context.Context, g git.Git, top, tree, head string) (wa
 	if err != nil {
 		return nil, err
 	}
+	// Cut loose from this repository once, for all the submodules.
+	other, err := g.InOtherRepo(ctx, top)
+	if err != nil {
+		return nil, err
+	}
 	for _, link := range gitlinks {
 		if !slices.Contains(declared, link.path) {
 			return nil, fmt.Errorf("%s is a git repository that .gitmodules does not declare, so nothing says where to fetch it from. Remove it, have git ignore it, or add it as a submodule", link.path)
@@ -94,10 +99,7 @@ func checkSubmodules(ctx context.Context, g git.Git, top, tree, head string) (wa
 		} else if !is {
 			continue
 		}
-		sub, err := g.InOtherRepo(ctx, dir)
-		if err != nil {
-			return nil, err
-		}
+		sub := other.In(dir)
 		// The options fix what the user's configuration could hide.
 		changes, err := sub.Output(ctx, "status", "--porcelain", "--untracked-files=normal", "--ignore-submodules=none")
 		if err != nil {

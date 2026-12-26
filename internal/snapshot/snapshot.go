@@ -88,13 +88,9 @@ func readPrefix(ctx context.Context, g git.Git) (string, error) {
 }
 
 // checkedRef returns the ref of the snapshot name, which can only be one
-// below the prefix.
-func checkedRef(ctx context.Context, g git.Git, name string) (string, error) {
+// below prefix, as readPrefix returns it.
+func checkedRef(ctx context.Context, g git.Git, prefix, name string) (string, error) {
 	if err := CheckName(name); err != nil {
-		return "", err
-	}
-	prefix, err := readPrefix(ctx, g)
-	if err != nil {
 		return "", err
 	}
 	ref := prefix + name
@@ -140,7 +136,11 @@ func (e *ExistsError) Error() string {
 // the working tree, HEAD and the message are the same, and an ExistsError
 // otherwise.
 func Create(ctx context.Context, g git.Git, o CreateOptions, messages io.Writer) (string, error) {
-	ref, err := checkedRef(ctx, g, o.Name)
+	prefix, err := readPrefix(ctx, g)
+	if err != nil {
+		return "", err
+	}
+	ref, err := checkedRef(ctx, g, prefix, o.Name)
 	if err != nil {
 		return "", err
 	}
@@ -199,15 +199,16 @@ func Create(ctx context.Context, g git.Git, o CreateOptions, messages io.Writer)
 			return "", err
 		}
 	}
-	if existing != "" && existing != commit {
-		return "", &ExistsError{Name: o.Name, Commit: existing}
-	}
-	if existing == "" {
+	switch existing {
+	case commit:
+	case "":
 		// The empty old value has git refuse a ref that exists: of two
 		// commands that create the same snapshot at once, one fails.
 		if _, err := g.Output(ctx, "update-ref", ref, commit, ""); err != nil {
 			return "", err
 		}
+	default:
+		return "", &ExistsError{Name: o.Name, Commit: existing}
 	}
 	if err := describe(ctx, g, messages, description{ref: ref, commit: commit, head: head, existed: existing != ""}); err != nil {
 		return commit, err
@@ -335,13 +336,17 @@ func describe(ctx context.Context, g git.Git, messages io.Writer, d description)
 // it, the commit is still there for whoever has its id.
 func Remove(ctx context.Context, g git.Git, names []string, messages io.Writer) error {
 	type snapshot struct{ name, ref, commit string }
+	prefix, err := readPrefix(ctx, g)
+	if err != nil {
+		return err
+	}
 	var snapshots []snapshot
 	// All of them are looked up before the first one is removed.
 	for _, name := range names {
 		if slices.ContainsFunc(snapshots, func(s snapshot) bool { return s.name == name }) {
 			continue
 		}
-		ref, err := checkedRef(ctx, g, name)
+		ref, err := checkedRef(ctx, g, prefix, name)
 		if err != nil {
 			return err
 		}
