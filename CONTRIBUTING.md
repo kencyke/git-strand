@@ -19,7 +19,7 @@ The commands are for people and agents that know git. Each does one thing, and l
 1. Open the repository in its devcontainer, or install Go, git and golangci-lint in the versions `.devcontainer/devcontainer.json` names.
 2. Make the change. [Layout](#layout) says where the code goes, and [Adding a command](#adding-a-command) lists the steps for a new command.
 3. Add or update tests with the change: unit tests next to the code, and a scenario in `testdata/script` for anything a user can see.
-4. Run `make fmt`, then `make check`. CI runs the same checks on Linux and macOS, and a pull request is merged only when they pass.
+4. Run `make fmt`, then `make check`. CI runs the same checks on Linux, and a pull request is merged only when they pass. The macOS jobs are switched off for now, so say in the pull request if a change may behave differently there.
 
 ## Make targets
 
