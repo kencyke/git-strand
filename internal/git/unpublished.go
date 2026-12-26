@@ -41,6 +41,59 @@ func (g Git) UnpublishedTips(ctx context.Context, revisions ...string) ([]string
 	return tips, nil
 }
 
+// Unreached returns those of the commits ids, in their order, that the
+// repository would not keep: the ones that it lacks, and the ones that it has
+// without a ref or HEAD that reaches them.
+//
+// If git cannot tell, because the repository has one of the commits without
+// the history below it, every commit that the repository has is returned.
+func (g Git) Unreached(ctx context.Context, ids []string) ([]string, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	lines := func(ids []string) *strings.Reader { return strings.NewReader(strings.Join(ids, "\n") + "\n") }
+	// A partial clone would fetch the objects that it is asked about.
+	g = g.WithEnv(noLazyFetch)
+	out, err := g.WithStdin(lines(ids)).Output(ctx, "cat-file", "--batch-check=%(objectname)")
+	if err != nil {
+		return nil, err
+	}
+	unreached := make(map[string]bool)
+	for line := range strings.SplitSeq(out, "\n") {
+		// "<id> missing"
+		if id, missing := strings.CutSuffix(line, " missing"); missing {
+			unreached[id] = true
+		}
+	}
+	var present []string
+	for _, id := range ids {
+		if !unreached[id] {
+			present = append(present, id)
+		}
+	}
+	if len(present) > 0 {
+		// One of ids is in the list if nothing reaches it.
+		out, err := g.WithStdin(lines(present)).Output(ctx, "rev-list", "--stdin", "--not", "--all")
+		switch {
+		case err == nil:
+			present = strings.Fields(out)
+		case ctx.Err() != nil || !ExitedWith(err, 128):
+			return nil, err
+		}
+		// With 128, git could not walk the history of one of them.
+		for _, id := range present {
+			unreached[id] = true
+		}
+	}
+	var left []string
+	for _, id := range ids {
+		if unreached[id] {
+			left = append(left, id)
+		}
+	}
+	return left, nil
+}
+
 // noLazyFetch keeps git from fetching, in a partial clone, an object that the
 // repository lacks.
 const noLazyFetch = "GIT_NO_LAZY_FETCH=1"

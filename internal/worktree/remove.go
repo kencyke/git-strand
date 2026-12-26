@@ -1,16 +1,21 @@
 package worktree
 
 import (
+	"cmp"
 	"context"
+	"errors"
 	"fmt"
+	"io/fs"
+	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/kencyke/git-drill/internal/git"
 )
 
 // maxCommitsListed bounds how many commits of one repository an UnsavedError
-// names. A submodule without a remote has all of its history to list.
+// names.
 const maxCommitsListed = 10
 
 // RemoveOptions say which worktree Remove removes.
@@ -38,6 +43,10 @@ func (e *UnsavedError) Error() string {
 // git removes a worktree that has submodules only when forced, which also
 // turns off its own check for changes. Remove therefore looks itself, and
 // then forces git.
+//
+// Work that would be lost stops it, with an UnsavedError. No remote is asked,
+// and nothing is written to keep the work: how to keep it is for the user to
+// say. With Force, nothing is looked at.
 func Remove(ctx context.Context, g git.Git, o RemoveOptions) error {
 	if err := CheckName(o.Name); err != nil {
 		return err
@@ -71,8 +80,12 @@ func Remove(ctx context.Context, g git.Git, o RemoveOptions) error {
 // unsavedWork lists what exists only in the worktree at path and in the
 // repositories of its submodules, which are removed with it.
 //
-// Ignored files are not listed: git does not count them as work either.
+// Ignored files are not listed: git does not count them as work either. Nor
+// does it look at a worktree whose directory is gone.
 func unsavedWork(ctx context.Context, g git.Git, path string) ([]string, error) {
+	if _, err := os.Lstat(path); errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
 	// top is cut loose from the repository git-drill was started in, and so is
 	// every Git made from it with In.
 	top, err := g.InOtherRepo(ctx, path)
@@ -83,20 +96,28 @@ func unsavedWork(ctx context.Context, g git.Git, path string) ([]string, error) 
 	if err != nil {
 		return nil, err
 	}
-	// The branches are kept, so only commits of a detached HEAD can be lost.
-	// An unborn branch has no HEAD to list.
-	detached, err := commits(ctx, top, "--ignore-missing", "HEAD", "--not", "--branches", "--tags", "--remotes")
+	unreached, err := unreachedCommits(ctx, top)
 	if err != nil {
 		return nil, err
 	}
-	work = append(work, describeCommits(detached, "", "on no branch, tag or remote")...)
+	work = append(work, unreached...)
 
-	// git documents $displaypath: the path of the submodule from where
-	// "submodule foreach" was started.
-	submodules, err := top.OutputZ(ctx, "submodule", "foreach", "--quiet", "--recursive", `printf '%s\0' "$displaypath"`)
+	dirs, err := gitDirsOf(ctx, top)
 	if err != nil {
 		return nil, err
 	}
+	submodules, err := submodulesOf(ctx, top)
+	if err != nil {
+		return nil, err
+	}
+	// git removes all the repositories that it keeps for the submodules of the
+	// worktree, checked out or not, and what is in the worktree itself, as the
+	// repository of a submodule that was cloned in place.
+	repos, err := repositoriesIn(dirs.top)
+	if err != nil {
+		return nil, err
+	}
+	checkedOut := make(map[string]string)
 	for _, submodule := range submodules {
 		sub := top.In(filepath.Join(path, filepath.FromSlash(submodule)))
 		changed, err := changes(ctx, sub, submodule+"/")
@@ -104,22 +125,62 @@ func unsavedWork(ctx context.Context, g git.Git, path string) ([]string, error) 
 			return nil, err
 		}
 		work = append(work, changed...)
-
-		local, err := commits(ctx, sub, "HEAD", "--branches", "--not", "--remotes")
+		gitDir, err := sub.Output(ctx, "rev-parse", "--absolute-git-dir")
 		if err != nil {
 			return nil, err
 		}
-		work = append(work, describeCommits(local, submodule, "on no remote")...)
-
-		stash, err := sub.Output(ctx, "for-each-ref", "--format=%(refname)", "refs/stash")
-		if err != nil {
-			return nil, err
-		}
-		if stash != "" {
-			work = append(work, "stashed changes in "+submodule)
+		gitDir = resolved(gitDir)
+		checkedOut[gitDir] = submodule
+		if !slices.Contains(repos, gitDir) {
+			repos = append(repos, gitDir)
 		}
 	}
+	for _, gitDir := range repos {
+		ids, err := unsavedCommits(ctx, top, dirs, gitDir)
+		if err != nil {
+			return nil, err
+		}
+		lines, err := describeCommits(ctx, withoutWorkTree(top, gitDir), ids, cmp.Or(checkedOut[gitDir], gitDir))
+		if err != nil {
+			return nil, err
+		}
+		work = append(work, lines...)
+	}
 	return work, nil
+}
+
+// ownRefs match the refs that a worktree has for itself, as those of a bisect
+// or of a rebase that is going on. They go with the worktree, so that a commit
+// that only they reach is not kept.
+var ownRefs = []string{"refs/bisect/*", "refs/worktree/*", "refs/rewritten/*"}
+
+// unreachedCommits returns the line of an UnsavedError for the commits of the
+// worktree that top runs in that HEAD reaches and no ref does, as the ones
+// made on a detached HEAD. There is none if there are no such commits. The ones
+// below the newest are counted: whatever keeps that one keeps them.
+//
+// They are in the repository, which stays. But the reflog of HEAD goes with
+// the worktree, so that nothing names them any more, and the next "git gc"
+// deletes those that are older than gc.pruneExpire.
+func unreachedCommits(ctx context.Context, top git.Git) ([]string, error) {
+	// HEAD on an unborn branch names nothing, and is left out. The newest
+	// commit comes first.
+	args := []string{"rev-list", "--no-commit-header", "--format=%H %s", "--ignore-missing", "HEAD", "--not"}
+	for _, own := range ownRefs {
+		args = append(args, "--exclude="+own)
+	}
+	// "--" ends the revisions: git would not tell HEAD from a file of that name.
+	out, err := top.Output(ctx, append(args, "--glob=refs/*", "--")...)
+	if err != nil || out == "" {
+		return nil, err
+	}
+	newest, _, _ := strings.Cut(out, "\n")
+	id, subject, _ := strings.Cut(newest, " ")
+	before := ""
+	if n := strings.Count(out, "\n"); n > 0 {
+		before = fmt.Sprintf(" and %d before it", n)
+	}
+	return []string{fmt.Sprintf("commit %s%s, which no ref reaches: %s", id, before, subject)}, nil
 }
 
 // changes lists the uncommitted changes and untracked files of one repository
@@ -142,31 +203,28 @@ func changes(ctx context.Context, g git.Git, prefix string) ([]string, error) {
 	return lines, nil
 }
 
-// commits returns "<abbreviated id> <subject>" for each commit that the
-// rev-list arguments select.
-func commits(ctx context.Context, g git.Git, revisions ...string) ([]string, error) {
-	args := append([]string{"rev-list", "--no-commit-header", "--format=%h %s"}, revisions...)
-	out, err := g.Output(ctx, args...)
-	if err != nil || out == "" {
+// describeCommits turns the commits ids of the repository of a submodule, which
+// g runs in, into lines of an UnsavedError. where is the path of the submodule,
+// or that of the repository if the submodule is not checked out. Past
+// maxCommitsListed the commits are counted. The ids are not abbreviated: "git
+// fetch" takes only a full one.
+func describeCommits(ctx context.Context, g git.Git, ids []string, where string) ([]string, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	listed := ids[:min(len(ids), maxCommitsListed)]
+	args := append([]string{"rev-list", "--no-walk=unsorted", "--no-commit-header", "--format=%H %s"}, listed...)
+	out, err := g.Output(ctx, append(args, "--")...)
+	if err != nil {
 		return nil, err
 	}
-	return strings.Split(out, "\n"), nil
-}
-
-// describeCommits turns the commits of one repository into lines of an
-// UnsavedError. submodule is empty for the worktree itself.
-func describeCommits(commits []string, submodule, where string) []string {
-	in := ""
-	if submodule != "" {
-		in = " in " + submodule
-	}
-	lines := make([]string, 0, min(len(commits), maxCommitsListed)+1)
-	for _, commit := range commits[:min(len(commits), maxCommitsListed)] {
+	lines := make([]string, 0, len(listed)+1)
+	for commit := range strings.SplitSeq(out, "\n") {
 		id, subject, _ := strings.Cut(commit, " ")
-		lines = append(lines, fmt.Sprintf("commit %s%s, which is %s: %s", id, in, where, subject))
+		lines = append(lines, fmt.Sprintf("commit %s in %s, which only this worktree has: %s", id, where, subject))
 	}
-	if more := len(commits) - maxCommitsListed; more > 0 {
-		lines = append(lines, fmt.Sprintf("%d more commits%s, which are %s", more, in, where))
+	if more := len(ids) - len(listed); more > 0 {
+		lines = append(lines, fmt.Sprintf("%d more commits in %s, which only this worktree has", more, where))
 	}
-	return lines
+	return lines, nil
 }

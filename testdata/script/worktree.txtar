@@ -54,6 +54,64 @@ stdout topic
 exec git drill worktree remove second
 ! exists .worktrees/second
 
+# A submodule can be recorded at a commit that none of its remote-tracking
+# branches reaches. Here a tag of the remote alone reaches it. The main
+# working tree has that commit as well, so a worktree that nothing was done
+# in has nothing to lose, and is removed while the remote is out of reach.
+exec git -C $WORK/lib switch --quiet --detach
+exec git -C $WORK/lib commit --quiet --allow-empty -m released
+exec git -C $WORK/lib tag v1
+exec git -C $WORK/lib switch --quiet -
+exec git -C vendor/lib fetch --quiet origin tag v1
+exec git -C vendor/lib switch --quiet --detach v1
+exec git commit --quiet --all -m 'record vendor/lib at v1'
+exec git drill worktree add tagged
+exec git -C .worktrees/tagged/vendor/lib describe --tags --exact-match
+stdout '^v1$'
+! exec git -C .worktrees/tagged/vendor/lib merge-base --is-ancestor HEAD origin/HEAD
+exec git drill worktree add local
+mv $WORK/lib $WORK/lib.gone
+exec git drill worktree remove tagged
+! stderr .
+! exists .worktrees/tagged
+
+# The repository of a submodule goes with its worktree. Commits that it alone
+# has keep the worktree, until they have a branch in the submodule of the main
+# working tree. That can go on from them, all while the remote is out of reach.
+exec git -C .worktrees/local/vendor/lib commit --quiet --allow-empty -m 'local work'
+exec git -C .worktrees/local commit --quiet --all -m 'use the local work'
+exec sh -c 'git drill worktree remove local; test $? -eq 3'
+stderr '^  commit [0-9a-f]+ in vendor/lib, which only this worktree has: local work$'
+exists .worktrees/local/vendor/lib/lib.txt
+exec sh -c 'git -C vendor/lib fetch --quiet "$PWD/.worktrees/local/vendor/lib" "$(git -C .worktrees/local/vendor/lib rev-parse HEAD):refs/heads/kept"'
+exec git drill worktree remove local
+! stderr .
+! exists .worktrees/local
+exec git -C vendor/lib for-each-ref refs/drill
+! stdout .
+exec git switch --quiet local
+exec git submodule --quiet update
+exec git -C vendor/lib log -1 --format=%s
+stdout '^local work$'
+exec git switch --quiet main
+exec git submodule --quiet update
+mv $WORK/lib.gone $WORK/lib
+
+# Commits of the worktree itself that no ref reaches keep the worktree as
+# well, until they have a branch.
+exec git drill worktree add review main --detach
+exec git -C .worktrees/review commit --quiet --allow-empty -m 'on no branch'
+exec sh -c 'git drill worktree remove review; test $? -eq 3'
+! stdout .
+stderr '^  commit [0-9a-f]+, which no ref reaches: on no branch$'
+exists .worktrees/review
+exec sh -c 'git branch reviewed "$(git -C .worktrees/review rev-parse HEAD)"'
+exec git drill worktree remove review
+! stderr .
+! exists .worktrees/review
+exec git log -1 --format=%s reviewed
+stdout '^on no branch$'
+
 # A worktree that git made has the directories of the submodules and nothing
 # in them. A snapshot of it records the submodules as HEAD does.
 exec git worktree add --quiet -b plain .worktrees/plain
@@ -69,6 +127,14 @@ cmp stdout $WORK/snapshot-lib
 exec git show snapshots/plain:note.txt
 stdout '^not committed$'
 cd $WORK/app
+
+# A worktree whose directory was deleted by hand goes as with git.
+exec git drill worktree add deleted
+rm .worktrees/deleted
+exec git drill worktree remove deleted
+! stderr .
+exec git worktree list
+! stdout deleted
 
 # What git does not take, git refuses: "$base" that a command failed to set
 # does not start a worktree from HEAD.

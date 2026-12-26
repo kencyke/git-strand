@@ -375,7 +375,7 @@ func TestAddKeepsTheWorktreesWhereTheConfigurationSays(t *testing.T) {
 			t.Errorf("info/exclude = %q, want it unchanged: %q", got, excluded)
 		}
 		// Remove finds the worktree by the same rule.
-		if err := worktree.Remove(t.Context(), gitIn(repo.Dir), worktree.RemoveOptions{Name: "outside"}); err != nil {
+		if err := remove(t, repo.Dir, worktree.RemoveOptions{Name: "outside"}); err != nil {
 			t.Errorf("Remove: %v", err)
 		}
 	})

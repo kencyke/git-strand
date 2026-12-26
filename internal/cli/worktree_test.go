@@ -97,6 +97,49 @@ func TestWorktreeRemoveExitsWith3IfWorkWouldBeLost(t *testing.T) {
 	}
 }
 
+// worktreeWithLibrary makes the worktree topic of a repository with the
+// submodule vendor/lib, of which upstream is the remote, and returns the
+// path of the worktree.
+func worktreeWithLibrary(t *testing.T) (upstream gittest.Repo, path string) {
+	t.Helper()
+	repo := gittest.NewRepo(t)
+	upstream = gittest.InitRepo(t)
+	upstream.Commit("on main")
+	repo.AddSubmodule(upstream, "vendor/lib")
+	t.Chdir(repo.Dir)
+	if _, stderr, code := run(t, "worktree", "add", "topic"); code != exitOK {
+		t.Fatalf("add: exit code = %d, stderr = %q", code, stderr)
+	}
+	return upstream, filepath.Join(repo.Dir, ".worktrees", "topic")
+}
+
+// The full ids and the places are what the user needs to keep the commits.
+func TestWorktreeRemoveSaysWhereTheCommitsAre(t *testing.T) {
+	upstream, path := worktreeWithLibrary(t)
+	lib := filepath.Join(path, "vendor", "lib")
+	upstream.Git("-C", path, "switch", "--quiet", "--detach")
+	upstream.Git("-C", lib, "commit", "--quiet", "--allow-empty", "-m", "local work")
+	upstream.Git("-C", path, "commit", "--quiet", "--all", "-m", "use the local work")
+	local := upstream.Git("-C", lib, "rev-parse", "HEAD")
+	head := upstream.Git("-C", path, "rev-parse", "HEAD")
+	gitDir := filepath.Join(filepath.Dir(filepath.Dir(path)), ".git", "worktrees", "topic", "modules", "vendor", "lib")
+
+	check := func(where string) {
+		t.Helper()
+		stdout, stderr, code := run(t, "worktree", "remove", "topic")
+		want := "git-drill: removing the worktree " + path + " would lose:\n" +
+			"  commit " + head + ", which no ref reaches: use the local work\n" +
+			"  commit " + local + " in " + where + ", which only this worktree has: local work\n" +
+			"To remove it all the same: git drill worktree remove --force topic\n"
+		if code != exitUnsaved || stdout != "" || stderr != want {
+			t.Errorf("exit code = %d, stdout = %q, stderr = %q, want exit code %d and stderr %q", code, stdout, stderr, exitUnsaved, want)
+		}
+	}
+	check("vendor/lib")
+	upstream.Git("-C", path, "submodule", "--quiet", "deinit", "--force", "vendor/lib")
+	check(gitDir)
+}
+
 func TestWorktreeAddSaysHowToGoOnAfterAFailure(t *testing.T) {
 	repo := gittest.NewRepo(t)
 	sub := gittest.InitRepo(t)

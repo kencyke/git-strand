@@ -3,12 +3,15 @@ package worktree_test
 import (
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/kencyke/git-drill/internal/git"
+	"github.com/kencyke/git-drill/internal/snapshot"
 	"github.com/kencyke/git-drill/internal/testutil/gittest"
 	"github.com/kencyke/git-drill/internal/worktree"
 )
@@ -39,6 +42,11 @@ func run(t *testing.T, dir string, args ...string) {
 	}
 }
 
+func remove(t *testing.T, dir string, o worktree.RemoveOptions) error {
+	t.Helper()
+	return worktree.Remove(t.Context(), gitIn(dir), o)
+}
+
 func write(t *testing.T, path, content string) {
 	t.Helper()
 	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
@@ -46,7 +54,71 @@ func write(t *testing.T, path, content string) {
 	}
 }
 
-func TestRemoveKeepsAWorktreeWithWorkThatIsNowhereElse(t *testing.T) {
+// modules returns where the main working tree of repo has the repository of
+// the submodule at path, and of the submodule at each further path inside it.
+func modules(repo gittest.Repo, path ...string) string {
+	dir := filepath.Join(repo.Dir, ".git")
+	for _, p := range path {
+		dir = filepath.Join(dir, "modules", filepath.FromSlash(p))
+	}
+	return dir
+}
+
+// inGitDir returns a Git for the repository at gitDir. It names the work
+// tree, as git fails if the one that the repository names itself is gone.
+func inGitDir(gitDir string) git.Git {
+	return gitIn(gitDir).WithEnv("GIT_DIR="+gitDir, "GIT_WORK_TREE="+gitDir)
+}
+
+// refsOf returns the refs of repo, and of the repositories that its main
+// working tree has for vendor/middle and the submodule of that one. Remove
+// changes none of them.
+func refsOf(t *testing.T, repo gittest.Repo) string {
+	t.Helper()
+	var all strings.Builder
+	for _, gitDir := range []string{modules(repo), modules(repo, "vendor/middle"), modules(repo, "vendor/middle", "deps/leaf")} {
+		if _, err := os.Stat(gitDir); os.IsNotExist(err) {
+			continue
+		}
+		refs, err := inGitDir(gitDir).Output(t.Context(), "for-each-ref")
+		if err != nil {
+			t.Fatal(err)
+		}
+		fmt.Fprintf(&all, "%s:\n%s\n", gitDir, refs)
+	}
+	return all.String()
+}
+
+// checkUnsaved fails unless err is an UnsavedError for the worktree topic at
+// path, which is still there.
+func checkUnsaved(t *testing.T, err error, path string) *worktree.UnsavedError {
+	t.Helper()
+	unsaved, ok := errors.AsType[*worktree.UnsavedError](err)
+	if !ok {
+		t.Fatalf("error = %v, want an UnsavedError", err)
+	}
+	if unsaved.Name != "topic" || unsaved.Path != path {
+		t.Errorf("error names %q at %q, want %q at %q", unsaved.Name, unsaved.Path, "topic", path)
+	}
+	if _, err := os.Stat(path); err != nil {
+		t.Errorf("the worktree is gone: %v", err)
+	}
+	return unsaved
+}
+
+// only is what Remove says of a commit of submodule with its id replaced.
+func only(submodule, subject string) string {
+	return "commit <id> in " + submodule + ", which only this worktree has: " + subject
+}
+
+func checkRemoved(t *testing.T, path string) {
+	t.Helper()
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Errorf("the worktree is still there: %v", err)
+	}
+}
+
+func TestRemoveLeavesAWorktreeThatHasChanges(t *testing.T) {
 	tests := []struct {
 		name string
 		// work is done in the worktree at path.
@@ -79,42 +151,24 @@ func TestRemoveKeepsAWorktreeWithWorkThatIsNowhereElse(t *testing.T) {
 			want: []string{" M vendor/middle/deps/leaf/leaf.txt", "?? vendor/middle/deps/leaf/new.txt"},
 		},
 		{
-			// The worktree itself is clean: the new commit of the submodule
-			// is committed in it.
-			name: "commit of a submodule that is on no remote",
+			// The worktree does not record the new commit of the submodule,
+			// which is a change of the worktree.
+			name: "commit of a submodule that the worktree does not record",
 			work: func(t *testing.T, path string) {
-				middle := filepath.Join(path, "vendor", "middle")
-				run(t, middle, "commit", "--quiet", "--allow-empty", "-m", "local work")
-				run(t, path, "commit", "--quiet", "--all", "-m", "use the local work")
+				run(t, filepath.Join(path, "vendor", "middle"), "commit", "--quiet", "--allow-empty", "-m", "local work")
 			},
-			want: []string{"commit <id> in vendor/middle, which is on no remote: local work"},
+			want: []string{" M vendor/middle", only("vendor/middle", "local work")},
 		},
 		{
-			name: "commit on a branch of a submodule that is not checked out",
+			name: "file in the place of the directory that a submodule is in",
 			work: func(t *testing.T, path string) {
-				middle := filepath.Join(path, "vendor", "middle")
-				run(t, middle, "switch", "--quiet", "-c", "side")
-				run(t, middle, "commit", "--quiet", "--allow-empty", "-m", "on a side branch")
-				run(t, middle, "switch", "--quiet", "--detach", "HEAD~1")
+				run(t, path, "submodule", "--quiet", "deinit", "--force", "vendor/middle")
+				if err := os.RemoveAll(filepath.Join(path, "vendor")); err != nil {
+					t.Fatal(err)
+				}
+				write(t, filepath.Join(path, "vendor"), "new")
 			},
-			want: []string{"commit <id> in vendor/middle, which is on no remote: on a side branch"},
-		},
-		{
-			name: "stash of a submodule",
-			work: func(t *testing.T, path string) {
-				middle := filepath.Join(path, "vendor", "middle")
-				write(t, filepath.Join(middle, "middle.txt"), "changed")
-				run(t, middle, "stash", "--quiet")
-			},
-			want: []string{"stashed changes in vendor/middle"},
-		},
-		{
-			name: "commit on a detached HEAD",
-			work: func(t *testing.T, path string) {
-				run(t, path, "switch", "--quiet", "--detach")
-				run(t, path, "commit", "--quiet", "--allow-empty", "-m", "on no branch")
-			},
-			want: []string{"commit <id>, which is on no branch, tag or remote: on no branch"},
+			want: []string{" D vendor/middle", "?? vendor"},
 		},
 	}
 	for _, tt := range tests {
@@ -122,43 +176,343 @@ func TestRemoveKeepsAWorktreeWithWorkThatIsNowhereElse(t *testing.T) {
 			repo, path := withSubmodules(t)
 			tt.work(t, path)
 
-			err := worktree.Remove(t.Context(), gitIn(repo.Dir), worktree.RemoveOptions{Name: "topic"})
+			refs := refsOf(t, repo)
 
-			unsaved, ok := errors.AsType[*worktree.UnsavedError](err)
-			if !ok {
-				t.Fatalf("error = %v, want an UnsavedError", err)
-			}
-			if got := withoutIDs(unsaved.Work); !slices.Equal(got, tt.want) {
+			err := remove(t, repo.Dir, worktree.RemoveOptions{Name: "topic"})
+
+			if got := withoutIDs(checkUnsaved(t, err, path).Work); !slices.Equal(got, tt.want) {
 				t.Errorf("work = %q, want %q", got, tt.want)
 			}
-			if unsaved.Name != "topic" || unsaved.Path != path {
-				t.Errorf("error names %q at %q, want %q at %q", unsaved.Name, unsaved.Path, "topic", path)
-			}
-			if _, err := os.Stat(path); err != nil {
-				t.Errorf("the worktree is gone: %v", err)
-			}
 
-			if err := worktree.Remove(t.Context(), gitIn(repo.Dir), worktree.RemoveOptions{Name: "topic", Force: true}); err != nil {
+			if err := remove(t, repo.Dir, worktree.RemoveOptions{Name: "topic", Force: true}); err != nil {
 				t.Fatalf("Remove with Force: %v", err)
 			}
-			if _, err := os.Stat(path); !os.IsNotExist(err) {
-				t.Errorf("the worktree is still there after Remove with Force: %v", err)
+			checkRemoved(t, path)
+			if got := refsOf(t, repo); got != refs {
+				t.Errorf("refs after Remove:\n%s\nwant them as before:\n%s", got, refs)
 			}
 		})
 	}
 }
 
-// withoutIDs replaces the abbreviated commit ids, which differ from run to run.
-func withoutIDs(work []string) []string {
-	plain := make([]string, len(work))
-	for i, line := range work {
-		plain[i] = line
-		if rest, ok := strings.CutPrefix(line, "commit "); ok {
-			id := rest[:strings.IndexAny(rest, " ,")]
-			plain[i] = "commit <id>" + strings.TrimPrefix(rest, id)
-		}
+// The repository of a submodule goes with the worktree, and with it the commits
+// that it alone has. Remove leaves it to the user to keep them, and goes on
+// once the submodule of the main working tree has them on a ref.
+func TestRemoveLeavesAWorktreeWithCommitsThatOnlyASubmoduleOfItHas(t *testing.T) {
+	tests := []struct {
+		name string
+		// work is done in the worktree at path, and leaves it without changes.
+		work func(t *testing.T, path string)
+		// submodule has the commits with the subjects want.
+		submodule string
+		want      []string
+	}{
+		{
+			name: "commits that the worktree records",
+			work: func(t *testing.T, path string) {
+				middle := filepath.Join(path, "vendor", "middle")
+				run(t, middle, "commit", "--quiet", "--allow-empty", "-m", "local work")
+				run(t, middle, "commit", "--quiet", "--allow-empty", "-m", "more local work")
+				run(t, path, "commit", "--quiet", "--all", "-m", "use the local work")
+			},
+			// The one that the other was made on is not listed: whatever
+			// keeps the other keeps it.
+			submodule: "vendor/middle", want: []string{"more local work"},
+		},
+		{
+			name: "commit on a branch that is not checked out",
+			work: func(t *testing.T, path string) {
+				middle := filepath.Join(path, "vendor", "middle")
+				run(t, middle, "switch", "--quiet", "-c", "side")
+				run(t, middle, "commit", "--quiet", "--allow-empty", "-m", "on a side branch")
+				run(t, middle, "switch", "--quiet", "--detach", "HEAD~1")
+			},
+			submodule: "vendor/middle", want: []string{"on a side branch"},
+		},
+		{
+			// The snapshots of a submodule are refs of its own repository.
+			name: "snapshot made in a submodule",
+			work: func(t *testing.T, path string) {
+				middle := filepath.Join(path, "vendor", "middle")
+				write(t, filepath.Join(middle, "middle.txt"), "tried")
+				if _, err := snapshot.Create(t.Context(), gitIn(middle), snapshot.CreateOptions{Name: "keep"}, io.Discard); err != nil {
+					t.Fatal(err)
+				}
+				run(t, middle, "restore", "middle.txt")
+			},
+			submodule: "vendor/middle", want: []string{"Snapshot keep"},
+		},
+		{
+			// Only the newest entry is what a ref is at. The others go as well.
+			name: "entries of the stash",
+			work: func(t *testing.T, path string) {
+				middle := filepath.Join(path, "vendor", "middle")
+				for _, tried := range []string{"first try", "second try"} {
+					write(t, filepath.Join(middle, "middle.txt"), tried)
+					run(t, middle, "stash", "push", "--quiet", "-m", tried)
+				}
+			},
+			submodule: "vendor/middle", want: []string{"On (no branch): first try", "On (no branch): second try"},
+		},
+		{
+			name: "branches that part at a commit made there",
+			work: func(t *testing.T, path string) {
+				middle := filepath.Join(path, "vendor", "middle")
+				run(t, middle, "switch", "--quiet", "-c", "one")
+				run(t, middle, "commit", "--quiet", "--allow-empty", "-m", "shared")
+				run(t, middle, "commit", "--quiet", "--allow-empty", "-m", "on one")
+				run(t, middle, "switch", "--quiet", "-c", "other", "HEAD~1")
+				run(t, middle, "commit", "--quiet", "--allow-empty", "-m", "on the other")
+				run(t, middle, "switch", "--quiet", "--detach", "HEAD~2")
+			},
+			submodule: "vendor/middle", want: []string{"on one", "on the other"},
+		},
+		{
+			name: "commit of a nested submodule",
+			work: func(t *testing.T, path string) {
+				// The main working tree checks out the submodules of its
+				// submodules only when told to.
+				run(t, filepath.Dir(filepath.Dir(path)), "submodule", "--quiet", "update", "--init", "--recursive")
+				middle := filepath.Join(path, "vendor", "middle")
+				run(t, filepath.Join(middle, "deps", "leaf"), "commit", "--quiet", "--allow-empty", "-m", "work in the leaf")
+				run(t, middle, "switch", "--quiet", "-c", "with-leaf")
+				run(t, middle, "commit", "--quiet", "--all", "-m", "use the leaf")
+				run(t, middle, "push", "--quiet", "origin", "with-leaf")
+				run(t, path, "commit", "--quiet", "--all", "-m", "use the middle")
+			},
+			// The commit of vendor/middle is pushed.
+			submodule: "vendor/middle/deps/leaf", want: []string{"work in the leaf"},
+		},
 	}
-	return plain
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			repo, path := withSubmodules(t)
+			tt.work(t, path)
+			// No remote is asked: none of them is there to answer.
+			for _, submodule := range []string{"vendor/middle", "vendor/middle/deps/leaf"} {
+				run(t, filepath.Join(path, filepath.FromSlash(submodule)), "remote", "set-url", "origin", filepath.Join(t.TempDir(), "gone"))
+			}
+			refs := refsOf(t, repo)
+
+			unsaved := checkUnsaved(t, remove(t, repo.Dir, worktree.RemoveOptions{Name: "topic"}), path)
+
+			want := make([]string, len(tt.want))
+			for i, subject := range tt.want {
+				want[i] = only(tt.submodule, subject)
+			}
+			got := withoutIDs(unsaved.Work)
+			slices.Sort(got)
+			if !slices.Equal(got, want) {
+				t.Errorf("work = %q, want %q", got, want)
+			}
+			if got := refsOf(t, repo); got != refs {
+				t.Errorf("refs after Remove:\n%s\nwant them as before:\n%s", got, refs)
+			}
+			in := filepath.FromSlash(tt.submodule)
+			for i, line := range unsaved.Work {
+				id := strings.Fields(line)[1]
+				run(t, filepath.Join(repo.Dir, in), "fetch", "--quiet", filepath.Join(path, in), id+":refs/heads/"+fmt.Sprint("kept-", i))
+			}
+			if err := remove(t, repo.Dir, worktree.RemoveOptions{Name: "topic"}); err != nil {
+				t.Fatalf("Remove with the commits on branches of the main working tree: %v", err)
+			}
+			checkRemoved(t, path)
+		})
+	}
+}
+
+func TestRemoveGoesOnOnceTheCommitsOfASubmoduleArePushed(t *testing.T) {
+	repo, path := withSubmodules(t)
+	middle := filepath.Join(path, "vendor", "middle")
+	run(t, middle, "commit", "--quiet", "--allow-empty", "-m", "local work")
+	run(t, path, "commit", "--quiet", "--all", "-m", "use the local work")
+	unsaved := checkUnsaved(t, remove(t, repo.Dir, worktree.RemoveOptions{Name: "topic"}), path)
+	if got, want := withoutIDs(unsaved.Work), []string{only("vendor/middle", "local work")}; !slices.Equal(got, want) {
+		t.Errorf("work = %q, want %q", got, want)
+	}
+
+	run(t, middle, "push", "--quiet", "origin", "HEAD:refs/heads/pushed")
+
+	if err := remove(t, repo.Dir, worktree.RemoveOptions{Name: "topic"}); err != nil {
+		t.Fatalf("Remove after a push: %v", err)
+	}
+	checkRemoved(t, path)
+}
+
+// Whatever is in the worktree, one command removes it.
+func TestRemoveWithForceDoesNotLook(t *testing.T) {
+	repo, path := withSubmodules(t)
+	middle := filepath.Join(path, "vendor", "middle")
+	write(t, filepath.Join(middle, "middle.txt"), "tried")
+	run(t, middle, "stash", "push", "--quiet")
+	run(t, middle, "commit", "--quiet", "--allow-empty", "-m", "local work")
+	write(t, filepath.Join(middle, "new.txt"), "new")
+	write(t, filepath.Join(path, "tracked.txt"), "changed")
+	// To look at this submodule fails.
+	write(t, filepath.Join(middle, "deps", "leaf", ".git"), "not what git writes")
+	if err := remove(t, repo.Dir, worktree.RemoveOptions{Name: "topic"}); err == nil {
+		t.Fatal("Remove without Force succeeded")
+	}
+	refs := refsOf(t, repo)
+
+	if err := remove(t, repo.Dir, worktree.RemoveOptions{Name: "topic", Force: true}); err != nil {
+		t.Fatalf("Remove with Force: %v", err)
+	}
+
+	checkRemoved(t, path)
+	if got := refsOf(t, repo); got != refs {
+		t.Errorf("refs after Remove:\n%s\nwant them as before:\n%s", got, refs)
+	}
+}
+
+// headOf returns the commit that HEAD of the worktree at path is at.
+func headOf(t *testing.T, path string) string {
+	t.Helper()
+	head, err := gitIn(path).Output(t.Context(), "rev-parse", "HEAD")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return head
+}
+
+// The reflog of HEAD goes with the worktree, so that nothing names the commits
+// once it is gone. Remove goes on once a branch does.
+func TestRemoveLeavesAWorktreeWithCommitsThatNoRefReaches(t *testing.T) {
+	tests := []struct {
+		name string
+		// work is done in the worktree at path, which is on a detached HEAD.
+		work func(t *testing.T, path string)
+		// want is the work listed, with <head> for the commit HEAD is at.
+		want []string
+	}{
+		{
+			name: "one commit",
+			work: func(t *testing.T, path string) {
+				run(t, path, "commit", "--quiet", "--allow-empty", "-m", "on no branch")
+			},
+			want: []string{"commit <head>, which no ref reaches: on no branch"},
+		},
+		{
+			// Whatever keeps the newest one keeps the other.
+			name: "commits made one on the other",
+			work: func(t *testing.T, path string) {
+				run(t, path, "commit", "--quiet", "--allow-empty", "-m", "on no branch")
+				run(t, path, "commit", "--quiet", "--allow-empty", "-m", "on no branch either")
+			},
+			want: []string{"commit <head> and 1 before it, which no ref reaches: on no branch either"},
+		},
+		{
+			// The refs of a bisect are those of the worktree alone, and go with it.
+			name: "commits that only the refs of a bisect reach",
+			work: func(t *testing.T, path string) {
+				run(t, path, "commit", "--quiet", "--allow-empty", "-m", "good")
+				run(t, path, "commit", "--quiet", "--allow-empty", "-m", "bad")
+				run(t, path, "bisect", "start", "HEAD", "HEAD~1")
+				if refs, err := gitIn(path).Output(t.Context(), "for-each-ref", "--points-at", "HEAD", "refs/bisect"); err != nil || refs == "" {
+					t.Fatalf("no ref of the bisect is at HEAD: %q, %v", refs, err)
+				}
+			},
+			want: []string{"commit <head> and 1 before it, which no ref reaches: bad"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			repo, path := withSubmodules(t)
+			run(t, path, "switch", "--quiet", "--detach")
+			tt.work(t, path)
+			head := headOf(t, path)
+			refs := refsOf(t, repo)
+
+			unsaved := checkUnsaved(t, remove(t, repo.Dir, worktree.RemoveOptions{Name: "topic"}), path)
+
+			want := make([]string, len(tt.want))
+			for i, line := range tt.want {
+				want[i] = strings.ReplaceAll(line, "<head>", head)
+			}
+			if !slices.Equal(unsaved.Work, want) {
+				t.Errorf("work = %q, want %q", unsaved.Work, want)
+			}
+			if got := refsOf(t, repo); got != refs {
+				t.Errorf("refs after Remove:\n%s\nwant them as before:\n%s", got, refs)
+			}
+
+			repo.Git("branch", "kept", head)
+			if err := remove(t, repo.Dir, worktree.RemoveOptions{Name: "topic"}); err != nil {
+				t.Fatalf("Remove with the commits on a branch: %v", err)
+			}
+			checkRemoved(t, path)
+		})
+	}
+}
+
+// All that would be lost is listed at once.
+func TestRemoveListsChangesNextToCommitsThatNoRefReaches(t *testing.T) {
+	repo, path := withSubmodules(t)
+	run(t, path, "switch", "--quiet", "--detach")
+	run(t, path, "commit", "--quiet", "--allow-empty", "-m", "on no branch")
+	write(t, filepath.Join(path, "new.txt"), "new")
+
+	unsaved := checkUnsaved(t, remove(t, repo.Dir, worktree.RemoveOptions{Name: "topic"}), path)
+
+	if got, want := withoutIDs(unsaved.Work), []string{"?? new.txt", "commit <id>, which no ref reaches: on no branch"}; !slices.Equal(got, want) {
+		t.Errorf("work = %q, want %q", got, want)
+	}
+}
+
+func TestRemoveGoesOnWithACommitThatARefReachesOrWithForce(t *testing.T) {
+	tests := []struct {
+		name string
+		// work leaves the worktree at path with a commit made in it.
+		work func(t *testing.T, path string)
+		o    worktree.RemoveOptions
+	}{
+		{
+			name: "on the branch of the worktree",
+			work: func(t *testing.T, path string) {
+				run(t, path, "commit", "--quiet", "--allow-empty", "-m", "on the branch")
+			},
+		},
+		{
+			name: "on a detached HEAD that a tag is at",
+			work: func(t *testing.T, path string) {
+				run(t, path, "switch", "--quiet", "--detach")
+				run(t, path, "commit", "--quiet", "--allow-empty", "-m", "tagged")
+				run(t, path, "tag", "kept")
+			},
+		},
+		{
+			name: "on a detached HEAD that a snapshot is at",
+			work: func(t *testing.T, path string) {
+				run(t, path, "switch", "--quiet", "--detach")
+				run(t, path, "commit", "--quiet", "--allow-empty", "-m", "in a snapshot")
+				if _, err := snapshot.Create(t.Context(), gitIn(path), snapshot.CreateOptions{Name: "kept"}, io.Discard); err != nil {
+					t.Fatal(err)
+				}
+			},
+		},
+		{
+			// With --force nothing is looked at.
+			name: "on a detached HEAD, with force",
+			work: func(t *testing.T, path string) {
+				run(t, path, "switch", "--quiet", "--detach")
+				run(t, path, "commit", "--quiet", "--allow-empty", "-m", "on no branch")
+			},
+			o: worktree.RemoveOptions{Force: true},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			repo, path := withSubmodules(t)
+			tt.work(t, path)
+			tt.o.Name = "topic"
+
+			if err := remove(t, repo.Dir, tt.o); err != nil {
+				t.Fatal(err)
+			}
+
+			checkRemoved(t, path)
+		})
+	}
 }
 
 func TestRemoveRemovesACleanWorktreeAndKeepsItsBranch(t *testing.T) {
@@ -173,13 +527,11 @@ func TestRemoveRemovesACleanWorktreeAndKeepsItsBranch(t *testing.T) {
 	write(t, filepath.Join(path, ".env"), "SECRET=1")
 
 	// From inside the worktree, as a user who is done with it.
-	if err := worktree.Remove(t.Context(), gitIn(path), worktree.RemoveOptions{Name: "topic"}); err != nil {
+	if err := remove(t, path, worktree.RemoveOptions{Name: "topic"}); err != nil {
 		t.Fatalf("Remove: %v", err)
 	}
 
-	if _, err := os.Stat(path); !os.IsNotExist(err) {
-		t.Errorf("the worktree is still there: %v", err)
-	}
+	checkRemoved(t, path)
 	if subject := repo.Git("log", "-1", "--format=%s", "topic"); subject != "on the branch" {
 		t.Errorf("branch topic is at %q, want it kept with its commit", subject)
 	}
@@ -188,30 +540,11 @@ func TestRemoveRemovesACleanWorktreeAndKeepsItsBranch(t *testing.T) {
 	}
 }
 
-func TestRemoveListsOnlySomeOfManyCommits(t *testing.T) {
-	repo, path := withSubmodules(t)
-	middle := filepath.Join(path, "vendor", "middle")
-	for i := range 12 {
-		run(t, middle, "commit", "--quiet", "--allow-empty", "-m", fmt.Sprint("local ", i))
-	}
-
-	err := worktree.Remove(t.Context(), gitIn(repo.Dir), worktree.RemoveOptions{Name: "topic"})
-
-	unsaved, ok := errors.AsType[*worktree.UnsavedError](err)
-	if !ok {
-		t.Fatalf("error = %v, want an UnsavedError", err)
-	}
-	// The worktree sees the submodule at another commit, then ten commits and the rest.
-	if len(unsaved.Work) != 12 || unsaved.Work[11] != "2 more commits in vendor/middle, which are on no remote" {
-		t.Errorf("work = %q, want ten commits and a line for the other two", unsaved.Work)
-	}
-}
-
 func TestRemoveLeavesALockedWorktreeToGit(t *testing.T) {
 	repo, path := withSubmodules(t)
 	repo.Git("worktree", "lock", path)
 
-	err := worktree.Remove(t.Context(), gitIn(repo.Dir), worktree.RemoveOptions{Name: "topic", Force: true})
+	err := remove(t, repo.Dir, worktree.RemoveOptions{Name: "topic", Force: true})
 
 	if err == nil {
 		t.Error("Remove of a locked worktree succeeded, want git's refusal")
@@ -221,13 +554,29 @@ func TestRemoveLeavesALockedWorktreeToGit(t *testing.T) {
 	}
 }
 
+// git does not look at such a worktree either.
+func TestRemoveOfAWorktreeWhoseDirectoryIsGone(t *testing.T) {
+	repo, path := withSubmodules(t)
+	if err := os.RemoveAll(path); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := remove(t, repo.Dir, worktree.RemoveOptions{Name: "topic"}); err != nil {
+		t.Fatalf("Remove: %v", err)
+	}
+
+	if list := repo.Git("worktree", "list", "--porcelain"); strings.Contains(list, path) {
+		t.Errorf("git still lists the worktree:\n%s", list)
+	}
+}
+
 func TestRemoveOfAnUnknownName(t *testing.T) {
 	repo := gittest.NewRepo(t)
 	repo.Commit("first")
 	// A directory in the right place that is not a worktree is not removed.
 	repo.WriteFile(".worktrees/topic/keep.txt", "keep")
 
-	err := worktree.Remove(t.Context(), gitIn(repo.Dir), worktree.RemoveOptions{Name: "topic", Force: true})
+	err := remove(t, repo.Dir, worktree.RemoveOptions{Name: "topic", Force: true})
 
 	if err == nil || !strings.Contains(err.Error(), "there is no worktree 'topic'") {
 		t.Errorf("error = %v, want that there is no such worktree", err)
@@ -235,4 +584,312 @@ func TestRemoveOfAnUnknownName(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(repo.Dir, ".worktrees", "topic", "keep.txt")); err != nil {
 		t.Errorf("the directory was touched: %v", err)
 	}
+}
+
+// withLibrary returns a repository with the submodule vendor/lib, of which
+// upstream is the remote, recorded at the commit of the tag v1. The tag is on
+// no branch, so that none of the remote-tracking branches reaches the commit.
+func withLibrary(t *testing.T) (repo, upstream gittest.Repo) {
+	t.Helper()
+	repo = gittest.NewRepo(t)
+	upstream = gittest.InitRepo(t)
+	upstream.WriteFile("lib.txt", "lib")
+	upstream.Commit("on main")
+	upstream.Commit("more on main")
+	upstream.Git("switch", "--quiet", "--detach")
+	upstream.Commit("released")
+	upstream.Git("tag", "v1")
+	upstream.Git("switch", "--quiet", "main")
+	repo.AddSubmodule(upstream, "vendor/lib")
+	run(t, filepath.Join(repo.Dir, "vendor", "lib"), "switch", "--quiet", "--detach", "v1")
+	repo.Commit("record vendor/lib at v1")
+	return repo, upstream
+}
+
+// tagAgain gives upstream, of withLibrary, the tag v2 at another commit that
+// is on no branch.
+func tagAgain(upstream gittest.Repo) {
+	upstream.Git("switch", "--quiet", "--detach")
+	upstream.Commit("released again")
+	upstream.Git("tag", "v2")
+	upstream.Git("switch", "--quiet", "main")
+}
+
+// A submodule is often at a commit that none of its remote-tracking branches
+// reaches. In a worktree that nothing was done in, the main working tree has
+// that commit as well, so nothing is lost and there is no remote to ask.
+func TestRemoveOfAWorktreeWhoseSubmodulesNothingWasDoneIn(t *testing.T) {
+	tests := []struct {
+		name string
+		// record changes how repo records vendor/lib.
+		record func(t *testing.T, repo, upstream gittest.Repo)
+	}{
+		{name: "submodule at a tag that is on no branch", record: func(*testing.T, gittest.Repo, gittest.Repo) {}},
+		{
+			// The clone in the worktree has the tag, and the main working
+			// tree does not.
+			name:   "submodule whose remote has got another tag that is on no branch",
+			record: func(_ *testing.T, _, upstream gittest.Repo) { tagAgain(upstream) },
+		},
+		{
+			// git clones the tip alone and then fetches the commit by its
+			// id, without history from the one to the other.
+			name: "shallow submodule below the tip of its branch",
+			record: func(t *testing.T, repo, _ gittest.Repo) {
+				run(t, filepath.Join(repo.Dir, "vendor", "lib"), "switch", "--quiet", "--detach", "origin/main~1")
+				repo.Git("config", "--file", ".gitmodules", "submodule.vendor/lib.shallow", "true")
+				repo.Commit("record vendor/lib below the tip, shallow")
+			},
+		},
+		{
+			name: "submodule on a branch of its remote",
+			record: func(t *testing.T, repo, _ gittest.Repo) {
+				run(t, filepath.Join(repo.Dir, "vendor", "lib"), "switch", "--quiet", "--detach", "origin/main")
+				repo.Commit("record vendor/lib at the tip")
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			repo, upstream := withLibrary(t)
+			tt.record(t, repo, upstream)
+			// The clone is made over the transport of a remote on another
+			// machine, which a shallow clone needs.
+			repo.Git("config", "submodule.vendor/lib.url", "file://"+upstream.Dir)
+			path, _ := add(t, repo.Dir, worktree.AddOptions{Name: "topic"})
+			if err := os.Rename(upstream.Dir, upstream.Dir+".gone"); err != nil {
+				t.Fatal(err)
+			}
+
+			if err := remove(t, repo.Dir, worktree.RemoveOptions{Name: "topic"}); err != nil {
+				t.Fatalf("Remove: %v", err)
+			}
+			checkRemoved(t, path)
+		})
+	}
+}
+
+// Nothing in a submodule says that a remote has a commit that only a tag of
+// the remote reaches. It is taken for one that was made there until the main
+// working tree has it too.
+func TestRemoveGoesOnOnceTheMainWorkingTreeHasTheTagThatASubmoduleIsAt(t *testing.T) {
+	repo, upstream := withLibrary(t)
+	path, _ := add(t, repo.Dir, worktree.AddOptions{Name: "topic"})
+	tagAgain(upstream)
+	lib := filepath.Join(path, "vendor", "lib")
+	run(t, lib, "fetch", "--quiet", "origin", "tag", "v2")
+	run(t, lib, "switch", "--quiet", "--detach", "v2")
+	run(t, path, "commit", "--quiet", "--all", "-m", "record vendor/lib at v2")
+
+	unsaved := checkUnsaved(t, remove(t, repo.Dir, worktree.RemoveOptions{Name: "topic"}), path)
+	if got, want := withoutIDs(unsaved.Work), []string{only("vendor/lib", "released again")}; !slices.Equal(got, want) {
+		t.Errorf("work = %q, want %q", got, want)
+	}
+
+	run(t, filepath.Join(repo.Dir, "vendor", "lib"), "fetch", "--quiet", "--tags", "origin")
+	if err := remove(t, repo.Dir, worktree.RemoveOptions{Name: "topic"}); err != nil {
+		t.Fatalf("Remove with the tag in the main working tree: %v", err)
+	}
+	checkRemoved(t, path)
+}
+
+// The repository of a submodule names a work tree. git fails there if it is
+// gone, as it is while the main working tree is without the submodule.
+func TestRemoveLooksWhileTheMainWorkingTreeIsWithoutTheSubmodule(t *testing.T) {
+	repo, _ := withLibrary(t)
+	path, _ := add(t, repo.Dir, worktree.AddOptions{Name: "topic"})
+	untouched, _ := add(t, repo.Dir, worktree.AddOptions{Name: "untouched"})
+	run(t, filepath.Join(path, "vendor", "lib"), "commit", "--quiet", "--allow-empty", "-m", "local work")
+	run(t, path, "commit", "--quiet", "--all", "-m", "use the local work")
+	if err := os.RemoveAll(filepath.Join(repo.Dir, "vendor")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := gitIn(modules(repo, "vendor/lib")).Output(t.Context(), "rev-parse", "HEAD"); err == nil {
+		t.Fatal("git works in the repository of vendor/lib, want it to fail without the work tree")
+	}
+
+	// That repository still has the commit that vendor/lib is at here.
+	if err := remove(t, repo.Dir, worktree.RemoveOptions{Name: "untouched"}); err != nil {
+		t.Fatalf("Remove of a worktree that nothing was done in: %v", err)
+	}
+	checkRemoved(t, untouched)
+
+	unsaved := checkUnsaved(t, remove(t, repo.Dir, worktree.RemoveOptions{Name: "topic"}), path)
+	if got, want := withoutIDs(unsaved.Work), []string{only("vendor/lib", "local work")}; !slices.Equal(got, want) {
+		t.Errorf("work = %q, want %q", got, want)
+	}
+}
+
+// git removes the repository of every submodule with the worktree, also of
+// one that is not checked out any more. Nothing in the working tree tells of
+// the commits there.
+func TestRemoveLooksInTheRepositoryOfASubmoduleThatIsNotCheckedOut(t *testing.T) {
+	tests := []struct {
+		name string
+		// leave takes vendor/lib out of the worktree at path.
+		leave func(t *testing.T, path string)
+	}{
+		{name: "after a deinit", leave: func(t *testing.T, path string) {
+			run(t, path, "submodule", "--quiet", "deinit", "--force", "vendor/lib")
+		}},
+		{name: "on a branch without the submodule", leave: func(t *testing.T, path string) {
+			run(t, path, "switch", "--quiet", "-c", "plain-"+filepath.Base(path))
+			run(t, path, "rm", "--quiet", "vendor/lib")
+			run(t, path, "commit", "--quiet", "-m", "without vendor/lib")
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			repo, _ := withLibrary(t)
+			path, _ := add(t, repo.Dir, worktree.AddOptions{Name: "topic"})
+			untouched, _ := add(t, repo.Dir, worktree.AddOptions{Name: "untouched"})
+			lib := filepath.Join(path, "vendor", "lib")
+			run(t, lib, "commit", "--quiet", "--allow-empty", "-m", "local work")
+			run(t, path, "commit", "--quiet", "--all", "-m", "use the local work")
+			tt.leave(t, path)
+			tt.leave(t, untouched)
+			if changed, err := gitIn(path).Output(t.Context(), "status", "--short"); err != nil || changed != "" {
+				t.Fatalf("git status = %q, %v, want a worktree without changes", changed, err)
+			}
+
+			if err := remove(t, repo.Dir, worktree.RemoveOptions{Name: "untouched"}); err != nil {
+				t.Fatalf("Remove of a worktree that nothing was done in: %v", err)
+			}
+			checkRemoved(t, untouched)
+
+			gitDir := filepath.Join(modules(repo), "worktrees", "topic", "modules", "vendor", "lib")
+			unsaved := checkUnsaved(t, remove(t, repo.Dir, worktree.RemoveOptions{Name: "topic"}), path)
+			if got, want := withoutIDs(unsaved.Work), []string{only(gitDir, "local work")}; !slices.Equal(got, want) {
+				t.Errorf("work = %q, want %q", got, want)
+			}
+
+			if _, err := inGitDir(gitDir).Output(t.Context(), "push", "--quiet", modules(repo, "vendor/lib"), "HEAD:refs/heads/kept"); err != nil {
+				t.Fatal(err)
+			}
+			if err := remove(t, repo.Dir, worktree.RemoveOptions{Name: "topic"}); err != nil {
+				t.Fatalf("Remove with the commit on a branch of the main working tree: %v", err)
+			}
+			checkRemoved(t, path)
+		})
+	}
+}
+
+// The repository of a submodule that was cloned in place is in its directory,
+// and not where git keeps the others.
+func TestRemoveLooksInASubmoduleThatWasClonedInPlace(t *testing.T) {
+	repo, upstream := withLibrary(t)
+	repo.Git("worktree", "add", "--quiet", filepath.Join(".worktrees", "topic"))
+	path := filepath.Join(repo.Dir, ".worktrees", "topic")
+	lib := filepath.Join(path, "vendor", "lib")
+	run(t, path, "clone", "--quiet", upstream.Dir, lib)
+	run(t, lib, "commit", "--quiet", "--allow-empty", "-m", "local work")
+	run(t, path, "commit", "--quiet", "--all", "-m", "use the local work")
+	if info, err := os.Stat(filepath.Join(lib, ".git")); err != nil || !info.IsDir() {
+		t.Fatalf("vendor/lib has no repository in its directory: %v", err)
+	}
+
+	unsaved := checkUnsaved(t, remove(t, repo.Dir, worktree.RemoveOptions{Name: "topic"}), path)
+
+	if got, want := withoutIDs(unsaved.Work), []string{only("vendor/lib", "local work")}; !slices.Equal(got, want) {
+		t.Errorf("work = %q, want %q", got, want)
+	}
+}
+
+// git keeps the repository of a submodule in "modules/<name>". If the main
+// working tree has one with the name vendor/lib, "modules/vendor" is there and
+// is no repository.
+func TestRemoveLooksInASubmoduleWhoseNameIsADirectoryOfAnother(t *testing.T) {
+	repo, upstream := withLibrary(t)
+	repo.Git("switch", "--quiet", "--orphan", "flat")
+	// As a branch that was fetched: the submodule was never checked out here.
+	repo.WriteFile(".gitmodules", "[submodule \"vendor\"]\n\tpath = vendor\n\turl = "+upstream.Dir+"\n")
+	repo.Git("add", ".gitmodules")
+	repo.Git("update-index", "--add", "--cacheinfo", "160000,"+upstream.Git("rev-parse", "main")+",vendor")
+	repo.Git("commit", "--quiet", "-m", "vendor is the library")
+	repo.Git("switch", "--quiet", "--force", "main")
+	path, _ := add(t, repo.Dir, worktree.AddOptions{Name: "topic", CommitIsh: new("flat")})
+	if _, err := os.Stat(modules(repo, "vendor")); err != nil {
+		t.Fatalf("the main repository has no modules/vendor: %v", err)
+	}
+	run(t, filepath.Join(path, "vendor"), "commit", "--quiet", "--allow-empty", "-m", "local work")
+	run(t, path, "commit", "--quiet", "--all", "-m", "use the local work")
+
+	unsaved := checkUnsaved(t, remove(t, repo.Dir, worktree.RemoveOptions{Name: "topic"}), path)
+
+	if got, want := withoutIDs(unsaved.Work), []string{only("vendor", "local work")}; !slices.Equal(got, want) {
+		t.Errorf("work = %q, want %q", got, want)
+	}
+}
+
+// git does not tell a revision from a file of the same name, unless told where
+// the revisions end.
+func TestRemoveOfAWorktreeWithFilesThatHaveTheNameOfARevision(t *testing.T) {
+	repo := gittest.NewRepo(t)
+	upstream := gittest.InitRepo(t)
+	for _, r := range []gittest.Repo{repo, upstream} {
+		r.WriteFile("HEAD", "a file")
+		r.WriteFile("refs/stash", "a file")
+	}
+	upstream.Commit("lib")
+	repo.AddSubmodule(upstream, "vendor/lib")
+	clean, _ := add(t, repo.Dir, worktree.AddOptions{Name: "clean"})
+	path, _ := add(t, repo.Dir, worktree.AddOptions{Name: "topic", Detach: true, CommitIsh: new("main")})
+	lib := filepath.Join(path, "vendor", "lib")
+	write(t, filepath.Join(lib, "HEAD"), "tried")
+	run(t, lib, "stash", "push", "--quiet", "-m", "tried")
+	run(t, lib, "commit", "--quiet", "--allow-empty", "-m", "local work")
+	run(t, path, "commit", "--quiet", "--all", "-m", "use the local work")
+
+	if err := remove(t, repo.Dir, worktree.RemoveOptions{Name: "clean"}); err != nil {
+		t.Fatalf("Remove of a worktree that nothing was done in: %v", err)
+	}
+	checkRemoved(t, clean)
+
+	unsaved := checkUnsaved(t, remove(t, repo.Dir, worktree.RemoveOptions{Name: "topic"}), path)
+	want := []string{
+		"commit <id>, which no ref reaches: use the local work",
+		only("vendor/lib", "local work"),
+		only("vendor/lib", "On (no branch): tried"),
+	}
+	got := withoutIDs(unsaved.Work)
+	slices.Sort(got)
+	slices.Sort(want)
+	if !slices.Equal(got, want) {
+		t.Errorf("work = %q, want %q", got, want)
+	}
+}
+
+// A clone has no repository of a submodule until the submodule is checked
+// out in the main working tree. A worktree of it has the only one.
+func TestRemoveListsOnlySomeOfManyCommits(t *testing.T) {
+	origin, _ := withLibrary(t)
+	repo := gittest.InitRepo(t)
+	repo.Git("pull", "--quiet", origin.Dir, "main")
+	path, _ := add(t, repo.Dir, worktree.AddOptions{Name: "topic"})
+	lib := filepath.Join(path, "vendor", "lib")
+	for i := range 12 {
+		run(t, lib, "switch", "--quiet", "-c", fmt.Sprint("try-", i), "v1")
+		run(t, lib, "commit", "--quiet", "--allow-empty", "-m", fmt.Sprint("try ", i))
+	}
+	run(t, lib, "switch", "--quiet", "--detach", "v1")
+
+	unsaved := checkUnsaved(t, remove(t, repo.Dir, worktree.RemoveOptions{Name: "topic"}), path)
+
+	// Ten of the commits and a line for the rest.
+	if len(unsaved.Work) != 11 || unsaved.Work[10] != "2 more commits in vendor/lib, which only this worktree has" {
+		t.Errorf("work = %q, want ten commits and a line for the other two", unsaved.Work)
+	}
+}
+
+// withoutIDs replaces the commit ids, which differ from run to run.
+func withoutIDs(work []string) []string {
+	plain := make([]string, len(work))
+	for i, line := range work {
+		plain[i] = line
+		if rest, ok := strings.CutPrefix(line, "commit "); ok {
+			id := rest[:strings.IndexAny(rest, " ,")]
+			plain[i] = "commit <id>" + strings.TrimPrefix(rest, id)
+		}
+	}
+	return plain
 }

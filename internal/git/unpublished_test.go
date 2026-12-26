@@ -2,7 +2,9 @@ package git_test
 
 import (
 	"os"
+	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/kencyke/git-drill/internal/git"
@@ -121,5 +123,57 @@ func TestUnpublishedTips(t *testing.T) {
 				t.Errorf("tips = %q, want %q", got, want)
 			}
 		})
+	}
+}
+
+func TestUnreached(t *testing.T) {
+	repo := gittest.NewRepo(t)
+	onBranch := repo.Commit("on the branch")
+	repo.Git("switch", "--quiet", "--detach")
+	left := repo.Commit("left behind")
+	repo.Git("switch", "--quiet", "main")
+	other := gittest.InitRepo(t)
+	elsewhere := other.Commit("in another repository")
+	g := git.New(proc.Runner{}).In(repo.Dir)
+
+	got, err := g.Unreached(t.Context(), []string{elsewhere, onBranch, left})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{elsewhere, left}; !slices.Equal(got, want) {
+		t.Errorf("Unreached = %q, want the commit that is not here and the one that no ref reaches: %q", got, want)
+	}
+
+	if got, err := g.Unreached(t.Context(), nil); err != nil || got != nil {
+		t.Errorf("Unreached of no commit = %q, %v, want none", got, err)
+	}
+}
+
+// A fetch that git refuses for its shallow roots leaves such commits behind.
+func TestUnreachedOfACommitWithoutItsHistory(t *testing.T) {
+	repo := gittest.NewRepo(t)
+	onBranch := repo.Commit("on the branch")
+	other := gittest.InitRepo(t)
+	other.Commit("below")
+	top := other.Commit("on top")
+	// The commit alone, without the one that it was made on.
+	object := filepath.Join(".git", "objects", top[:2], top[2:])
+	content, err := os.ReadFile(filepath.Join(other.Dir, object))
+	if err != nil {
+		t.Fatal(err)
+	}
+	repo.WriteFile(object, string(content))
+	g := git.New(proc.Runner{}).In(repo.Dir)
+	if _, err := g.Output(t.Context(), "rev-list", top); err == nil || !strings.Contains(err.Error(), "exited with 128") {
+		t.Fatalf("rev-list of the commit: %v, want git to fail with 128 for the history that is missing", err)
+	}
+
+	got, err := g.Unreached(t.Context(), []string{onBranch, top})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// git cannot tell, so none of them counts as reached.
+	if want := []string{onBranch, top}; !slices.Equal(got, want) {
+		t.Errorf("Unreached = %q, want %q", got, want)
 	}
 }
