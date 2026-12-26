@@ -33,6 +33,39 @@ func TestWorktreeAddPrintsOnlyThePathOnStdout(t *testing.T) {
 	}
 }
 
+// What is given goes to git as it is, also when it is empty, as "$base" is
+// after the command that was to set it failed. git refuses it, and does not
+// start from HEAD instead.
+func TestWorktreeAddLeavesItToGitToRefuse(t *testing.T) {
+	tests := []struct {
+		name       string
+		args       []string
+		wantStderr string
+	}{
+		{name: "an empty commit-ish", args: []string{"topic", ""}, wantStderr: "fatal: invalid reference: \n"},
+		{name: "an empty commit-ish, detached", args: []string{"topic", "", "--detach"}, wantStderr: "fatal: invalid reference: \n"},
+		{name: "an empty new branch", args: []string{"topic", "-b", ""}, wantStderr: "fatal: '' is not a valid branch name\n"},
+		{name: "an empty branch to reset", args: []string{"topic", "-B", ""}, wantStderr: "fatal: '' is not a valid branch name\n"},
+		{name: "two ways to choose the branch", args: []string{"topic", "-b", "new", "--detach"}, wantStderr: "cannot be used together\n"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			repo := gittest.NewRepo(t)
+			repo.Commit("first")
+			t.Chdir(repo.Dir)
+
+			stdout, stderr, code := run(t, append([]string{"worktree", "add"}, tt.args...)...)
+
+			if code != exitFailure || stdout != "" || !strings.Contains(stderr, tt.wantStderr) {
+				t.Errorf("exit code = %d, stdout = %q, stderr = %q, want a failure in which git says %q", code, stdout, stderr, tt.wantStderr)
+			}
+			if worktrees := repo.Git("worktree", "list", "--porcelain"); strings.Contains(worktrees, "topic") {
+				t.Errorf("worktrees = %q, want none made", worktrees)
+			}
+		})
+	}
+}
+
 func TestWorktreeRemoveExitsWith3IfWorkWouldBeLost(t *testing.T) {
 	repo := gittest.NewRepo(t)
 	repo.Commit("first")
@@ -106,7 +139,6 @@ func TestWorktreeUsageErrors(t *testing.T) {
 		{name: "add without a name", args: []string{"worktree", "add"}, wantStderr: "git-drill: missing <name>\nSee 'git-drill worktree add -h'.\n"},
 		{name: "add with a path", args: []string{"worktree", "add", "../topic"}, wantStderr: "git-drill: invalid worktree name '../topic': " + invalid + "\nSee 'git-drill worktree add -h'.\n"},
 		{name: "add with too many arguments", args: []string{"worktree", "add", "topic", "main", "extra"}, wantStderr: "git-drill: unexpected argument 'extra'\nSee 'git-drill worktree add -h'.\n"},
-		{name: "add with two ways to choose the branch", args: []string{"worktree", "add", "-b", "new", "--detach", "topic"}, wantStderr: "git-drill: -b, -B and --detach cannot be used together\nSee 'git-drill worktree add -h'.\n"},
 		{name: "remove without a name", args: []string{"worktree", "remove"}, wantStderr: "git-drill: missing <name>\nSee 'git-drill worktree remove -h'.\n"},
 		{name: "remove with a path", args: []string{"worktree", "remove", ".worktrees/topic"}, wantStderr: "git-drill: invalid worktree name '.worktrees/topic': " + invalid + "\nSee 'git-drill worktree remove -h'.\n"},
 		{name: "remove with two names", args: []string{"worktree", "remove", "one", "two"}, wantStderr: "git-drill: unexpected argument 'two'\nSee 'git-drill worktree remove -h'.\n"},

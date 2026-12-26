@@ -38,15 +38,16 @@ func CheckName(name string) error {
 	return nil
 }
 
-// AddOptions say which worktree Add creates. At most one of NewBranch,
-// ResetBranch and Detach is set; they are -b, -B and --detach of "git worktree add".
+// AddOptions say which worktree Add creates. What is set goes to "git worktree
+// add" as it is, also an empty string: git says what it does not take.
 type AddOptions struct {
 	Name string
-	// CommitIsh is what to check out. Empty means the branch called Name,
-	// created from HEAD if it does not exist.
-	CommitIsh   string
-	NewBranch   string
-	ResetBranch string
+	// CommitIsh is what to check out. Without it, that is the branch called
+	// Name, created from HEAD if it does not exist.
+	CommitIsh *string
+	// NewBranch, ResetBranch and Detach are -b, -B and --detach.
+	NewBranch   *string
+	ResetBranch *string
 	Detach      bool
 }
 
@@ -102,17 +103,18 @@ func Add(ctx context.Context, g git.Git, o AddOptions, messages io.Writer) (stri
 	}
 
 	args := []string{"worktree", "add"}
-	switch {
-	case o.NewBranch != "":
-		args = append(args, "-b", o.NewBranch)
-	case o.ResetBranch != "":
-		args = append(args, "-B", o.ResetBranch)
-	case o.Detach:
+	if o.NewBranch != nil {
+		args = append(args, "-b", *o.NewBranch)
+	}
+	if o.ResetBranch != nil {
+		args = append(args, "-B", *o.ResetBranch)
+	}
+	if o.Detach {
 		args = append(args, "--detach")
 	}
 	args = append(args, "--", path)
-	if o.CommitIsh != "" {
-		args = append(args, o.CommitIsh)
+	if o.CommitIsh != nil {
+		args = append(args, *o.CommitIsh)
 	}
 	// Run where the user is: HEAD and <commit-ish> are theirs to mean.
 	if err := g.StdoutToStderr().Run(ctx, args...); err != nil {

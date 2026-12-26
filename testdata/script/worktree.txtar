@@ -54,6 +54,13 @@ stdout topic
 exec git drill worktree remove second
 ! exists .worktrees/second
 
+# What git does not take, git refuses: "$base" that a command failed to set
+# does not start a worktree from HEAD.
+! exec git drill worktree add nowhere ''
+! stdout .
+stderr '^fatal: invalid reference: $'
+! exists .worktrees/nowhere
+
 # A name is not a path.
 ! exec git drill worktree add ../outside
 stderr '^git-drill: invalid worktree name ''\.\./outside'': '

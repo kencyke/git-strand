@@ -62,26 +62,18 @@ If a step after the creation of the worktree fails, the worktree is kept and the
 			if len(args) > 2 {
 				return newUsageError(cmd, fmt.Errorf("unexpected argument '%s'", args[2]))
 			}
-			o := worktree.AddOptions{
-				Name:        args[0],
-				NewBranch:   cmd.String(flagNewBranch),
-				ResetBranch: cmd.String(flagResetBranch),
-				Detach:      cmd.Bool(flagDetach),
-			}
+			o := worktree.AddOptions{Name: args[0], Detach: cmd.Bool(flagDetach)}
 			if len(args) == 2 {
-				o.CommitIsh = args[1]
+				o.CommitIsh = new(args[1])
+			}
+			if cmd.IsSet(flagNewBranch) {
+				o.NewBranch = new(cmd.String(flagNewBranch))
+			}
+			if cmd.IsSet(flagResetBranch) {
+				o.ResetBranch = new(cmd.String(flagResetBranch))
 			}
 			if err := worktree.CheckName(o.Name); err != nil {
 				return newUsageError(cmd, err)
-			}
-			chosen := 0
-			for _, set := range []bool{o.NewBranch != "", o.ResetBranch != "", o.Detach} {
-				if set {
-					chosen++
-				}
-			}
-			if chosen > 1 {
-				return newUsageError(cmd, errors.New("-b, -B and --detach cannot be used together"))
 			}
 			path, err := worktree.Add(ctx, gitFrom(ctx), o, cmd.Root().ErrWriter)
 			if err != nil {

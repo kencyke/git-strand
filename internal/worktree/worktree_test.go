@@ -164,7 +164,7 @@ func TestAddLeavesAFileOfTheCheckoutAlone(t *testing.T) {
 	repo.Git("switch", "--quiet", "main")
 	repo.WriteFile("config.json", "local")
 
-	path, messages := add(t, repo.Dir, worktree.AddOptions{Name: "topic", CommitIsh: "tracks-it"})
+	path, messages := add(t, repo.Dir, worktree.AddOptions{Name: "topic", CommitIsh: new("tracks-it")})
 
 	if got := readFile(t, filepath.Join(path, "config.json")); got != "tracked" {
 		t.Errorf("config.json = %q, want the tracked content", got)
@@ -194,7 +194,7 @@ func TestAddDoesNotWriteThroughASymlinkOutOfTheWorktree(t *testing.T) {
 	repo.WriteFile("local/secret", "content")
 
 	var messages bytes.Buffer
-	_, err := worktree.Add(t.Context(), gitIn(repo.Dir), worktree.AddOptions{Name: "topic", CommitIsh: "links-out"}, &messages)
+	_, err := worktree.Add(t.Context(), gitIn(repo.Dir), worktree.AddOptions{Name: "topic", CommitIsh: new("links-out")}, &messages)
 
 	if _, ok := errors.AsType[*worktree.IncompleteError](err); !ok {
 		t.Errorf("error = %v, want an IncompleteError", err)
@@ -233,13 +233,13 @@ func TestAddChoosesTheBranchAsGitWorktreeAddDoes(t *testing.T) {
 	}{
 		{options: worktree.AddOptions{Name: "new-name"}, wantBranch: "new-name", wantCommit: second},
 		{options: worktree.AddOptions{Name: "existing"}, wantBranch: "existing", wantCommit: first},
-		{options: worktree.AddOptions{Name: "new-branch", NewBranch: "feature/x", CommitIsh: first}, wantBranch: "feature/x", wantCommit: first},
-		{options: worktree.AddOptions{Name: "reset-branch", ResetBranch: "feature/x"}, wantBranch: "feature/x", wantCommit: second},
-		{options: worktree.AddOptions{Name: "detached", Detach: true, CommitIsh: "existing"}, wantBranch: "", wantCommit: first},
+		{options: worktree.AddOptions{Name: "new-branch", NewBranch: new("feature/x"), CommitIsh: new(first)}, wantBranch: "feature/x", wantCommit: first},
+		{options: worktree.AddOptions{Name: "reset-branch", ResetBranch: new("feature/x")}, wantBranch: "feature/x", wantCommit: second},
+		{options: worktree.AddOptions{Name: "detached", Detach: true, CommitIsh: new("existing")}, wantBranch: "", wantCommit: first},
 	}
 	for _, tt := range tests {
 		t.Run(tt.options.Name, func(t *testing.T) {
-			if tt.options.ResetBranch != "" {
+			if tt.options.ResetBranch != nil {
 				// The branch is checked out in the worktree of the case before.
 				repo.Git("worktree", "remove", filepath.Join(".worktrees", "new-branch"))
 			}
