@@ -23,7 +23,7 @@ func worktreeCommand() *cli.Command {
 		Usage: "create and remove worktrees that are ready to work in",
 		Description: `"git worktree add" leaves the submodules of the new worktree unpopulated and gives it none of the files that git ignores, such as .env. "git drill worktree add" creates a worktree that has both, and "git drill worktree remove" removes one unless work would be lost with it.
 
-The worktrees are kept in one directory and are called by the name of their directory there. It is .worktrees in the main working tree, wherever the commands are run, unless the configuration variable drill.worktreeDir names another. A relative value is relative to the main working tree.
+The worktrees are kept in one directory and are called by the name of their directory there. It is .worktrees in the main working tree, wherever the commands are run, unless the configuration variable drill.worktreeDir names another. A relative value is relative to the main working tree. In a submodule, the main working tree is that of the submodule. In a repository made with "git clone --separate-git-dir", git does not tell where it is, and the value has to be an absolute path.
 
 If that directory is inside the main working tree and git does not ignore it, "add" lists it in the info/exclude file of the repository. Otherwise "git add --all" in the main working tree would record the worktrees as embedded repositories.`,
 		Commands: []*cli.Command{

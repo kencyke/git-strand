@@ -3,6 +3,7 @@ package worktree_test
 import (
 	"bytes"
 	"errors"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -431,4 +432,56 @@ func TestAddKeepsAWorktreeWhoseSubmodulesItCouldNotCheckOut(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(path, ".gitmodules")); err != nil {
 		t.Errorf("the worktree is not there: %v", err)
 	}
+}
+
+// git lists the repository of a submodule, inside the one around it, as its
+// main worktree.
+func TestAddInASubmodule(t *testing.T) {
+	repo, _ := withLibrary(t)
+	lib := filepath.Join(repo.Dir, "vendor", "lib")
+
+	path, _ := add(t, lib, worktree.AddOptions{Name: "fix"})
+
+	if want := filepath.Join(lib, ".worktrees", "fix"); path != want {
+		t.Errorf("path = %q, want %q", path, want)
+	}
+	if status := repo.Git("status", "--porcelain"); status != "" {
+		t.Errorf("status of the repository around the submodule = %q, want it clean", status)
+	}
+	if err := remove(t, lib, worktree.RemoveOptions{Name: "fix"}); err != nil {
+		t.Fatalf("Remove: %v", err)
+	}
+	checkRemoved(t, path)
+}
+
+// Nothing in a repository that was made with --separate-git-dir says where its
+// main working tree is.
+func TestAddInARepositoryThatDoesNotNameItsWorkingTree(t *testing.T) {
+	upstream := gittest.NewRepo(t)
+	upstream.Commit("first")
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	main, gitDir := filepath.Join(dir, "main"), filepath.Join(dir, "repo.git")
+	upstream.Git("clone", "--quiet", "--separate-git-dir="+gitDir, upstream.Dir, main)
+
+	_, err = worktree.Add(t.Context(), gitIn(main), worktree.AddOptions{Name: "topic"}, io.Discard)
+
+	if err == nil || !strings.Contains(err.Error(), "drill.worktreeDir") {
+		t.Errorf("error = %v, want one that names drill.worktreeDir", err)
+	}
+	if _, err := os.Stat(filepath.Join(gitDir, ".worktrees")); !os.IsNotExist(err) {
+		t.Errorf("the directory of the repository was touched: %v", err)
+	}
+
+	run(t, main, "config", "drill.worktreeDir", filepath.Join(dir, "worktrees"))
+	path, _ := add(t, main, worktree.AddOptions{Name: "topic"})
+	if want := filepath.Join(dir, "worktrees", "topic"); path != want {
+		t.Errorf("path = %q, want %q", path, want)
+	}
+	if err := remove(t, main, worktree.RemoveOptions{Name: "topic"}); err != nil {
+		t.Fatalf("Remove: %v", err)
+	}
+	checkRemoved(t, path)
 }

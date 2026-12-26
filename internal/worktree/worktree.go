@@ -188,12 +188,17 @@ func readLayout(ctx context.Context, g git.Git) (layout, error) {
 		return layout{}, errors.New("git lists no worktree of this repository")
 	}
 	main := entries[0]
+	// Only a relative directory needs the answer.
+	mainErr := main.findTop(ctx, g)
 
 	dir, err := g.Output(ctx, "config", "--type=path", "--default", defaultDir, "--get", dirConfig)
 	if err != nil {
 		return layout{}, err
 	}
 	if !filepath.IsAbs(dir) {
+		if mainErr != nil {
+			return layout{}, fmt.Errorf("git does not tell where the main working tree is, which %s is relative to; set it to an absolute path: %w", dirConfig, mainErr)
+		}
 		dir = filepath.Join(main.path, dir)
 	}
 	dir = filepath.Clean(dir)
@@ -201,6 +206,29 @@ func readLayout(ctx context.Context, g git.Git) (layout, error) {
 		return layout{}, fmt.Errorf("%s is %s itself; it must name a directory for the worktrees alone", dirConfig, main.path)
 	}
 	return layout{main: main, dir: dir, linked: entries[1:]}, nil
+}
+
+// findTop sets the path of the main worktree to the top of its working tree.
+//
+// git lists the main worktree as the directory of the repository without a
+// "/.git" at its end. If the repository is elsewhere, as that of a submodule
+// is, this is the repository itself, and only core.worktree there tells where
+// the working tree is. A repository made with "git clone --separate-git-dir"
+// has none, and the path is left as it is, with an error.
+func (e *entry) findTop(ctx context.Context, g git.Git) error {
+	if e.bare {
+		return nil
+	}
+	listed, err := g.InOtherRepo(ctx, e.path)
+	if err != nil {
+		return err
+	}
+	top, err := listed.Output(ctx, "rev-parse", "--show-toplevel")
+	if err != nil {
+		return err
+	}
+	e.path = top
+	return nil
 }
 
 // ensureIgnored makes git ignore the directory of the worktrees if it is
