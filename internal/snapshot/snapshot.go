@@ -22,9 +22,35 @@ import (
 	"github.com/kencyke/git-strand/internal/git"
 )
 
-// refPrefix is outside refs/heads and refs/tags: a snapshot is not listed as
-// a branch, and neither an ordinary fetch nor an ordinary push carries it.
-const refPrefix = "refs/snapshots/"
+const (
+	// prefixConfig names what the refs of the snapshots are below.
+	prefixConfig  = "strand.snapshotPrefix"
+	defaultPrefix = "refs/strand/snapshots"
+)
+
+// takenRefs name, below refs/, the refs that are no place for snapshots: all
+// that git 2.56 and the commands that come with it keep refs of their own in,
+// and all that GitHub and GitLab do.
+//
+// Outside of the first three, a snapshot is not listed as a branch, neither an
+// ordinary fetch nor an ordinary push carries it, and Remove cannot remove a
+// branch. git stash cannot make refs/stash with a ref below it. Those of the
+// second line are read or written by git notes, git replace, git
+// filter-branch, git maintenance, a fetch of bundles, a GIT_NAMESPACE and git
+// p4. A snapshot among the refs that each worktree has for itself is in one
+// worktree only, and goes with it.
+//
+// refs/pull is where GitHub has the pull requests, and the last line is what
+// Gitaly and the model Repository of GitLab name as internal. The hosts refuse
+// a push there or use the refs as their own, so a snapshot there is not
+// published as the others are.
+var takenRefs = slices.Concat([]string{
+	"heads", "tags", "remotes", "stash",
+	"notes", "replace", "original", "prefetch", "bundles", "namespaces", "git-p4-tmp",
+}, git.WorktreeRefs, []string{
+	"pull",
+	"merge-requests", "keep-around", "environments", "pipelines", "tmp", "workloads",
+})
 
 // A name is parts that git and a shell take as they are, separated by slashes.
 var validName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*(/[A-Za-z0-9][A-Za-z0-9._-]*)*$`)
@@ -38,16 +64,40 @@ func CheckName(name string) error {
 	return nil
 }
 
-// Ref returns the ref of the snapshot name.
-func Ref(name string) string { return refPrefix + name }
+// readPrefix returns what the refs of the snapshots are below, with a slash at
+// its end.
+func readPrefix(ctx context.Context, g git.Git) (string, error) {
+	value, err := g.Output(ctx, "config", "--default", defaultPrefix, "--get", prefixConfig)
+	if err != nil {
+		return "", err
+	}
+	prefix := strings.TrimSuffix(value, "/") + "/"
+	rest, belowRefs := strings.CutPrefix(prefix, "refs/")
+	first, _, _ := strings.Cut(rest, "/")
+	// Whatever the case of its letters: where the file system ignores it,
+	// refs/Heads/main is the file of the branch main.
+	if !belowRefs || slices.ContainsFunc(takenRefs, func(of string) bool { return strings.EqualFold(first, of) }) {
+		return "", fmt.Errorf("%s is '%s'; it must be below refs/ and outside of refs/%s", prefixConfig, value, strings.Join(takenRefs, ", refs/"))
+	}
+	if _, err := g.Output(ctx, "check-ref-format", strings.TrimSuffix(prefix, "/")); git.ExitedWith(err, 1) {
+		return "", fmt.Errorf("%s is '%s', which git does not take in the name of a ref", prefixConfig, value)
+	} else if err != nil {
+		return "", err
+	}
+	return prefix, nil
+}
 
 // checkedRef returns the ref of the snapshot name, which can only be one
-// below refPrefix.
+// below the prefix.
 func checkedRef(ctx context.Context, g git.Git, name string) (string, error) {
 	if err := CheckName(name); err != nil {
 		return "", err
 	}
-	ref := Ref(name)
+	prefix, err := readPrefix(ctx, g)
+	if err != nil {
+		return "", err
+	}
+	ref := prefix + name
 	// What the pattern lets through and git does not, such as "a..b" and "a.lock".
 	if _, err := g.Output(ctx, "check-ref-format", ref); git.ExitedWith(err, 1) {
 		return "", fmt.Errorf("invalid snapshot name '%s': git does not take %s as the name of a ref", name, ref)

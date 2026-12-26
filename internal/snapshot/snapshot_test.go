@@ -40,7 +40,7 @@ func createError(t *testing.T, repo gittest.Repo, name string) error {
 	if err == nil {
 		t.Fatalf("Create(%s) = %s, want an error", name, commit)
 	}
-	if refs := repo.Git("for-each-ref", "refs/snapshots/"); refs != "" || out.Len() > 0 {
+	if refs := repo.Git("for-each-ref", "refs/strand/snapshots/"); refs != "" || out.Len() > 0 {
 		t.Errorf("a failed Create left refs %q and messages %q, want neither", refs, out.String())
 	}
 	return err
@@ -72,8 +72,8 @@ func TestCreateCommitsTheWorkingTree(t *testing.T) {
 
 	commit, messages := create(t, repo.Dir, snapshot.CreateOptions{Name: "exp/a"})
 
-	if got := repo.Git("rev-parse", "refs/snapshots/exp/a"); got != commit {
-		t.Errorf("refs/snapshots/exp/a = %s, want the commit returned, %s", got, commit)
+	if got := repo.Git("rev-parse", "refs/strand/snapshots/exp/a"); got != commit {
+		t.Errorf("refs/strand/snapshots/exp/a = %s, want the commit returned, %s", got, commit)
 	}
 	// The ignored .env is not in it.
 	if got, want := repo.Git("ls-tree", "-r", "--name-only", commit), ".gitignore\nchanged.txt\ndir/untracked.txt\nkept.txt\nstaged.txt"; got != want {
@@ -85,7 +85,7 @@ func TestCreateCommitsTheWorkingTree(t *testing.T) {
 	if got, want := repo.Git("show", "--no-patch", "--format=%P|%an <%ae>|%B", commit), head+"|Test Author <author@example.com>|Snapshot exp/a\n"; got != want {
 		t.Errorf("parent, author and message = %q, want %q", got, want)
 	}
-	wantMessages := "Created refs/snapshots/exp/a at " + repo.Git("rev-parse", "--short", commit) + ", which is HEAD and:\n" +
+	wantMessages := "Created refs/strand/snapshots/exp/a at " + repo.Git("rev-parse", "--short", commit) + ", which is HEAD and:\n" +
 		"  M\tchanged.txt\n  D\tdeleted.txt\n  A\tdir/untracked.txt\n  A\tstaged.txt\n"
 	if messages != wantMessages {
 		t.Errorf("messages = %q, want %q", messages, wantMessages)
@@ -130,17 +130,17 @@ func TestCreateOfACleanWorkingTreeIsHead(t *testing.T) {
 
 	commit, messages := create(t, repo.Dir, snapshot.CreateOptions{Name: "exp", Message: "not used"})
 
-	if commit != head || repo.Git("rev-parse", "refs/snapshots/exp") != head {
+	if commit != head || repo.Git("rev-parse", "refs/strand/snapshots/exp") != head {
 		t.Errorf("commit = %s, want HEAD itself, %s, and the ref on it", commit, head)
 	}
-	want := "Created refs/snapshots/exp at " + repo.Git("rev-parse", "--short", head) + ", which is HEAD.\n"
+	want := "Created refs/strand/snapshots/exp at " + repo.Git("rev-parse", "--short", head) + ", which is HEAD.\n"
 	if messages != want {
 		t.Errorf("messages = %q, want %q", messages, want)
 	}
 
 	again, messages := create(t, repo.Dir, snapshot.CreateOptions{Name: "exp"})
 
-	if again != head || !strings.HasPrefix(messages, "refs/snapshots/exp is already ") {
+	if again != head || !strings.HasPrefix(messages, "refs/strand/snapshots/exp is already ") {
 		t.Errorf("again: commit = %s, messages = %q, want HEAD and a message that says it exists", again, messages)
 	}
 }
@@ -158,7 +158,7 @@ func TestCreateAgainGivesTheSameCommitLater(t *testing.T) {
 	if again != first {
 		t.Errorf("commit = %s, want the commit the snapshot is, %s", again, first)
 	}
-	if want := "refs/snapshots/exp is already " + repo.Git("rev-parse", "--short", first) + ", which is HEAD and:\n"; !strings.HasPrefix(messages, want) {
+	if want := "refs/strand/snapshots/exp is already " + repo.Git("rev-parse", "--short", first) + ", which is HEAD and:\n"; !strings.HasPrefix(messages, want) {
 		t.Errorf("messages = %q, want them to start with %q", messages, want)
 	}
 	// Under another name it is a commit of its own, made at the new time.
@@ -205,8 +205,8 @@ func TestCreateDoesNotMoveASnapshot(t *testing.T) {
 			if want := "the snapshot 'exp' exists and is another commit, " + first + "; a snapshot is not moved"; err.Error() != want {
 				t.Errorf("error = %q, want %q", err, want)
 			}
-			if got := repo.Git("rev-parse", "refs/snapshots/exp"); got != first || out.Len() > 0 {
-				t.Errorf("refs/snapshots/exp = %s, messages = %q, want the snapshot where it was, %s, and no message", got, out.String(), first)
+			if got := repo.Git("rev-parse", "refs/strand/snapshots/exp"); got != first || out.Len() > 0 {
+				t.Errorf("refs/strand/snapshots/exp = %s, messages = %q, want the snapshot where it was, %s, and no message", got, out.String(), first)
 			}
 		})
 	}
@@ -256,7 +256,7 @@ func TestSnapshotOfALinkedWorktreeIsPickedInTheMainOne(t *testing.T) {
 	if got := repo.Git("rev-parse", "topic"); got == commit {
 		t.Errorf("the branch topic is at the snapshot, %s; want it where it was", got)
 	}
-	repo.Git("cherry-pick", "snapshots/topic")
+	repo.Git("cherry-pick", "strand/snapshots/topic")
 	if got, want := repo.Git("ls-tree", "-r", "--name-only", "HEAD"), "a.txt\nsub/b.txt"; got != want {
 		t.Errorf("files of main after the pick = %q, want %q", got, want)
 	}
@@ -328,7 +328,7 @@ func TestNames(t *testing.T) {
 func TestCreateAndRemoveRefuseNamesThatGitDoesNotTake(t *testing.T) {
 	repo := repoWithChanges(t)
 	for _, name := range []string{"a..b", "a.lock", "a.lock/b", "a."} {
-		want := "invalid snapshot name '" + name + "': git does not take refs/snapshots/" + name + " as the name of a ref"
+		want := "invalid snapshot name '" + name + "': git does not take refs/strand/snapshots/" + name + " as the name of a ref"
 
 		if err := createError(t, repo, name); err.Error() != want {
 			t.Errorf("Create(%q): error = %q, want %q", name, err, want)
@@ -352,10 +352,10 @@ func TestRemove(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if got, want := out.String(), "Removed refs/snapshots/one (was "+one+")\nRemoved refs/snapshots/group/two (was "+two+")\n"; got != want {
+	if got, want := out.String(), "Removed refs/strand/snapshots/one (was "+one+")\nRemoved refs/strand/snapshots/group/two (was "+two+")\n"; got != want {
 		t.Errorf("messages = %q, want %q", got, want)
 	}
-	if got, want := repo.Git("for-each-ref", "--format=%(refname)", "refs/snapshots/"), "refs/snapshots/kept"; got != want {
+	if got, want := repo.Git("for-each-ref", "--format=%(refname)", "refs/strand/snapshots/"), "refs/strand/snapshots/kept"; got != want {
 		t.Errorf("snapshots left = %q, want %q", got, want)
 	}
 	// The commit is still there for whoever has its id.
@@ -371,10 +371,10 @@ func TestRemoveRemovesNoneIfOneIsMissing(t *testing.T) {
 	var out bytes.Buffer
 	err := snapshot.Remove(t.Context(), gitIn(repo.Dir), []string{"one", "two"}, &out)
 
-	if want := "there is no snapshot 'two': the repository has no refs/snapshots/two"; err == nil || err.Error() != want {
+	if want := "there is no snapshot 'two': the repository has no refs/strand/snapshots/two"; err == nil || err.Error() != want {
 		t.Errorf("error = %v, want %q", err, want)
 	}
-	if got := repo.Git("for-each-ref", "--format=%(refname)", "refs/snapshots/"); got != "refs/snapshots/one" || out.Len() > 0 {
+	if got := repo.Git("for-each-ref", "--format=%(refname)", "refs/strand/snapshots/"); got != "refs/strand/snapshots/one" || out.Len() > 0 {
 		t.Errorf("snapshots left = %q, messages = %q, want one left and no message", got, out.String())
 	}
 }
@@ -387,6 +387,69 @@ func TestRemoveCannotNameABranch(t *testing.T) {
 	for _, name := range []string{"../heads/main", "refs/heads/main", "heads/main"} {
 		if err := snapshot.Remove(t.Context(), gitIn(repo.Dir), []string{name}, &bytes.Buffer{}); err == nil {
 			t.Errorf("Remove(%q) = nil, want an error", name)
+		}
+	}
+	if got := repo.Git("for-each-ref", "--format=%(refname)"); got != "refs/heads/main" {
+		t.Errorf("refs = %q, want the branch main still", got)
+	}
+}
+
+func TestTheConfigurationNamesThePlaceOfTheRefs(t *testing.T) {
+	for _, value := range []string{"refs/snapshots", "refs/team/tried/", "refs/headstart", "refs/stashed", "refs/team/heads", "refs/note", "refs/strand/replace", "refs/pulls", "refs/strand/tmp"} {
+		t.Run(value, func(t *testing.T) {
+			repo := gittest.NewRepo(t)
+			repo.Commit("first")
+			repo.WriteFile("a.txt", "new\n")
+			repo.Git("config", "strand.snapshotPrefix", value)
+			ref := strings.TrimSuffix(value, "/") + "/exp/a"
+
+			commit, messages := create(t, repo.Dir, snapshot.CreateOptions{Name: "exp/a"})
+			if got := repo.Git("rev-parse", ref); got != commit {
+				t.Errorf("%s = %s, want the commit returned, %s", ref, got, commit)
+			}
+			if !strings.HasPrefix(messages, "Created "+ref+" at ") {
+				t.Errorf("messages = %q, want them to name %s", messages, ref)
+			}
+
+			if err := snapshot.Remove(t.Context(), gitIn(repo.Dir), []string{"exp/a"}, &bytes.Buffer{}); err != nil {
+				t.Fatal(err)
+			}
+			if got := repo.Git("for-each-ref", "--format=%(refname)"); got != "refs/heads/main" {
+				t.Errorf("refs = %q, want the branch main alone", got)
+			}
+		})
+	}
+}
+
+// Else "snapshot remove main" would remove the branch main, also with
+// refs/Heads where the file system ignores the case of letters, "git stash"
+// could not make its ref, a snapshot would be in one worktree only, and one
+// would be among the refs that a command of git, GitHub or GitLab reads or
+// writes as its own.
+func TestTheRefsThatAreTakenAreNoPlaceForSnapshots(t *testing.T) {
+	repo := gittest.NewRepo(t)
+	repo.Commit("first")
+
+	for _, value := range []string{
+		"", "/", "refs", "refs/", "snapshots", "Refs/snapshots", "refs/a..b", "refs//heads", "refs/snapshots//",
+		"refs/heads", "refs/heads/", "refs/heads/snapshots", "refs/tags", "refs/remotes/origin",
+		"refs/Heads", "refs/HEADS/snapshots", "refs/head\u017f", "refs/Tags", "refs/Remotes/origin",
+		"refs/stash", "refs/Stash/snapshots",
+		"refs/notes", "refs/notes/snapshots", "refs/replace", "refs/Replace/", "refs/original", "refs/prefetch/origin",
+		"refs/bundles", "refs/namespaces/team/refs/snapshots", "refs/git-p4-tmp",
+		"refs/pull", "refs/Pull/snapshots", "refs/merge-requests", "refs/keep-around/snapshots", "refs/environments",
+		"refs/pipelines/", "refs/tmp", "refs/TMP/snapshots", "refs/workloads",
+		"refs/bisect", "refs/worktree/snapshots", "refs/rewritten/", "refs/Worktree",
+	} {
+		repo.Git("config", "strand.snapshotPrefix", value)
+		for _, name := range []string{"main", "heads/main"} {
+			err := snapshot.Remove(t.Context(), gitIn(repo.Dir), []string{name}, &bytes.Buffer{})
+			if err == nil || !strings.Contains(err.Error(), "strand.snapshotPrefix") {
+				t.Errorf("with %q, Remove(%q) = %v, want an error that names strand.snapshotPrefix", value, name, err)
+			}
+		}
+		if err := createError(t, repo, "exp"); !strings.Contains(err.Error(), "strand.snapshotPrefix") {
+			t.Errorf("with %q, Create = %v, want an error that names strand.snapshotPrefix", value, err)
 		}
 	}
 	if got := repo.Git("for-each-ref", "--format=%(refname)"); got != "refs/heads/main" {

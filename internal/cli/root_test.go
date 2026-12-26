@@ -140,8 +140,8 @@ func TestHelpIsANameLikeAnyOther(t *testing.T) {
 			if code != exitOK || stdout != head+"\n" {
 				t.Errorf("snapshot create: exit code = %d, stdout = %q, stderr = %q, want the commit %q alone", code, stdout, stderr, head)
 			}
-			if got := repo.Git("rev-parse", "refs/snapshots/"+name); got != head {
-				t.Errorf("refs/snapshots/%s = %q, want %q", name, got, head)
+			if got := repo.Git("rev-parse", "refs/strand/snapshots/"+name); got != head {
+				t.Errorf("refs/strand/snapshots/%s = %q, want %q", name, got, head)
 			}
 
 			path := filepath.Join(repo.Dir, ".worktrees", name)

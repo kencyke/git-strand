@@ -22,7 +22,7 @@ cp stdout $WORK/branch
 exec git strand snapshot create topic -m 'Change the app'
 stdout '^[0-9a-f]+$'
 ! stdout '\n.'
-stderr '^Created refs/snapshots/topic at [0-9a-f]+, which is HEAD and:$'
+stderr '^Created refs/strand/snapshots/topic at [0-9a-f]+, which is HEAD and:$'
 stderr '^  M	app\.txt$'
 stderr '^  A	untracked\.txt$'
 ! stderr '\.env'
@@ -38,7 +38,7 @@ cmp stdout $WORK/status.txt
 # Asked again, it is the same commit.
 exec git strand snapshot create topic -m 'Change the app'
 cmp stdout $WORK/commit
-stderr '^refs/snapshots/topic is already '
+stderr '^refs/strand/snapshots/topic is already '
 
 # A snapshot is not moved.
 cp $WORK/newer.txt app.txt
@@ -48,17 +48,17 @@ stderr '^git-strand: the snapshot ''topic'' exists and is another commit, [0-9a-
 stderr '^To take the name again, first: git strand snapshot remove topic$'
 
 # git publishes it: an experiment that runs elsewhere fetches the commit from there.
-exec git push --quiet origin refs/snapshots/topic
-exec git -C $WORK/remote.git rev-parse refs/snapshots/topic
+exec git push --quiet origin refs/strand/snapshots/topic
+exec git -C $WORK/remote.git rev-parse refs/strand/snapshots/topic
 cmp stdout $WORK/commit
 exec git -C $WORK/remote.git for-each-ref refs/heads
 ! stdout .
 
 # The main working tree has the ref as well, and picks the commit.
 cd $WORK/app
-exec git for-each-ref --format=%(refname) refs/snapshots
-stdout '^refs/snapshots/topic$'
-exec git cherry-pick snapshots/topic
+exec git for-each-ref --format=%(refname) refs/strand/snapshots
+stdout '^refs/strand/snapshots/topic$'
+exec git cherry-pick strand/snapshots/topic
 exec git log -1 --format=%s
 stdout '^Change the app$'
 cmp app.txt $WORK/new.txt
@@ -68,22 +68,22 @@ exists untracked.txt
 # Then the snapshot goes, here and on the remote, and the worktree with it.
 exec git strand snapshot remove topic
 ! stdout .
-stderr '^Removed refs/snapshots/topic \(was [0-9a-f]+\)$'
-exec git push --quiet origin --delete refs/snapshots/topic
+stderr '^Removed refs/strand/snapshots/topic \(was [0-9a-f]+\)$'
+exec git push --quiet origin --delete refs/strand/snapshots/topic
 exec git -C $WORK/remote.git for-each-ref
 ! stdout .
 exec git strand worktree remove --force topic
-exec git for-each-ref refs/snapshots
+exec git for-each-ref refs/strand/snapshots
 ! stdout .
 
 ! exec git strand snapshot remove topic
-stderr '^git-strand: there is no snapshot ''topic'': the repository has no refs/snapshots/topic$'
+stderr '^git-strand: there is no snapshot ''topic'': the repository has no refs/strand/snapshots/topic$'
 
 # "help" and "h" are names like any other; help is -h.
 exec git strand snapshot create h
 stdout '^[0-9a-f]+$'
 exec git strand snapshot remove h
-stderr '^Removed refs/snapshots/h '
+stderr '^Removed refs/strand/snapshots/h '
 
 # A name is not a ref.
 ! exec git strand snapshot remove ../heads/main

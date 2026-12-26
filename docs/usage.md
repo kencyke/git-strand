@@ -67,8 +67,8 @@ Files that git ignores are not listed, and go with the worktree. So write what i
 `git strand snapshot create` records the working tree, with the changes that are not committed and the files that are not tracked, as a commit that a ref of its own names. The branch, `HEAD` and the index stay as they are, so the work goes on while the experiment runs:
 
 ```sh
-commit=$(git strand snapshot create exp-a) &&                         # refs/snapshots/exp-a
-  git push --recurse-submodules=check origin refs/snapshots/exp-a     # the experiment runs on $commit, fetched from origin
+commit=$(git strand snapshot create fix-login) &&                             # refs/strand/snapshots/fix-login
+  git push --recurse-submodules=check origin refs/strand/snapshots/fix-login  # the experiment runs on $commit, fetched from origin
 ```
 
 Files that git ignores are not in the snapshot. All others are, whatever their size, so have git ignore checkpoints and data.
@@ -81,15 +81,15 @@ Every worktree of the repository has the ref, and git does the rest:
 
 | To | Run |
 |---|---|
-| take the snapshot into a branch | `git cherry-pick snapshots/exp-a`, or `git merge snapshots/exp-a` to take the commits below it as well |
-| make it the commit of the branch it was made on | `git reset snapshots/exp-a` in that working tree, while nothing has changed there since |
-| list the snapshots | `git for-each-ref refs/snapshots` |
+| take the snapshot into a branch | `git cherry-pick strand/snapshots/fix-login`, or `git merge strand/snapshots/fix-login` to take the commits below it as well |
+| make it the commit of the branch it was made on | `git reset strand/snapshots/fix-login` in that working tree, while nothing has changed there since |
+| list the snapshots | `git for-each-ref refs/strand/snapshots` |
 
 A snapshot is the record of what was tried, also if it failed. Once that is not needed any more, remove it:
 
 ```sh
-git strand snapshot remove exp-a
-git push origin --delete refs/snapshots/exp-a
+git strand snapshot remove fix-login
+git push origin --delete refs/strand/snapshots/fix-login
 ```
 
 ## Multiple sessions that try something at once
@@ -104,7 +104,7 @@ cd "$dir" || exit
 # Each iteration, under a name of its own:
 # ... edit ...
 commit=$(git strand snapshot create exp-a/1) || exit
-git push --recurse-submodules=check origin refs/snapshots/exp-a/1 || exit
+git push --recurse-submodules=check origin refs/strand/snapshots/exp-a/1 || exit
 git reset "$commit"                                            # the next snapshot has this one as its parent
 # ... run the experiment on $commit, and note the result with that id ...
 ```
@@ -118,7 +118,7 @@ git strand worktree remove exp-a
 To take the best one, in the main working tree:
 
 ```sh
-git merge --ff-only snapshots/exp-a/1
+git merge --ff-only strand/snapshots/exp-a/1
 ```
 
 `main` is now the very commit that the experiment ran on. If `main` has moved on since, git refuses: nobody has tried the two together. Start the next round from the new `main`, or merge without `--ff-only`.

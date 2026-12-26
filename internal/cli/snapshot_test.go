@@ -18,11 +18,11 @@ func TestSnapshotCreatePrintsOnlyTheCommitOnStdout(t *testing.T) {
 	// Options are accepted after the name, as git accepts them.
 	stdout, stderr, code := run(t, "snapshot", "create", "fix-login", "-m", "Try it")
 
-	commit := repo.Git("rev-parse", "refs/snapshots/fix-login")
+	commit := repo.Git("rev-parse", "refs/strand/snapshots/fix-login")
 	if code != exitOK || stdout != commit+"\n" {
 		t.Errorf("exit code = %d, stdout = %q, want the commit %q alone", code, stdout, commit)
 	}
-	if want := "Created refs/snapshots/fix-login at " + repo.Git("rev-parse", "--short", commit) + ", which is HEAD and:\n  M\ta.txt\n"; stderr != want {
+	if want := "Created refs/strand/snapshots/fix-login at " + repo.Git("rev-parse", "--short", commit) + ", which is HEAD and:\n  M\ta.txt\n"; stderr != want {
 		t.Errorf("stderr = %q, want %q", stderr, want)
 	}
 	if got := repo.Git("log", "-1", "--format=%s", commit); got != "Try it" {
@@ -39,7 +39,7 @@ func TestSnapshotCreateSaysHowToTakeANameAgain(t *testing.T) {
 	if _, stderr, code := run(t, "snapshot", "create", "exp"); code != exitOK {
 		t.Fatalf("create: exit code = %d, stderr = %q", code, stderr)
 	}
-	first := repo.Git("rev-parse", "refs/snapshots/exp")
+	first := repo.Git("rev-parse", "refs/strand/snapshots/exp")
 	repo.WriteFile("a.txt", "newer\n")
 
 	stdout, stderr, code := run(t, "snapshot", "create", "exp")
@@ -63,7 +63,7 @@ func TestSnapshotRemoveSaysWhatTheSnapshotsWere(t *testing.T) {
 
 	stdout, stderr, code := run(t, "snapshot", "remove", "one", "two")
 
-	want := "Removed refs/snapshots/one (was " + head + ")\nRemoved refs/snapshots/two (was " + head + ")\n"
+	want := "Removed refs/strand/snapshots/one (was " + head + ")\nRemoved refs/strand/snapshots/two (was " + head + ")\n"
 	if code != exitOK || stdout != "" || stderr != want {
 		t.Errorf("exit code = %d, stdout = %q, stderr = %q, want success and stderr %q", code, stdout, stderr, want)
 	}

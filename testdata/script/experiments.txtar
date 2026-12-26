@@ -19,26 +19,26 @@ exec sh $WORK/session.sh exp-b 0.3 0.4
 
 # An iteration has the one before it as its parent, and the first one the
 # commit that all the sessions started from.
-exec sh -c 'test "$(git rev-parse snapshots/exp-a/2^)" = "$(git rev-parse snapshots/exp-a/1)"'
-exec sh -c 'test "$(git rev-parse snapshots/exp-a/1^)" = "$(git rev-parse main)"'
-exec sh -c 'test "$(git rev-parse snapshots/exp-b/1^)" = "$(git rev-parse main)"'
+exec sh -c 'test "$(git rev-parse strand/snapshots/exp-a/2^)" = "$(git rev-parse strand/snapshots/exp-a/1)"'
+exec sh -c 'test "$(git rev-parse strand/snapshots/exp-a/1^)" = "$(git rev-parse main)"'
+exec sh -c 'test "$(git rev-parse strand/snapshots/exp-b/1^)" = "$(git rev-parse main)"'
 
 # The worktrees are gone, there is no branch of theirs, and the snapshots are
 # here and on the remote.
 exec git worktree list
 ! stdout exp-
-exec git for-each-ref --format=%(refname) refs/heads refs/snapshots
+exec git for-each-ref --format=%(refname) refs/heads refs/strand/snapshots
 cmp stdout $WORK/refs.txt
 exec git -C $WORK/remote.git for-each-ref --format=%(refname)
 cmp stdout $WORK/refs.txt
 
 # main becomes the commit that was measured.
-exec git merge --quiet --ff-only snapshots/exp-b/2
-exec sh -c 'test "$(git rev-parse main)" = "$(git rev-parse snapshots/exp-b/2)"'
+exec git merge --quiet --ff-only strand/snapshots/exp-b/2
+exec sh -c 'test "$(git rev-parse main)" = "$(git rev-parse strand/snapshots/exp-b/2)"'
 cmp rate.txt $WORK/best.txt
 
 # What was measured on the old main does not go on top of the new one.
-! exec git merge --ff-only snapshots/exp-a/2
+! exec git merge --ff-only strand/snapshots/exp-a/2
 stderr 'Not possible to fast-forward'
 
 # A commit of a submodule that was not pushed is not on the remote for the
@@ -48,7 +48,7 @@ cd .worktrees/exp-c
 exec git -C vendor/lib commit --quiet --allow-empty -m 'tried in lib'
 exec git strand snapshot create exp-c/1
 stderr '^Warning: the submodule vendor/lib is at [0-9a-f]+, which none of its remote-tracking branches reaches\.$'
-! exec git push --recurse-submodules=check origin refs/snapshots/exp-c/1
+! exec git push --recurse-submodules=check origin refs/strand/snapshots/exp-c/1
 stderr 'vendor/lib'
 
 -- app/rate.txt --
@@ -64,15 +64,15 @@ for rate in "$2" "$3"; do
 	i=$((i + 1))
 	echo "$rate" >rate.txt
 	commit=$(git strand snapshot create "$1/$i") || exit
-	git push --quiet --recurse-submodules=check origin "refs/snapshots/$1/$i" || exit
+	git push --quiet --recurse-submodules=check origin "refs/strand/snapshots/$1/$i" || exit
 	git reset --quiet "$commit"
 done
 git strand worktree remove "$1"
 -- refs.txt --
 refs/heads/main
-refs/snapshots/exp-a/1
-refs/snapshots/exp-a/2
-refs/snapshots/exp-b/1
-refs/snapshots/exp-b/2
+refs/strand/snapshots/exp-a/1
+refs/strand/snapshots/exp-a/2
+refs/strand/snapshots/exp-b/1
+refs/strand/snapshots/exp-b/2
 -- best.txt --
 0.4
