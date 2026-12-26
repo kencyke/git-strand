@@ -274,9 +274,7 @@ func TestAddFromALinkedWorktree(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(first, ".env"), []byte("from the linked worktree"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := gitIn(first).Output(t.Context(), "commit", "--quiet", "--allow-empty", "-m", "only on first"); err != nil {
-		t.Fatal(err)
-	}
+	run(t, first, "commit", "--quiet", "--allow-empty", "-m", "only on first")
 
 	second, _ := add(t, first, worktree.AddOptions{Name: "second"})
 
@@ -286,11 +284,7 @@ func TestAddFromALinkedWorktree(t *testing.T) {
 	if got := readFile(t, filepath.Join(second, ".env")); got != "from the linked worktree" {
 		t.Errorf(".env = %q, want the file of the working tree the command ran in", got)
 	}
-	subject, err := gitIn(second).Output(t.Context(), "log", "-1", "--format=%s")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if subject != "only on first" {
+	if subject := run(t, second, "log", "-1", "--format=%s"); subject != "only on first" {
 		t.Errorf("HEAD of the worktree = %q, want the HEAD of the working tree the command ran in", subject)
 	}
 }
@@ -437,11 +431,7 @@ func TestAddKeepsAWorktreeWhoseSubmodulesItCouldNotCheckOut(t *testing.T) {
 // refsOfSubmodule returns the refs of the submodule at dir.
 func refsOfSubmodule(t *testing.T, dir string) string {
 	t.Helper()
-	refs, err := gitIn(dir).Output(t.Context(), "for-each-ref", "--format=%(refname)")
-	if err != nil {
-		t.Fatal(err)
-	}
-	return refs
+	return run(t, dir, "for-each-ref", "--format=%(refname)")
 }
 
 // git clones the submodules of a new worktree from their remotes, which lack
@@ -531,11 +521,7 @@ func TestAddTakesACommitOfASubmoduleFromTheMainWorkingTree(t *testing.T) {
 
 			for submodule, subject := range want {
 				dir := filepath.Join(path, filepath.FromSlash(submodule))
-				got, err := gitIn(dir).Output(t.Context(), "log", "-1", "--format=%s")
-				if err != nil {
-					t.Fatal(err)
-				}
-				if got != subject {
+				if got := run(t, dir, "log", "-1", "--format=%s"); got != subject {
 					t.Errorf("%s is at %q, want %q", submodule, got, subject)
 				}
 				// As a clone that git made, and nothing more: on no branch,
@@ -582,11 +568,7 @@ func TestAddTakesACommitOfASubmoduleFromTheWorkingTreeItRunsIn(t *testing.T) {
 		t.Errorf("messages = %q, want them to contain %q", messages, want)
 	}
 	for submodule, want := range map[string]string{"vendor/middle": "local work", "vendor/middle/deps/leaf": "leaf"} {
-		subject, err := gitIn(filepath.Join(second, filepath.FromSlash(submodule))).Output(t.Context(), "log", "-1", "--format=%s")
-		if err != nil {
-			t.Fatal(err)
-		}
-		if subject != want {
+		if subject := run(t, filepath.Join(second, filepath.FromSlash(submodule)), "log", "-1", "--format=%s"); subject != want {
 			t.Errorf("%s is at %q, want %q", submodule, subject, want)
 		}
 	}

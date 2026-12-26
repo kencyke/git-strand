@@ -26,11 +26,7 @@ func repoWithSubmodule(t *testing.T) (repo, upstream gittest.Repo) {
 // inSubmodule runs git in the submodule of repo.
 func inSubmodule(t *testing.T, repo gittest.Repo, args ...string) string {
 	t.Helper()
-	out, err := gitIn(filepath.Join(repo.Dir, "vendor", "sub")).Output(t.Context(), args...)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return out
+	return gittest.Git(t, filepath.Join(repo.Dir, "vendor", "sub"), args...)
 }
 
 func TestCreateRecordsASubmoduleAsItsCommit(t *testing.T) {

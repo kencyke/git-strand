@@ -34,12 +34,11 @@ func withSubmodules(t *testing.T) (repo gittest.Repo, path string) {
 	return repo, path
 }
 
-// run runs git in dir, a directory of a worktree or of one of its submodules.
-func run(t *testing.T, dir string, args ...string) {
+// run runs git in dir, a directory of a worktree or of one of its submodules,
+// and returns its output.
+func run(t *testing.T, dir string, args ...string) string {
 	t.Helper()
-	if _, err := gitIn(dir).Output(t.Context(), args...); err != nil {
-		t.Fatal(err)
-	}
+	return gittest.Git(t, dir, args...)
 }
 
 func remove(t *testing.T, dir string, o worktree.RemoveOptions) error {
@@ -368,11 +367,7 @@ func TestRemoveWithForceDoesNotLook(t *testing.T) {
 // headOf returns the commit that HEAD of the worktree at path is at.
 func headOf(t *testing.T, path string) string {
 	t.Helper()
-	head, err := gitIn(path).Output(t.Context(), "rev-parse", "HEAD")
-	if err != nil {
-		t.Fatal(err)
-	}
-	return head
+	return run(t, path, "rev-parse", "HEAD")
 }
 
 // The reflog of HEAD goes with the worktree, so that nothing names the commits

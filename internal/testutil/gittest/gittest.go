@@ -103,9 +103,15 @@ func InitRepo(t testing.TB) Repo {
 // run, so it cannot be called from one.
 func (r Repo) Git(args ...string) string {
 	r.t.Helper()
-	out, err := git.New(proc.Runner{}).In(r.Dir).Output(r.t.Context(), args...)
+	return Git(r.t, r.Dir, args...)
+}
+
+// Git runs git in dir, as Repo.Git does in a repository made here.
+func Git(t testing.TB, dir string, args ...string) string {
+	t.Helper()
+	out, err := git.New(proc.Runner{}).In(dir).Output(t.Context(), args...)
 	if err != nil {
-		r.t.Fatal(err)
+		t.Fatal(err)
 	}
 	return out
 }
