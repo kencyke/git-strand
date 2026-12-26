@@ -11,7 +11,8 @@ exec git submodule --quiet add $WORK/lib vendor/lib
 exec git add --all
 exec git commit --quiet -m app
 
-# Standard output has the path alone, for cd "$(git drill worktree add topic)".
+# Standard output has the path alone, for
+# dir=$(git drill worktree add topic) && cd "$dir".
 exec git drill worktree add topic
 stdout '/app/\.worktrees/topic$'
 ! stdout '\n.'

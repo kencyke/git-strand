@@ -12,6 +12,8 @@ git-drill is for running multiple sessions of a coding agent in one repository a
 
 A command belongs here if this way of working needs it and git leaves it to the caller. A shorter spelling of something git already does is not taken.
 
+The commands are for people and agents that know git. Each does one thing, and larger tasks are put together from them and from git's own commands, as [docs/usage.md](docs/usage.md) shows. What a command is given goes to git as it is, and git says what it does not take.
+
 ## Making a change
 
 1. Open the repository in its devcontainer, or install Go, git and golangci-lint in the versions `.devcontainer/devcontainer.json` names.

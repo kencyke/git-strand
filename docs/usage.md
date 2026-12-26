@@ -7,10 +7,18 @@ These are the situations the commands are made for. The manual page, which `git 
 `git worktree add` leaves the submodules of the new worktree unpopulated. `git drill worktree add` checks them out, recursively, and prints the path of the worktree:
 
 ```sh
-cd "$(git drill worktree add fix-login)"   # branch fix-login, created from HEAD if it does not exist
+dir=$(git drill worktree add fix-login) && cd "$dir"   # branch fix-login, created from HEAD if it does not exist
 ```
 
-The worktree is `.worktrees/fix-login` in the main working tree. Setup that is the project's own, such as installing dependencies, is left to the caller.
+If the command fails, it prints no path, and `cd ""` would stay in the current directory without an error. Hence the `&&`.
+
+The worktree is `.worktrees/fix-login` in the main working tree. The submodules are cloned from their remotes, which takes the network. Setup that is the project's own, such as installing dependencies, is left to the caller.
+
+`git clean -ffdx` in the main working tree deletes `.worktrees` with all the work in it. And a tool that looks in the directories above, as Node.js does for `node_modules`, finds what the main working tree has. To avoid both, keep the worktrees outside:
+
+```sh
+git config drill.worktreeDir ../my-repo.worktrees   # relative to the main working tree
+```
 
 ## Files that git ignores, in every new worktree
 
@@ -26,7 +34,7 @@ A file is copied only if git ignores it, so `.worktreeinclude` can be committed.
 ## A look at a commit, without a branch
 
 ```sh
-cd "$(git drill worktree add review origin/main --detach)"
+dir=$(git drill worktree add review origin/main --detach) && cd "$dir"
 ```
 
 ## A worktree that is done with
@@ -35,16 +43,37 @@ cd "$(git drill worktree add review origin/main --detach)"
 git drill worktree remove fix-login
 ```
 
-The branch is kept. If work would be lost with the worktree, such as changes that are not committed or commits of a submodule that no remote has, `remove` lists it and removes nothing. `--force` removes the worktree all the same.
+The branch is kept. If work would be lost with the worktree, `remove` lists it and removes nothing. `--force` removes the worktree at once, whatever is in it.
+
+```text
+git-drill: removing the worktree /repo/.worktrees/fix-login would lose:
+   M main.go
+  commit 1a2b3c4... in vendor/lib, which only this worktree has: Fix the parser
+To remove it all the same: git drill worktree remove --force fix-login
+```
+
+Each submodule of a worktree has a repository of its own, which goes with the worktree. To keep a commit of a submodule, push it, or give it a branch in the main working tree, from where `git drill worktree add` also takes it for a new worktree:
+
+```sh
+git -C vendor/lib fetch "$PWD/.worktrees/fix-login/vendor/lib" 1a2b3c4...:refs/heads/fix-parser
+```
+
+Files that git ignores are not listed, and go with the worktree. So write what is to stay, such as the output of a long run, somewhere else.
+
+`remove` does not know whether a worktree is in use. `git worktree lock` says so, and `remove` leaves a locked worktree alone.
 
 ## An experiment on work that is not committed
 
-`git drill snapshot create` records the working tree as it is, with the changes that are not committed and the files that are not tracked, as a commit that a ref of its own names. The branch, `HEAD` and the index stay as they are, so the work goes on while the experiment runs:
+`git drill snapshot create` records the working tree, with the changes that are not committed and the files that are not tracked, as a commit that a ref of its own names. The branch, `HEAD` and the index stay as they are, so the work goes on while the experiment runs:
 
 ```sh
-commit=$(git drill snapshot create exp-a)   # refs/snapshots/exp-a
-git push origin refs/snapshots/exp-a        # the experiment runs on $commit, fetched from origin
+commit=$(git drill snapshot create exp-a) &&                          # refs/snapshots/exp-a
+  git push --recurse-submodules=check origin refs/snapshots/exp-a     # the experiment runs on $commit, fetched from origin
 ```
+
+Files that git ignores are not in the snapshot. All others are, whatever their size, so have git ignore checkpoints and data.
+
+A snapshot records a submodule as the commit that it is at, which the experiment has to fetch as well. With `--recurse-submodules=check`, git refuses the push if it finds that the commit was not pushed. `create` warns of it too, also where git cannot tell, as in a submodule without remote-tracking branches.
 
 ## The result of a snapshot, kept or dropped
 
@@ -54,27 +83,42 @@ Every worktree of the repository has the ref, and git does the rest:
 |---|---|
 | take the snapshot into a branch | `git cherry-pick snapshots/exp-a`, or `git merge snapshots/exp-a` to take the commits below it as well |
 | make it the commit of the branch it was made on | `git reset snapshots/exp-a` in that working tree, while nothing has changed there since |
+| list the snapshots | `git for-each-ref refs/snapshots` |
 
-Once the snapshot is taken, or if the experiment failed, remove it:
+A snapshot is the record of what was tried, also if it failed. Once that is not needed any more, remove it:
 
 ```sh
 git drill snapshot remove exp-a
 git push origin --delete refs/snapshots/exp-a
 ```
 
-## Multiple sessions that work at once
+## Multiple sessions that try something at once
 
-Each session of a coding agent works in a worktree of its own:
+Each session works in a worktree of its own. All of them start from the same commit, so that their results can be compared:
 
 ```sh
-cd "$(git drill worktree add exp-a)"
+base=$(git rev-parse --verify main) || exit                    # the same for every session
+dir=$(git drill worktree add exp-a "$base" --detach) || exit   # no branch, as the snapshots name the commits
+cd "$dir" || exit
+
+# Each iteration, under a name of its own:
 # ... edit ...
-commit=$(git drill snapshot create exp-a)
-git push origin refs/snapshots/exp-a          # the experiment runs on $commit, fetched from origin
-
-# In the main working tree, if the experiment did well:
-git cherry-pick snapshots/exp-a
-git drill snapshot remove exp-a
-git push origin --delete refs/snapshots/exp-a
-git drill worktree remove --force exp-a       # there, the changes were never committed
+commit=$(git drill snapshot create exp-a/1) || exit
+git push --recurse-submodules=check origin refs/snapshots/exp-a/1 || exit
+git reset "$commit"                                            # the next snapshot has this one as its parent
+# ... run the experiment on $commit, and note the result with that id ...
 ```
+
+After the `git reset`, the worktree has no changes and a snapshot reaches its `HEAD`. So `remove` needs no `--force`, whether the experiment did well or not:
+
+```sh
+git drill worktree remove exp-a
+```
+
+To take the best one, in the main working tree:
+
+```sh
+git merge --ff-only snapshots/exp-a/1
+```
+
+`main` is now the very commit that the experiment ran on. If `main` has moved on since, git refuses: nobody has tried the two together. Start the next round from the new `main`, or merge without `--ff-only`.

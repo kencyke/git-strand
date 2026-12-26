@@ -9,7 +9,7 @@ import (
 	"github.com/kencyke/git-drill/internal/testutil/gittest"
 )
 
-// Standard output is for a caller such as cd "$(git drill worktree add x)".
+// Standard output is for a caller such as dir=$(git drill worktree add x) && cd "$dir".
 func TestWorktreeAddPrintsOnlyThePathOnStdout(t *testing.T) {
 	repo := gittest.NewRepo(t)
 	repo.WriteFile(".gitignore", ".env\n")
