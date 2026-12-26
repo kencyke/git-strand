@@ -106,8 +106,11 @@ cd "$dir" || exit
 commit=$(git strand snapshot create exp-a/1) || exit
 git push --recurse-submodules=check origin refs/strand/snapshots/exp-a/1 || exit
 git reset "$commit"                                            # the next snapshot has this one as its parent
-# ... run the experiment on $commit, and note the result with that id ...
+# ... run the experiment on $commit ...
+git notes --ref=strand/exp-a add -m 'loss 0.12' "$commit"       # the result, in the notes of this session
 ```
+
+The result is a note on the commit, which every worktree of the repository has. Each session writes the notes of a ref of its own: when two sessions write the same one at once, git keeps the note of one of them and reports no error.
 
 After the `git reset`, the worktree has no changes and a snapshot reaches its `HEAD`. So `remove` needs no `--force`, whether the experiment did well or not:
 
@@ -115,10 +118,23 @@ After the `git reset`, the worktree has no changes and a snapshot reaches its `H
 git strand worktree remove exp-a
 ```
 
-To take the best one, in the main working tree:
+To compare them and take the best one, in the main working tree:
 
 ```sh
+git log --no-walk --notes='strand/*' --format='%h %s: %N' --glob=refs/strand/snapshots
 git merge --ff-only strand/snapshots/exp-a/1
 ```
 
-`main` is now the very commit that the experiment ran on. If `main` has moved on since, git refuses: nobody has tried the two together. Start the next round from the new `main`, or merge without `--ff-only`.
+`main` is now the very commit that the experiment ran on. If `main` has moved on since, git refuses: nobody has tried the two together. Start the next round from the new `main`, or try the two together.
+
+## Results of more than one session, tried together
+
+A snapshot is a commit, so a worktree starts from one as from any other, and git puts a second one on top:
+
+```sh
+dir=$(git strand worktree add mix strand/snapshots/exp-b/2 --detach) && cd "$dir"
+git merge strand/snapshots/exp-a/2             # or git cherry-pick, for the last iteration alone
+commit=$(git strand snapshot create mix/1)     # the merge itself, as the working tree has nothing else
+```
+
+From here it is an iteration like the others: push it, run the experiment on `$commit`, and take it with `git merge --ff-only` if it did better than both.

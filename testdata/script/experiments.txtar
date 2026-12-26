@@ -1,6 +1,7 @@
 # The commands together, as docs/usage.md shows them: sessions that start from
 # the same commit try something, one iteration on the other. The snapshots are
-# the record, the worktrees go without --force, and git takes the best one.
+# the record, with the results as notes, the worktrees go without --force, and
+# git takes the best one, or puts two together to be tried.
 
 exec git init --quiet lib
 exec git -C lib add --all
@@ -32,6 +33,12 @@ cmp stdout $WORK/refs.txt
 exec git -C $WORK/remote.git for-each-ref --format=%(refname)
 cmp stdout $WORK/refs.txt
 
+# Each session has noted its results under a ref of its own, and one command
+# shows them all.
+exec git log --no-walk --notes=strand/* --format=%s:%N --glob=refs/strand/snapshots
+stdout '^Snapshot exp-a/2:rate 0.2$'
+stdout '^Snapshot exp-b/1:rate 0.3$'
+
 # main becomes the commit that was measured.
 exec git merge --quiet --ff-only strand/snapshots/exp-b/2
 exec sh -c 'test "$(git rev-parse main)" = "$(git rev-parse strand/snapshots/exp-b/2)"'
@@ -40,6 +47,23 @@ cmp rate.txt $WORK/best.txt
 # What was measured on the old main does not go on top of the new one.
 ! exec git merge --ff-only strand/snapshots/exp-a/2
 stderr 'Not possible to fast-forward'
+
+# The results of two sessions are put together in a worktree that starts from
+# the snapshot of one. The snapshot is the merge, so the worktree goes without
+# --force and main takes what was tried.
+exec git strand worktree add mix strand/snapshots/exp-b/2 --detach
+cd .worktrees/mix
+! exec git merge --quiet strand/snapshots/exp-a/2
+cp $WORK/mixed.txt rate.txt
+exec git add rate.txt
+exec git commit --quiet --no-edit
+exec git strand snapshot create mix/1
+stderr 'which is HEAD'
+cd $WORK/app
+exec git strand worktree remove mix
+exec git merge --quiet --ff-only strand/snapshots/mix/1
+exec sh -c 'test "$(git rev-parse main^2)" = "$(git rev-parse strand/snapshots/exp-a/2)"'
+cmp rate.txt $WORK/mixed.txt
 
 # A commit of a submodule that was not pushed is not on the remote for the
 # experiment, and git does not push the snapshot.
@@ -66,6 +90,7 @@ for rate in "$2" "$3"; do
 	commit=$(git strand snapshot create "$1/$i") || exit
 	git push --quiet --recurse-submodules=check origin "refs/strand/snapshots/$1/$i" || exit
 	git reset --quiet "$commit"
+	git notes --ref="strand/$1" add -m "rate $rate" "$commit" || exit
 done
 git strand worktree remove "$1"
 -- refs.txt --
@@ -76,3 +101,5 @@ refs/strand/snapshots/exp-b/1
 refs/strand/snapshots/exp-b/2
 -- best.txt --
 0.4
+-- mixed.txt --
+0.25
