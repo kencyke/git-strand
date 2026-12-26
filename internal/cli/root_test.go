@@ -10,7 +10,7 @@ import (
 
 	"github.com/urfave/cli/v3"
 
-	"github.com/kencyke/git-drill/internal/testutil/gittest"
+	"github.com/kencyke/git-strand/internal/testutil/gittest"
 )
 
 // run executes the command line in-process and returns what a caller of the binary would see.
@@ -39,10 +39,10 @@ func TestExitCodes(t *testing.T) {
 		wantStderr string
 	}{
 		{name: "no arguments shows help", args: nil, wantCode: exitOK, wantStdout: "USAGE:"},
-		{name: "help flag", args: []string{"-h"}, wantCode: exitOK, wantStdout: "git drill [global options]"},
-		{name: "version", args: []string{"--version"}, wantCode: exitOK, wantStdout: "git-drill version v0.0.0-test\n"},
-		{name: "unknown command", args: []string{"nope"}, wantCode: exitUsage, wantStderr: "git-drill: 'nope' is not a git-drill command\nSee 'git-drill -h'.\n"},
-		{name: "unknown flag", args: []string{"--nope"}, wantCode: exitUsage, wantStderr: "See 'git-drill -h'.\n"},
+		{name: "help flag", args: []string{"-h"}, wantCode: exitOK, wantStdout: "git strand [global options]"},
+		{name: "version", args: []string{"--version"}, wantCode: exitOK, wantStdout: "git-strand version v0.0.0-test\n"},
+		{name: "unknown command", args: []string{"nope"}, wantCode: exitUsage, wantStderr: "git-strand: 'nope' is not a git-strand command\nSee 'git-strand -h'.\n"},
+		{name: "unknown flag", args: []string{"--nope"}, wantCode: exitUsage, wantStderr: "See 'git-strand -h'.\n"},
 		{name: "unknown help topic", args: []string{"help", "nope"}, wantCode: exitUsage, wantStderr: "No help topic for 'nope'"},
 	}
 	for _, tt := range tests {
@@ -121,7 +121,7 @@ func TestGitFailureIsReportedOnce(t *testing.T) {
 	if code != exitFailure || stdout != "" {
 		t.Errorf("stdout = %q, exit code = %d, want failure without output", stdout, code)
 	}
-	if !strings.HasPrefix(stderr, "git-drill: `git rev-parse --show-toplevel` exited with 128: ") || strings.Count(stderr, "\n") != 1 {
+	if !strings.HasPrefix(stderr, "git-strand: `git rev-parse --show-toplevel` exited with 128: ") || strings.Count(stderr, "\n") != 1 {
 		t.Errorf("stderr = %q, want one line naming the failed git command", stderr)
 	}
 }
@@ -164,7 +164,7 @@ func TestHelpIsANameLikeAnyOther(t *testing.T) {
 func TestHelpIsNoArgumentOfACommandWithoutCommands(t *testing.T) {
 	for _, args := range [][]string{{"man", "help"}, {"completion", "bash", "h"}} {
 		stdout, stderr, code := run(t, args...)
-		want := "git-drill: unexpected argument '" + args[len(args)-1] + "'\n"
+		want := "git-strand: unexpected argument '" + args[len(args)-1] + "'\n"
 		if code != exitUsage || stdout != "" || !strings.HasPrefix(stderr, want) {
 			t.Errorf("%q: exit code = %d, stdout = %q, stderr = %q, want a usage error that starts with %q", args, code, stdout, stderr, want)
 		}

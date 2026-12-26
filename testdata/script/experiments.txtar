@@ -43,10 +43,10 @@ stderr 'Not possible to fast-forward'
 
 # A commit of a submodule that was not pushed is not on the remote for the
 # experiment, and git does not push the snapshot.
-exec git drill worktree add exp-c main --detach
+exec git strand worktree add exp-c main --detach
 cd .worktrees/exp-c
 exec git -C vendor/lib commit --quiet --allow-empty -m 'tried in lib'
-exec git drill snapshot create exp-c/1
+exec git strand snapshot create exp-c/1
 stderr '^Warning: the submodule vendor/lib is at [0-9a-f]+, which none of its remote-tracking branches reaches\.$'
 ! exec git push --recurse-submodules=check origin refs/snapshots/exp-c/1
 stderr 'vendor/lib'
@@ -57,17 +57,17 @@ stderr 'vendor/lib'
 lib
 -- session.sh --
 base=$(git rev-parse --verify main) || exit
-dir=$(git drill worktree add "$1" "$base" --detach) || exit
+dir=$(git strand worktree add "$1" "$base" --detach) || exit
 cd "$dir" || exit
 i=0
 for rate in "$2" "$3"; do
 	i=$((i + 1))
 	echo "$rate" >rate.txt
-	commit=$(git drill snapshot create "$1/$i") || exit
+	commit=$(git strand snapshot create "$1/$i") || exit
 	git push --quiet --recurse-submodules=check origin "refs/snapshots/$1/$i" || exit
 	git reset --quiet "$commit"
 done
-git drill worktree remove "$1"
+git strand worktree remove "$1"
 -- refs.txt --
 refs/heads/main
 refs/snapshots/exp-a/1

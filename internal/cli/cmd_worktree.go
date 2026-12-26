@@ -7,7 +7,7 @@ import (
 
 	"github.com/urfave/cli/v3"
 
-	"github.com/kencyke/git-drill/internal/worktree"
+	"github.com/kencyke/git-strand/internal/worktree"
 )
 
 const (
@@ -21,13 +21,13 @@ func worktreeCommand() *cli.Command {
 	return &cli.Command{
 		Name:  "worktree",
 		Usage: "create and remove worktrees that are ready to work in",
-		Description: `"git worktree add" leaves the submodules of the new worktree unpopulated and gives it none of the files that git ignores, such as .env. "git drill worktree add" creates a worktree that has both, and "git drill worktree remove" removes one unless work would be lost with it.
+		Description: `"git worktree add" leaves the submodules of the new worktree unpopulated and gives it none of the files that git ignores, such as .env. "git strand worktree add" creates a worktree that has both, and "git strand worktree remove" removes one unless work would be lost with it.
 
-The worktrees are kept in one directory and are called by the name of their directory there. It is .worktrees in the main working tree, wherever the commands are run, unless the configuration variable drill.worktreeDir names another. A relative value is relative to the main working tree. In a submodule, the main working tree is that of the submodule. In a repository made with "git clone --separate-git-dir", git does not tell where it is, and the value has to be an absolute path.
+The worktrees are kept in one directory and are called by the name of their directory there. It is .worktrees in the main working tree, wherever the commands are run, unless the configuration variable strand.worktreeDir names another. A relative value is relative to the main working tree. In a submodule, the main working tree is that of the submodule. In a repository made with "git clone --separate-git-dir", git does not tell where it is, and the value has to be an absolute path.
 
 A directory inside the main working tree is within reach of what is run there: "git clean -ffdx" deletes it, with every worktree and the work in it, and a tool that looks for a file in the directories above, as Node.js does for node_modules, finds the one of the main working tree. To avoid both, name a directory outside:
 
-    git config drill.worktreeDir ../<directory>
+    git config strand.worktreeDir ../<directory>
 
 If that directory is inside the main working tree and git does not ignore it, "add" lists it in the info/exclude file of the repository. Otherwise "git add --all" in the main working tree would record the worktrees as embedded repositories.`,
 		Commands: []*cli.Command{
@@ -44,7 +44,7 @@ func worktreeAddCommand() *cli.Command {
 		ArgsUsage: "<name> [<commit-ish>]",
 		Description: `Creates the worktree <name> as "git worktree add <path> [<commit-ish>]" does. Without <commit-ish> it checks out the branch <name>, which is created from HEAD if it does not exist. With <commit-ish> it checks out that branch or commit.
 
-It then copies ignored files from the working tree the command is run in, and checks out the submodules, recursively. To take the files and HEAD from another working tree, run the command there with "git -C <directory> drill worktree add".
+It then copies ignored files from the working tree the command is run in, and checks out the submodules, recursively. To take the files and HEAD from another working tree, run the command there with "git -C <directory> strand worktree add".
 
 The submodules are checked out with "git submodule update --init", which initialises them for the repository and not for the new worktree alone: the configuration that says which ones are initialised is shared by all the worktrees. So a submodule that was left out before is checked out by the next "git submodule update" in the other working trees as well. To leave some out, name the others in submodule.active, as "git help submodule" describes.
 
@@ -54,7 +54,7 @@ The files copied are those that match a pattern in the .worktreeinclude file at 
 
 The path of the new worktree is printed on standard output and everything else on standard error. Nothing is printed on standard output if the command fails, and a shell takes cd "" for a success that stays where it is, so go there only after a success:
 
-    dir=$(git drill worktree add fix-login) && cd "$dir"
+    dir=$(git strand worktree add fix-login) && cd "$dir"
 
 If a step after the creation of the worktree fails, the worktree is kept and the message says how to go on.`,
 		Flags: []cli.Flag{
@@ -108,7 +108,7 @@ git removes a worktree that has submodules only with --force, which also turns o
 
 Otherwise it lists what it found, removes nothing and exits with status 3. With --force it does not look, and removes the worktree at once.
 
-The commits of a submodule are those that its HEAD, an entry of its stash or a ref other than a tag reaches. One is safe once a remote-tracking branch of the submodule reaches it, or HEAD or a ref of the same submodule in the main working tree. No remote is asked. So push it, or fetch it into the main working tree, from where "git drill worktree add" also takes it for a new worktree:
+The commits of a submodule are those that its HEAD, an entry of its stash or a ref other than a tag reaches. One is safe once a remote-tracking branch of the submodule reaches it, or HEAD or a ref of the same submodule in the main working tree. No remote is asked. So push it, or fetch it into the main working tree, from where "git strand worktree add" also takes it for a new worktree:
 
     git -C <submodule> fetch <worktree>/<submodule> <commit>:refs/heads/<branch>
 

@@ -1,11 +1,11 @@
-// Command git-drill adds subcommands to git for coding agent sessions that
-// work in parallel. Put it on PATH and git runs it as "git drill".
+// Command git-strand adds subcommands to git for coding agent sessions that
+// work in parallel. Put it on PATH and git runs it as "git strand".
 package main
 
 import (
 	"os"
 
-	"github.com/kencyke/git-drill/internal/cli"
+	"github.com/kencyke/git-strand/internal/cli"
 )
 
 func main() {

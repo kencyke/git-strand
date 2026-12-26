@@ -10,11 +10,11 @@ func TestCompletionScripts(t *testing.T) {
 		shell string
 		want  []string
 	}{
-		// "complete ... git-drill" completes the binary; _git_drill is what git's completion calls.
-		{shell: "bash", want: []string{"complete -o bashdefault -o default -F __git_drill_main git-drill\n", "\n_git_drill() {\n"}},
-		// zsh's git completion calls _git-drill with "drill" as the first word.
-		{shell: "zsh", want: []string{"#compdef git-drill\n", "request[1]=git-drill\n"}},
-		{shell: "fish", want: []string{"complete -c git-drill "}},
+		// "complete ... git-strand" completes the binary; _git_strand is what git's completion calls.
+		{shell: "bash", want: []string{"complete -o bashdefault -o default -F __git_strand_main git-strand\n", "\n_git_strand() {\n"}},
+		// zsh's git completion calls _git-strand with "strand" as the first word.
+		{shell: "zsh", want: []string{"#compdef git-strand\n", "request[1]=git-strand\n"}},
+		{shell: "fish", want: []string{"complete -c git-strand "}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.shell, func(t *testing.T) {
@@ -37,10 +37,10 @@ func TestCompletionUsageErrors(t *testing.T) {
 		args       []string
 		wantStderr string
 	}{
-		{name: "unknown shell", args: []string{"completion", "tcsh"}, wantStderr: "git-drill: 'tcsh' is not a git-drill completion command\nSee 'git-drill completion -h'.\n"},
+		{name: "unknown shell", args: []string{"completion", "tcsh"}, wantStderr: "git-strand: 'tcsh' is not a git-strand completion command\nSee 'git-strand completion -h'.\n"},
 		// There is no Windows build, so the library's PowerShell script is not offered.
-		{name: "powershell", args: []string{"completion", "pwsh"}, wantStderr: "git-drill: 'pwsh' is not a git-drill completion command"},
-		{name: "extra argument", args: []string{"completion", "bash", "extra"}, wantStderr: "git-drill: unexpected argument 'extra'\nSee 'git-drill completion bash -h'.\n"},
+		{name: "powershell", args: []string{"completion", "pwsh"}, wantStderr: "git-strand: 'pwsh' is not a git-strand completion command"},
+		{name: "extra argument", args: []string{"completion", "bash", "extra"}, wantStderr: "git-strand: unexpected argument 'extra'\nSee 'git-strand completion bash -h'.\n"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

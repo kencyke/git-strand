@@ -16,7 +16,7 @@ func TestManMatchesGolden(t *testing.T) {
 	if code != exitOK || stderr != "" {
 		t.Fatalf("exit code = %d, stderr = %q", code, stderr)
 	}
-	golden := filepath.Join("testdata", "git-drill.1")
+	golden := filepath.Join("testdata", "git-strand.1")
 	if *update {
 		if err := os.WriteFile(golden, []byte(stdout), 0o600); err != nil {
 			t.Fatal(err)
@@ -33,7 +33,7 @@ func TestManMatchesGolden(t *testing.T) {
 
 func TestManTakesNoArguments(t *testing.T) {
 	stdout, stderr, code := run(t, "man", "extra")
-	want := "git-drill: unexpected argument 'extra'\nSee 'git-drill man -h'.\n"
+	want := "git-strand: unexpected argument 'extra'\nSee 'git-strand man -h'.\n"
 	if code != exitUsage || stdout != "" || stderr != want {
 		t.Errorf("exit code = %d, stdout = %q, stderr = %q, want usage error %q", code, stdout, stderr, want)
 	}

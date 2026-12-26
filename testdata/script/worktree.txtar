@@ -1,5 +1,5 @@
-# "git drill worktree add" makes a worktree with its submodules and the ignored
-# files that .worktreeinclude names. "git drill worktree remove" removes one
+# "git strand worktree add" makes a worktree with its submodules and the ignored
+# files that .worktreeinclude names. "git strand worktree remove" removes one
 # unless work would be lost with it.
 
 exec git init --quiet lib
@@ -12,8 +12,8 @@ exec git add --all
 exec git commit --quiet -m app
 
 # Standard output has the path alone, for
-# dir=$(git drill worktree add topic) && cd "$dir".
-exec git drill worktree add topic
+# dir=$(git strand worktree add topic) && cd "$dir".
+exec git strand worktree add topic
 stdout '/app/\.worktrees/topic$'
 ! stdout '\n.'
 stderr '^Copied 1 ignored file that \.worktreeinclude names\.$'
@@ -29,7 +29,7 @@ exec git status --porcelain
 
 # Run in a linked worktree, the command still puts the new one next to it.
 cd .worktrees/topic
-exec git drill worktree add -b feature/second second
+exec git strand worktree add -b feature/second second
 cd $WORK/app
 exists .worktrees/second/vendor/lib/lib.txt
 exists .worktrees/second/.env
@@ -38,13 +38,13 @@ stdout '^feature/second$'
 
 # Work that is only in the worktree keeps it, with exit status 3.
 cp $WORK/note.txt .worktrees/topic/vendor/lib/note.txt
-exec sh -c 'git drill worktree remove topic; test $? -eq 3'
+exec sh -c 'git strand worktree remove topic; test $? -eq 3'
 ! stdout .
 stderr '^  \?\? vendor/lib/note\.txt$'
-stderr '^To remove it all the same: git drill worktree remove --force topic$'
+stderr '^To remove it all the same: git strand worktree remove --force topic$'
 exists .worktrees/topic/vendor/lib/note.txt
 
-exec git drill worktree remove --force topic
+exec git strand worktree remove --force topic
 ! stdout .
 ! stderr .
 ! exists .worktrees/topic
@@ -52,7 +52,7 @@ exec git branch --list topic
 stdout topic
 
 # A worktree without such work goes without --force, submodule or not.
-exec git drill worktree remove second
+exec git strand worktree remove second
 ! exists .worktrees/second
 
 # A submodule can be recorded at a commit that none of its remote-tracking
@@ -66,13 +66,13 @@ exec git -C $WORK/lib switch --quiet -
 exec git -C vendor/lib fetch --quiet origin tag v1
 exec git -C vendor/lib switch --quiet --detach v1
 exec git commit --quiet --all -m 'record vendor/lib at v1'
-exec git drill worktree add tagged
+exec git strand worktree add tagged
 exec git -C .worktrees/tagged/vendor/lib describe --tags --exact-match
 stdout '^v1$'
 ! exec git -C .worktrees/tagged/vendor/lib merge-base --is-ancestor HEAD origin/HEAD
-exec git drill worktree add local
+exec git strand worktree add local
 mv $WORK/lib $WORK/lib.gone
-exec git drill worktree remove tagged
+exec git strand worktree remove tagged
 ! stderr .
 ! exists .worktrees/tagged
 
@@ -81,14 +81,14 @@ exec git drill worktree remove tagged
 # working tree. That can go on from them, all while the remote is out of reach.
 exec git -C .worktrees/local/vendor/lib commit --quiet --allow-empty -m 'local work'
 exec git -C .worktrees/local commit --quiet --all -m 'use the local work'
-exec sh -c 'git drill worktree remove local; test $? -eq 3'
+exec sh -c 'git strand worktree remove local; test $? -eq 3'
 stderr '^  commit [0-9a-f]+ in vendor/lib, which only this worktree has: local work$'
 exists .worktrees/local/vendor/lib/lib.txt
 exec sh -c 'git -C vendor/lib fetch --quiet "$PWD/.worktrees/local/vendor/lib" "$(git -C .worktrees/local/vendor/lib rev-parse HEAD):refs/heads/kept"'
-exec git drill worktree remove local
+exec git strand worktree remove local
 ! stderr .
 ! exists .worktrees/local
-exec git -C vendor/lib for-each-ref refs/drill
+exec git -C vendor/lib for-each-ref refs/strand
 ! stdout .
 exec git switch --quiet local
 exec git submodule --quiet update
@@ -100,25 +100,25 @@ mv $WORK/lib.gone $WORK/lib
 
 # The remote does not have that commit. A new worktree for the branch takes it
 # from the main working tree.
-exec git drill worktree add local
+exec git strand worktree add local
 stderr '^Took commit [0-9a-f]+ of vendor/lib from the main working tree: git did not get it from the remote\.$'
 exec git -C .worktrees/local/vendor/lib log -1 --format=%s
 stdout '^local work$'
 exec git -C .worktrees/local status --porcelain
 ! stdout .
-exec git drill worktree remove local
+exec git strand worktree remove local
 ! exists .worktrees/local
 
 # Commits of the worktree itself that no ref reaches keep the worktree as
 # well, until they have a branch.
-exec git drill worktree add review main --detach
+exec git strand worktree add review main --detach
 exec git -C .worktrees/review commit --quiet --allow-empty -m 'on no branch'
-exec sh -c 'git drill worktree remove review; test $? -eq 3'
+exec sh -c 'git strand worktree remove review; test $? -eq 3'
 ! stdout .
 stderr '^  commit [0-9a-f]+, which no ref reaches: on no branch$'
 exists .worktrees/review
 exec sh -c 'git branch reviewed "$(git -C .worktrees/review rev-parse HEAD)"'
-exec git drill worktree remove review
+exec git strand worktree remove review
 ! stderr .
 ! exists .worktrees/review
 exec git log -1 --format=%s reviewed
@@ -130,7 +130,7 @@ exec git worktree add --quiet -b plain .worktrees/plain
 ! exists .worktrees/plain/vendor/lib/lib.txt
 cp $WORK/note.txt .worktrees/plain/note.txt
 cd .worktrees/plain
-exec git drill snapshot create plain
+exec git strand snapshot create plain
 ! stderr Warning
 exec git ls-tree snapshots/plain vendor/lib
 cp stdout $WORK/snapshot-lib
@@ -144,38 +144,38 @@ cd $WORK/app
 # the snapshot, the worktree has no changes and goes without --force, which
 # would not look: a commit of a submodule that only the worktree has, and that
 # the branch records now, still keeps it.
-exec git drill worktree add exp-a
+exec git strand worktree add exp-a
 cp $WORK/note.txt .worktrees/exp-a/note.txt
 exec git -C .worktrees/exp-a/vendor/lib commit --quiet --allow-empty -m 'tried in exp-a'
 cd .worktrees/exp-a
-exec git drill snapshot create exp-a
+exec git strand snapshot create exp-a
 exec git reset --quiet snapshots/exp-a
 exec git status --porcelain
 ! stdout .
 cd $WORK/app
 exec git cherry-pick snapshots/exp-a
-exec git drill snapshot remove exp-a
-exec sh -c 'git drill worktree remove exp-a; test $? -eq 3'
+exec git strand snapshot remove exp-a
+exec sh -c 'git strand worktree remove exp-a; test $? -eq 3'
 stderr '^  commit [0-9a-f]+ in vendor/lib, which only this worktree has: tried in exp-a$'
 ! stderr note\.txt
 exists .worktrees/exp-a/note.txt
 exec sh -c 'git -C vendor/lib fetch --quiet "$PWD/.worktrees/exp-a/vendor/lib" "$(git -C .worktrees/exp-a/vendor/lib rev-parse HEAD):refs/heads/exp-a"'
-exec git drill worktree remove exp-a
+exec git strand worktree remove exp-a
 ! stderr .
 ! exists .worktrees/exp-a
 
 # A worktree made from another one has HEAD from there, and takes a commit of
 # a submodule that only that one has from there as well.
-exec git drill worktree add first
+exec git strand worktree add first
 exec git -C .worktrees/first/vendor/lib commit --quiet --allow-empty -m 'first work'
 exec git -C .worktrees/first commit --quiet --all -m 'use the first work'
 cd .worktrees/first
-exec git drill worktree add next
+exec git strand worktree add next
 stderr '^Took commit [0-9a-f]+ of vendor/lib from the working tree .*/app/\.worktrees/first: git did not get it from the remote\.$'
 cd $WORK/app
 exec git -C .worktrees/next/vendor/lib log -1 --format=%s
 stdout '^first work$'
-exec git drill worktree remove --force next
+exec git strand worktree remove --force next
 
 # git keeps the repository of a submodule that is not checked out any more,
 # and removes it with the worktree. Nothing in the working tree tells of the
@@ -184,34 +184,34 @@ exec git drill worktree remove --force next
 exec git -C .worktrees/first submodule --quiet deinit --force vendor/lib
 exec git -C .worktrees/first status --porcelain
 ! stdout .
-exec sh -c 'git drill worktree remove first; test $? -eq 3'
+exec sh -c 'git strand worktree remove first; test $? -eq 3'
 stderr '^  commit [0-9a-f]+ in .*/app/\.git/worktrees/first/modules/vendor/lib, which only this worktree has: first work$'
 exists .worktrees/first
 exec sh -c 'dir=$PWD/.git/worktrees/first/modules/vendor/lib && git --git-dir="$dir" --work-tree="$dir" push --quiet "$PWD/.git/modules/vendor/lib" HEAD:refs/heads/first-work'
-exec git drill worktree remove first
+exec git strand worktree remove first
 ! exists .worktrees/first
 exec git -C vendor/lib log -1 --format=%s first-work
 stdout '^first work$'
 
 # A worktree whose directory was deleted by hand goes as with git.
-exec git drill worktree add deleted
+exec git strand worktree add deleted
 rm .worktrees/deleted
-exec git drill worktree remove deleted
+exec git strand worktree remove deleted
 ! stderr .
 exec git worktree list
 ! stdout deleted
 
 # What git does not take, git refuses: "$base" that a command failed to set
 # does not start a worktree from HEAD.
-! exec git drill worktree add nowhere ''
+! exec git strand worktree add nowhere ''
 ! stdout .
 stderr '^fatal: invalid reference: $'
 ! exists .worktrees/nowhere
 
 # A name is not a path.
-! exec git drill worktree add ../outside
-stderr '^git-drill: invalid worktree name ''\.\./outside'': '
-stderr '^See ''git-drill worktree add -h''\.$'
+! exec git strand worktree add ../outside
+stderr '^git-strand: invalid worktree name ''\.\./outside'': '
+stderr '^See ''git-strand worktree add -h''\.$'
 
 -- lib/lib.txt --
 lib

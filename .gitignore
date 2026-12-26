@@ -36,4 +36,4 @@ go.work.sum
 # Build outputs
 /build/
 /dist/
-/git-drill
+/git-strand

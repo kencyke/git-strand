@@ -8,9 +8,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/kencyke/git-drill/internal/git"
-	"github.com/kencyke/git-drill/internal/proc"
-	"github.com/kencyke/git-drill/internal/testutil/gittest"
+	"github.com/kencyke/git-strand/internal/git"
+	"github.com/kencyke/git-strand/internal/proc"
+	"github.com/kencyke/git-strand/internal/testutil/gittest"
 )
 
 func TestOutputDropsTheFinalNewline(t *testing.T) {
@@ -123,7 +123,7 @@ func TestWithStdin(t *testing.T) {
 	}
 }
 
-// When git-drill is started with --git-dir or from a hook, GIT_DIR names the
+// When git-strand is started with --git-dir or from a hook, GIT_DIR names the
 // repository it was started in. A command that then works in another
 // repository must not carry that along.
 func TestInOtherRepoIgnoresTheInheritedRepository(t *testing.T) {

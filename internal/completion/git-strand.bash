@@ -1,20 +1,20 @@
-# bash completion for "git-drill ..." and "git drill ...".
+# bash completion for "git-strand ..." and "git strand ...".
 #
-# The candidates come from git-drill itself, run with the words typed so far
+# The candidates come from git-strand itself, run with the words typed so far
 # and --generate-shell-completion. The words are passed to it as arguments and
 # are never evaluated: pressing TAB must not run a command substitution or
 # write to the target of a redirection that is on the command line.
 
-# __git_drill_complete <program> <word>... <word being completed>
-# sets COMPREPLY to what git-drill offers after the given words.
-__git_drill_complete() {
+# __git_strand_complete <program> <word>... <word being completed>
+# sets COMPREPLY to what git-strand offers after the given words.
+__git_strand_complete() {
   local cur="${!#}"
   local -a request=() descriptions=()
   local word target="" line token description rest i width=0
 
   COMPREPLY=()
   # bash gives a redirection as words of their own: the operator, then its
-  # target. Neither is an argument of git-drill.
+  # target. Neither is an argument of git-strand.
   for word in "${@:1:$#-1}"; do
     if [[ -n "${target}" ]]; then
       target=""
@@ -30,7 +30,7 @@ __git_drill_complete() {
     return 0
   fi
 
-  # git-drill lists flags only when the word being completed starts with a dash.
+  # git-strand lists flags only when the word being completed starts with a dash.
   if [[ "${cur}" == -* ]]; then
     request+=("${cur}")
   fi
@@ -79,24 +79,24 @@ __git_drill_complete() {
   fi
 }
 
-# Completes "git-drill ...". The program that is run is the first word, as typed.
-__git_drill_main() {
-  __git_drill_complete "${COMP_WORDS[@]:0:COMP_CWORD}" "${COMP_WORDS[COMP_CWORD]}"
+# Completes "git-strand ...". The program that is run is the first word, as typed.
+__git_strand_main() {
+  __git_strand_complete "${COMP_WORDS[@]:0:COMP_CWORD}" "${COMP_WORDS[COMP_CWORD]}"
 }
 
-complete -o bashdefault -o default -F __git_drill_main git-drill
+complete -o bashdefault -o default -F __git_strand_main git-strand
 
-# Completes "git drill ...". git's bash completion completes the arguments of
+# Completes "git strand ...". git's bash completion completes the arguments of
 # "git <command>" by calling the function _git_<command>, and loads the
 # completion file named git-<command> to find it. So this script has to be
-# installed under the name "git-drill".
+# installed under the name "git-strand".
 #
 # git's completion sets words and cword, and __git_cmd_idx to the index of the
 # command in words. Everything before the command, such as "-C <dir>", is for
-# git; the words after it are for git-drill. git before 2.32 does not set
+# git; the words after it are for git-strand. git before 2.32 does not set
 # __git_cmd_idx, and the command is then taken to be the word after "git".
-_git_drill() {
+_git_strand() {
   local command="${__git_cmd_idx:-1}"
   # shellcheck disable=SC2154  # words and cword are set by git's completion
-  __git_drill_complete git-drill "${words[@]:command+1:cword-command-1}" "${words[cword]}"
+  __git_strand_complete git-strand "${words[@]:command+1:cword-command-1}" "${words[cword]}"
 }

@@ -70,7 +70,7 @@ jobs:
       - name: shellcheck
         run: |
           shellcheck scripts/*.sh
-          shellcheck --shell=bash internal/completion/git-drill.bash
+          shellcheck --shell=bash internal/completion/git-strand.bash
 
   vuln:
     runs-on: ubuntu-latest
@@ -119,5 +119,5 @@ jobs:
           install-only: true
       - run: make snapshot GORELEASER=goreleaser
       # Installs from the archive for this runner with scripts/install.sh and
-      # checks that "git drill --help" shows the installed manual page.
+      # checks that "git strand --help" shows the installed manual page.
       - run: make snapshot-test

@@ -11,10 +11,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/kencyke/git-drill/internal/git"
-	"github.com/kencyke/git-drill/internal/proc"
-	"github.com/kencyke/git-drill/internal/testutil/gittest"
-	"github.com/kencyke/git-drill/internal/worktree"
+	"github.com/kencyke/git-strand/internal/git"
+	"github.com/kencyke/git-strand/internal/proc"
+	"github.com/kencyke/git-strand/internal/testutil/gittest"
+	"github.com/kencyke/git-strand/internal/worktree"
 )
 
 // gitIn is the Git of a command that the user runs in dir.
@@ -345,7 +345,7 @@ func TestAddKeepsTheWorktreesWhereTheConfigurationSays(t *testing.T) {
 	before := readFile(t, exclude)
 
 	t.Run("relative to the main working tree", func(t *testing.T) {
-		repo.Git("config", "drill.worktreeDir", "trees/[linked]")
+		repo.Git("config", "strand.worktreeDir", "trees/[linked]")
 		path, _ := add(t, repo.Dir, worktree.AddOptions{Name: "inside"})
 
 		if want := filepath.Join(repo.Dir, "trees", "[linked]", "inside"); path != want {
@@ -365,7 +365,7 @@ func TestAddKeepsTheWorktreesWhereTheConfigurationSays(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		repo.Git("config", "drill.worktreeDir", outside)
+		repo.Git("config", "strand.worktreeDir", outside)
 		excluded := readFile(t, exclude)
 		path, _ := add(t, repo.Dir, worktree.AddOptions{Name: "outside"})
 
@@ -382,12 +382,12 @@ func TestAddKeepsTheWorktreesWhereTheConfigurationSays(t *testing.T) {
 	})
 
 	t.Run("the main working tree itself", func(t *testing.T) {
-		repo.Git("config", "drill.worktreeDir", ".")
+		repo.Git("config", "strand.worktreeDir", ".")
 		var messages bytes.Buffer
 		_, err := worktree.Add(t.Context(), gitIn(repo.Dir), worktree.AddOptions{Name: "nowhere"}, &messages)
 
-		if err == nil || !strings.Contains(err.Error(), "drill.worktreeDir") {
-			t.Errorf("error = %v, want one about drill.worktreeDir", err)
+		if err == nil || !strings.Contains(err.Error(), "strand.worktreeDir") {
+			t.Errorf("error = %v, want one about strand.worktreeDir", err)
 		}
 	})
 }
@@ -674,14 +674,14 @@ func TestAddInARepositoryThatDoesNotNameItsWorkingTree(t *testing.T) {
 
 	_, err = worktree.Add(t.Context(), gitIn(main), worktree.AddOptions{Name: "topic"}, io.Discard)
 
-	if err == nil || !strings.Contains(err.Error(), "drill.worktreeDir") {
-		t.Errorf("error = %v, want one that names drill.worktreeDir", err)
+	if err == nil || !strings.Contains(err.Error(), "strand.worktreeDir") {
+		t.Errorf("error = %v, want one that names strand.worktreeDir", err)
 	}
 	if _, err := os.Stat(filepath.Join(gitDir, ".worktrees")); !os.IsNotExist(err) {
 		t.Errorf("the directory of the repository was touched: %v", err)
 	}
 
-	run(t, main, "config", "drill.worktreeDir", filepath.Join(dir, "worktrees"))
+	run(t, main, "config", "strand.worktreeDir", filepath.Join(dir, "worktrees"))
 	path, _ := add(t, main, worktree.AddOptions{Name: "topic"})
 	if want := filepath.Join(dir, "worktrees", "topic"); path != want {
 		t.Errorf("path = %q, want %q", path, want)

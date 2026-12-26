@@ -1,11 +1,11 @@
-// Package buildinfo reports which build of git-drill is running.
+// Package buildinfo reports which build of git-strand is running.
 package buildinfo
 
 import "runtime/debug"
 
 // version is set at link time for release builds:
 //
-//	-ldflags "-X github.com/kencyke/git-drill/internal/buildinfo.version=v1.2.3"
+//	-ldflags "-X github.com/kencyke/git-strand/internal/buildinfo.version=v1.2.3"
 var version string
 
 // Version is the release version, or the module version for a binary built

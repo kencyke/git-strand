@@ -8,10 +8,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/kencyke/git-drill/internal/git"
-	"github.com/kencyke/git-drill/internal/proc"
-	"github.com/kencyke/git-drill/internal/snapshot"
-	"github.com/kencyke/git-drill/internal/testutil/gittest"
+	"github.com/kencyke/git-strand/internal/git"
+	"github.com/kencyke/git-strand/internal/proc"
+	"github.com/kencyke/git-strand/internal/snapshot"
+	"github.com/kencyke/git-strand/internal/testutil/gittest"
 )
 
 // gitIn is the Git of a command that the user runs in dir.

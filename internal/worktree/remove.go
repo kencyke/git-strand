@@ -11,7 +11,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/kencyke/git-drill/internal/git"
+	"github.com/kencyke/git-strand/internal/git"
 )
 
 // maxCommitsListed bounds how many commits of one repository an UnsavedError
@@ -86,7 +86,7 @@ func unsavedWork(ctx context.Context, g git.Git, path string) ([]string, error) 
 	if _, err := os.Lstat(path); errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
 	}
-	// top is cut loose from the repository git-drill was started in, and so is
+	// top is cut loose from the repository git-strand was started in, and so is
 	// every Git made from it with In.
 	top, err := g.InOtherRepo(ctx, path)
 	if err != nil {

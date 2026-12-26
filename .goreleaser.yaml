@@ -1,6 +1,6 @@
 # yaml-language-server: $schema=https://goreleaser.com/static/schema.json
 version: 2
-project_name: git-drill
+project_name: git-strand
 
 before:
   hooks:
@@ -10,7 +10,7 @@ before:
 
 builds:
   - main: .
-    binary: git-drill
+    binary: git-strand
     env:
       - CGO_ENABLED=0
     goos:
@@ -22,7 +22,7 @@ builds:
     flags:
       - -trimpath
     ldflags:
-      - -s -w -X github.com/kencyke/git-drill/internal/buildinfo.version=v{{ .Version }}
+      - -s -w -X github.com/kencyke/git-strand/internal/buildinfo.version=v{{ .Version }}
     mod_timestamp: "{{ .CommitTimestamp }}"
 
 archives:
@@ -34,7 +34,7 @@ archives:
     files:
       - LICENSE
       - README.md
-      - src: build/man/man1/git-drill.1
+      - src: build/man/man1/git-strand.1
         dst: man/man1
         strip_parent: true
       - src: build/completions/*

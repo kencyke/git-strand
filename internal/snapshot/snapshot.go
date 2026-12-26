@@ -19,7 +19,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/kencyke/git-drill/internal/git"
+	"github.com/kencyke/git-strand/internal/git"
 )
 
 // refPrefix is outside refs/heads and refs/tags: a snapshot is not listed as
@@ -187,7 +187,7 @@ func writeTree(ctx context.Context, g git.Git) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	scratch, err := os.MkdirTemp("", "git-drill-snapshot-")
+	scratch, err := os.MkdirTemp("", "git-strand-snapshot-")
 	if err != nil {
 		return "", err
 	}

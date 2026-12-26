@@ -7,9 +7,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/kencyke/git-drill/internal/git"
-	"github.com/kencyke/git-drill/internal/proc"
-	"github.com/kencyke/git-drill/internal/testutil/gittest"
+	"github.com/kencyke/git-strand/internal/git"
+	"github.com/kencyke/git-strand/internal/proc"
+	"github.com/kencyke/git-strand/internal/testutil/gittest"
 )
 
 // cloneOf returns a clone of a new repository that has two commits on main

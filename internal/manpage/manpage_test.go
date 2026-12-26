@@ -11,8 +11,8 @@ import (
 
 	"github.com/urfave/cli/v3"
 
-	"github.com/kencyke/git-drill/internal/manpage"
-	"github.com/kencyke/git-drill/internal/proc"
+	"github.com/kencyke/git-strand/internal/manpage"
+	"github.com/kencyke/git-strand/internal/proc"
 )
 
 var update = flag.Bool("update", false, "rewrite the golden files with the current output")

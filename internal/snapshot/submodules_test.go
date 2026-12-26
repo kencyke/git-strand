@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/kencyke/git-drill/internal/snapshot"
-	"github.com/kencyke/git-drill/internal/testutil/gittest"
+	"github.com/kencyke/git-strand/internal/snapshot"
+	"github.com/kencyke/git-strand/internal/testutil/gittest"
 )
 
 // repoWithSubmodule has the repository upstream as a submodule at vendor/sub,

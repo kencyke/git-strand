@@ -35,7 +35,7 @@ type Command struct {
 	Stdin io.Reader
 }
 
-// Runner starts programs on behalf of one invocation of git-drill.
+// Runner starts programs on behalf of one invocation of git-strand.
 type Runner struct {
 	// Stdin, Stdout and Stderr are what Run connects a program to.
 	Stdin  io.Reader

@@ -1,4 +1,4 @@
-# "git drill snapshot create" makes a commit of a working tree and a ref for
+# "git strand snapshot create" makes a commit of a working tree and a ref for
 # it, and leaves the branch and the index alone. The commit is pushed, picked
 # and removed with git.
 
@@ -10,7 +10,7 @@ exec git commit --quiet -m app
 exec git remote add origin $WORK/remote.git
 
 # The work is done in a worktree, which the command does not need.
-exec git drill worktree add topic
+exec git strand worktree add topic
 cd .worktrees/topic
 cp $WORK/new.txt app.txt
 cp $WORK/new.txt untracked.txt
@@ -18,8 +18,8 @@ cp $WORK/new.txt .env
 exec git rev-parse topic
 cp stdout $WORK/branch
 
-# Standard output has the commit alone, for commit=$(git drill snapshot create topic).
-exec git drill snapshot create topic -m 'Change the app'
+# Standard output has the commit alone, for commit=$(git strand snapshot create topic).
+exec git strand snapshot create topic -m 'Change the app'
 stdout '^[0-9a-f]+$'
 ! stdout '\n.'
 stderr '^Created refs/snapshots/topic at [0-9a-f]+, which is HEAD and:$'
@@ -36,16 +36,16 @@ exec git status --porcelain
 cmp stdout $WORK/status.txt
 
 # Asked again, it is the same commit.
-exec git drill snapshot create topic -m 'Change the app'
+exec git strand snapshot create topic -m 'Change the app'
 cmp stdout $WORK/commit
 stderr '^refs/snapshots/topic is already '
 
 # A snapshot is not moved.
 cp $WORK/newer.txt app.txt
-! exec git drill snapshot create topic -m 'Change the app'
+! exec git strand snapshot create topic -m 'Change the app'
 ! stdout .
-stderr '^git-drill: the snapshot ''topic'' exists and is another commit, [0-9a-f]+; a snapshot is not moved$'
-stderr '^To take the name again, first: git drill snapshot remove topic$'
+stderr '^git-strand: the snapshot ''topic'' exists and is another commit, [0-9a-f]+; a snapshot is not moved$'
+stderr '^To take the name again, first: git strand snapshot remove topic$'
 
 # git publishes it: an experiment that runs elsewhere fetches the commit from there.
 exec git push --quiet origin refs/snapshots/topic
@@ -66,29 +66,29 @@ exists untracked.txt
 ! exists .env
 
 # Then the snapshot goes, here and on the remote, and the worktree with it.
-exec git drill snapshot remove topic
+exec git strand snapshot remove topic
 ! stdout .
 stderr '^Removed refs/snapshots/topic \(was [0-9a-f]+\)$'
 exec git push --quiet origin --delete refs/snapshots/topic
 exec git -C $WORK/remote.git for-each-ref
 ! stdout .
-exec git drill worktree remove --force topic
+exec git strand worktree remove --force topic
 exec git for-each-ref refs/snapshots
 ! stdout .
 
-! exec git drill snapshot remove topic
-stderr '^git-drill: there is no snapshot ''topic'': the repository has no refs/snapshots/topic$'
+! exec git strand snapshot remove topic
+stderr '^git-strand: there is no snapshot ''topic'': the repository has no refs/snapshots/topic$'
 
 # "help" and "h" are names like any other; help is -h.
-exec git drill snapshot create h
+exec git strand snapshot create h
 stdout '^[0-9a-f]+$'
-exec git drill snapshot remove h
+exec git strand snapshot remove h
 stderr '^Removed refs/snapshots/h '
 
 # A name is not a ref.
-! exec git drill snapshot remove ../heads/main
-stderr '^git-drill: invalid snapshot name ''\.\./heads/main'': '
-stderr '^See ''git-drill snapshot remove -h''\.$'
+! exec git strand snapshot remove ../heads/main
+stderr '^git-strand: invalid snapshot name ''\.\./heads/main'': '
+stderr '^See ''git-strand snapshot remove -h''\.$'
 exec git rev-parse --verify --quiet refs/heads/main
 
 -- app/.gitignore --

@@ -40,7 +40,7 @@ func TestOutputFailureCarriesExitCodeAndStderr(t *testing.T) {
 }
 
 func TestOutputFailureToStart(t *testing.T) {
-	_, err := Runner{}.Output(t.Context(), Command{Name: "git-drill-no-such-program"})
+	_, err := Runner{}.Output(t.Context(), Command{Name: "git-strand-no-such-program"})
 	procErr, ok := errors.AsType[*Error](err)
 	if !ok {
 		t.Fatalf("error = %v, want *Error", err)

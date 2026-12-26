@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/kencyke/git-drill/internal/git"
-	"github.com/kencyke/git-drill/internal/proc"
+	"github.com/kencyke/git-strand/internal/git"
+	"github.com/kencyke/git-strand/internal/proc"
 )
 
 // Env returns the KEY=VALUE entries that isolate git from the machine it runs

@@ -7,32 +7,32 @@ import (
 
 	"github.com/urfave/cli/v3"
 
-	"github.com/kencyke/git-drill/internal/completion"
+	"github.com/kencyke/git-strand/internal/completion"
 )
 
 // configureCompletion adapts the completion command that the command-line
-// library generates: its scripts complete "git-drill <TAB>" only, and users
-// type "git drill <TAB>". The bash and zsh scripts are git-drill's own; the
+// library generates: its scripts complete "git-strand <TAB>" only, and users
+// type "git strand <TAB>". The bash and zsh scripts are git-strand's own; the
 // fish script is the library's.
 func configureCompletion(cmd *cli.Command) {
 	cmd.Hidden = false
 	cmd.Usage = "print a shell completion script"
-	cmd.Description = `Prints a script that completes both "git drill <TAB>" and "git-drill <TAB>".
+	cmd.Description = `Prints a script that completes both "git strand <TAB>" and "git-strand <TAB>".
 
-Completing "git drill <TAB>" also needs git's own completion for the shell to be set up.
+Completing "git strand <TAB>" also needs git's own completion for the shell to be set up.
 
-bash, with the bash-completion package. The file must be named git-drill, because git's completion loads it by that name:
+bash, with the bash-completion package. The file must be named git-strand, because git's completion loads it by that name:
 
     mkdir -p ~/.local/share/bash-completion/completions
-    git drill completion bash > ~/.local/share/bash-completion/completions/git-drill
+    git strand completion bash > ~/.local/share/bash-completion/completions/git-strand
 
 zsh, for a directory that is in $fpath:
 
-    git drill completion zsh > ~/.zfunc/_git-drill
+    git strand completion zsh > ~/.zfunc/_git-strand
 
 fish:
 
-    git drill completion fish > ~/.config/fish/completions/git-drill.fish`
+    git strand completion fish > ~/.config/fish/completions/git-strand.fish`
 
 	// PowerShell is left out: there is no Windows build.
 	cmd.Commands = slices.DeleteFunc(cmd.Commands, func(shell *cli.Command) bool {

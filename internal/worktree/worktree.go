@@ -17,13 +17,13 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/kencyke/git-drill/internal/git"
+	"github.com/kencyke/git-strand/internal/git"
 )
 
 const (
 	// dirConfig names the directory the worktrees are kept in. A relative
 	// value is relative to the main working tree.
-	dirConfig  = "drill.worktreeDir"
+	dirConfig  = "strand.worktreeDir"
 	defaultDir = ".worktrees"
 )
 

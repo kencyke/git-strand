@@ -8,7 +8,7 @@ import (
 
 	"github.com/rogpeppe/go-internal/testscript"
 
-	"github.com/kencyke/git-drill/internal/testutil/gittest"
+	"github.com/kencyke/git-strand/internal/testutil/gittest"
 )
 
 // Where a Debian-style system installs bash-completion and git's completion for it.
@@ -17,11 +17,11 @@ const (
 	gitBashCompletion = "/usr/share/bash-completion/completions/git"
 )
 
-// TestMain lets the test binary act as git-drill: the scripts under
-// testdata/script find it on PATH under that name, so "exec git drill ..."
+// TestMain lets the test binary act as git-strand: the scripts under
+// testdata/script find it on PATH under that name, so "exec git strand ..."
 // goes through git exactly as it does for a user.
 func TestMain(m *testing.M) {
-	testscript.Main(m, map[string]func(){"git-drill": main})
+	testscript.Main(m, map[string]func(){"git-strand": main})
 }
 
 func TestScript(t *testing.T) {
@@ -36,7 +36,7 @@ func TestScript(t *testing.T) {
 			env.Setenv("BASH_COMPLETION", bashCompletion)
 			env.Setenv("GIT_BASH_COMPLETION", gitBashCompletion)
 			// Under -race a program sleeps for a second when it exits, and the
-			// scripts run git-drill many times. testscript passes on a GORACE
+			// scripts run git-strand many times. testscript passes on a GORACE
 			// set by the user, which takes precedence.
 			if env.Getenv("GORACE") == "" {
 				env.Setenv("GORACE", "atexit_sleep_ms=0")

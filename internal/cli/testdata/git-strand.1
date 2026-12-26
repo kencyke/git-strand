@@ -1,18 +1,18 @@
-.TH "GIT\-DRILL" "1" "" "git\-drill v0.0.0\-test" "git\-drill Manual"
+.TH "GIT\-STRAND" "1" "" "git\-strand v0.0.0\-test" "git\-strand Manual"
 .SH "NAME"
-git\-drill \- git commands for coding agent sessions that work in parallel
+git\-strand \- git commands for coding agent sessions that work in parallel
 .SH "SYNOPSIS"
 .nf
-\fBgit drill\fR [<options>] <command> [<args>]
-\fBgit drill worktree\fR add|remove
-\fBgit drill snapshot\fR create|remove
-\fBgit drill man\fR
-\fBgit drill completion\fR bash|zsh|fish
+\fBgit strand\fR [<options>] <command> [<args>]
+\fBgit strand worktree\fR add|remove
+\fBgit strand snapshot\fR create|remove
+\fBgit strand man\fR
+\fBgit strand completion\fR bash|zsh|fish
 .fi
 .SH "DESCRIPTION"
-The commands are for multiple sessions of a coding agent that work in one repository at once, each in a worktree of its own. Run a command as "git drill <command>".
+The commands are for multiple sessions of a coding agent that work in one repository at once, each in a worktree of its own. Run a command as "git strand <command>".
 .PP
-"git drill \-h" prints a summary of the commands and "git drill <command> \-h" the options of one command. "git drill \-\-help" opens the manual page.
+"git strand \-h" prints a summary of the commands and "git strand <command> \-h" the options of one command. "git strand \-\-help" opens the manual page.
 .SH "OPTIONS"
 .TP
 \fB\-\-verbose\fR
@@ -27,15 +27,15 @@ Print the version.
 .SS "worktree"
 Create and remove worktrees that are ready to work in.
 .PP
-"git worktree add" leaves the submodules of the new worktree unpopulated and gives it none of the files that git ignores, such as .env. "git drill worktree add" creates a worktree that has both, and "git drill worktree remove" removes one unless work would be lost with it.
+"git worktree add" leaves the submodules of the new worktree unpopulated and gives it none of the files that git ignores, such as .env. "git strand worktree add" creates a worktree that has both, and "git strand worktree remove" removes one unless work would be lost with it.
 .PP
-The worktrees are kept in one directory and are called by the name of their directory there. It is .worktrees in the main working tree, wherever the commands are run, unless the configuration variable drill.worktreeDir names another. A relative value is relative to the main working tree. In a submodule, the main working tree is that of the submodule. In a repository made with "git clone \-\-separate\-git\-dir", git does not tell where it is, and the value has to be an absolute path.
+The worktrees are kept in one directory and are called by the name of their directory there. It is .worktrees in the main working tree, wherever the commands are run, unless the configuration variable strand.worktreeDir names another. A relative value is relative to the main working tree. In a submodule, the main working tree is that of the submodule. In a repository made with "git clone \-\-separate\-git\-dir", git does not tell where it is, and the value has to be an absolute path.
 .PP
 A directory inside the main working tree is within reach of what is run there: "git clean \-ffdx" deletes it, with every worktree and the work in it, and a tool that looks for a file in the directories above, as Node.js does for node_modules, finds the one of the main working tree. To avoid both, name a directory outside:
 .PP
 .RS "4"
 .nf
-git config drill.worktreeDir ../<directory>
+git config strand.worktreeDir ../<directory>
 .fi
 .RE
 .PP
@@ -45,7 +45,7 @@ Create a worktree with its submodules and the ignored files it needs.
 .PP
 Creates the worktree <name> as "git worktree add <path> [<commit\-ish>]" does. Without <commit\-ish> it checks out the branch <name>, which is created from HEAD if it does not exist. With <commit\-ish> it checks out that branch or commit.
 .PP
-It then copies ignored files from the working tree the command is run in, and checks out the submodules, recursively. To take the files and HEAD from another working tree, run the command there with "git \-C <directory> drill worktree add".
+It then copies ignored files from the working tree the command is run in, and checks out the submodules, recursively. To take the files and HEAD from another working tree, run the command there with "git \-C <directory> strand worktree add".
 .PP
 The submodules are checked out with "git submodule update \-\-init", which initialises them for the repository and not for the new worktree alone: the configuration that says which ones are initialised is shared by all the worktrees. So a submodule that was left out before is checked out by the next "git submodule update" in the other working trees as well. To leave some out, name the others in submodule.active, as "git help submodule" describes.
 .PP
@@ -57,7 +57,7 @@ The path of the new worktree is printed on standard output and everything else o
 .PP
 .RS "4"
 .nf
-dir=$(git drill worktree add fix\-login) && cd "$dir"
+dir=$(git strand worktree add fix\-login) && cd "$dir"
 .fi
 .RE
 .PP
@@ -88,7 +88,7 @@ commits of a submodule that only the worktree has, and the entries of its stash
 .PP
 Otherwise it lists what it found, removes nothing and exits with status 3. With \-\-force it does not look, and removes the worktree at once.
 .PP
-The commits of a submodule are those that its HEAD, an entry of its stash or a ref other than a tag reaches. One is safe once a remote\-tracking branch of the submodule reaches it, or HEAD or a ref of the same submodule in the main working tree. No remote is asked. So push it, or fetch it into the main working tree, from where "git drill worktree add" also takes it for a new worktree:
+The commits of a submodule are those that its HEAD, an entry of its stash or a ref other than a tag reaches. One is safe once a remote\-tracking branch of the submodule reaches it, or HEAD or a ref of the same submodule in the main working tree. No remote is asked. So push it, or fetch it into the main working tree, from where "git strand worktree add" also takes it for a new worktree:
 .PP
 .RS "4"
 .nf
@@ -105,7 +105,7 @@ Remove the worktree without looking for work that is lost with it.
 .SS "snapshot"
 Record a working tree as a commit, without moving its branch.
 .PP
-"git commit" moves a branch, rewrites the index and runs hooks. "git drill snapshot create" records the working tree as it is, with the changes that are not committed and the files that are not tracked, as a commit that a ref of its own names. The branch, HEAD and the index stay as they are, so the work goes on while something else, such as an experiment on another machine, runs on the commit.
+"git commit" moves a branch, rewrites the index and runs hooks. "git strand snapshot create" records the working tree as it is, with the changes that are not committed and the files that are not tracked, as a commit that a ref of its own names. The branch, HEAD and the index stay as they are, so the work goes on while something else, such as an experiment on another machine, runs on the commit.
 .PP
 The ref of the snapshot <name> is refs/snapshots/<name>. Every worktree of the repository has it, so a snapshot made in one worktree is merged or picked in another:
 .PP
@@ -127,7 +127,7 @@ The id of the commit is printed on standard output and everything else on standa
 .PP
 .RS "4"
 .nf
-commit=$(git drill snapshot create fix\-login)
+commit=$(git strand snapshot create fix\-login)
 .fi
 .RE
 .PP
@@ -162,29 +162,29 @@ A snapshot that was pushed stays on the remote until it is removed there as well
 .SS "man"
 Print the manual page.
 .PP
-Prints the git\-drill(1) manual page in roff format.
+Prints the git\-strand(1) manual page in roff format.
 .PP
-"git drill \-\-help" is answered by git, which runs "man git\-drill". That works once the page is where man looks for it. To install it for the current user:
+"git strand \-\-help" is answered by git, which runs "man git\-strand". That works once the page is where man looks for it. To install it for the current user:
 .PP
 .RS "4"
 .nf
 mkdir \-p ~/.local/share/man/man1
-git drill man > ~/.local/share/man/man1/git\-drill.1
+git strand man > ~/.local/share/man/man1/git\-strand.1
 .fi
 .RE
 .SS "completion"
 Print a shell completion script.
 .PP
-Prints a script that completes both "git drill <TAB>" and "git\-drill <TAB>".
+Prints a script that completes both "git strand <TAB>" and "git\-strand <TAB>".
 .PP
-Completing "git drill <TAB>" also needs git's own completion for the shell to be set up.
+Completing "git strand <TAB>" also needs git's own completion for the shell to be set up.
 .PP
-bash, with the bash\-completion package. The file must be named git\-drill, because git's completion loads it by that name:
+bash, with the bash\-completion package. The file must be named git\-strand, because git's completion loads it by that name:
 .PP
 .RS "4"
 .nf
 mkdir \-p ~/.local/share/bash\-completion/completions
-git drill completion bash > ~/.local/share/bash\-completion/completions/git\-drill
+git strand completion bash > ~/.local/share/bash\-completion/completions/git\-strand
 .fi
 .RE
 .PP
@@ -192,7 +192,7 @@ zsh, for a directory that is in $fpath:
 .PP
 .RS "4"
 .nf
-git drill completion zsh > ~/.zfunc/_git\-drill
+git strand completion zsh > ~/.zfunc/_git\-strand
 .fi
 .RE
 .PP
@@ -200,7 +200,7 @@ fish:
 .PP
 .RS "4"
 .nf
-git drill completion fish > ~/.config/fish/completions/git\-drill.fish
+git strand completion fish > ~/.config/fish/completions/git\-strand.fish
 .fi
 .RE
 .SS "completion bash"

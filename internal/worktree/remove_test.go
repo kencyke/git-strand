@@ -10,10 +10,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/kencyke/git-drill/internal/git"
-	"github.com/kencyke/git-drill/internal/snapshot"
-	"github.com/kencyke/git-drill/internal/testutil/gittest"
-	"github.com/kencyke/git-drill/internal/worktree"
+	"github.com/kencyke/git-strand/internal/git"
+	"github.com/kencyke/git-strand/internal/snapshot"
+	"github.com/kencyke/git-strand/internal/testutil/gittest"
+	"github.com/kencyke/git-strand/internal/worktree"
 )
 
 // withSubmodules returns a repository with the submodule vendor/middle, which

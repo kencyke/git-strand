@@ -2,7 +2,7 @@
 // machine-readable output.
 //
 // git is looked up on PATH on purpose: a wrapper placed there, for instance to
-// enforce a repository's hooks, then applies to everything git-drill runs.
+// enforce a repository's hooks, then applies to everything git-strand runs.
 //
 // Only output that git documents as stable is meant to be parsed: plumbing
 // commands, --porcelain formats and -z. Messages written for people change
@@ -16,7 +16,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/kencyke/git-drill/internal/proc"
+	"github.com/kencyke/git-strand/internal/proc"
 )
 
 // Git runs git commands with a fixed working directory, environment and input.
@@ -31,7 +31,7 @@ type Git struct {
 }
 
 // New returns a Git that runs in the current directory with the inherited
-// environment, which is the repository the user invoked "git drill" in:
+// environment, which is the repository the user invoked "git strand" in:
 // git passes on what it was told with -C, --git-dir and --work-tree.
 func New(runner proc.Runner) Git {
 	return Git{runner: runner}
@@ -49,7 +49,7 @@ func (g Git) In(dir string) Git {
 // InOtherRepo returns a Git that runs in dir and finds its repository from
 // there. Variables such as GIT_DIR and GIT_INDEX_FILE, which git sets when it
 // was started with --git-dir or runs a hook, would otherwise keep pointing at
-// the repository git-drill was started in.
+// the repository git-strand was started in.
 func (g Git) InOtherRepo(ctx context.Context, dir string) (Git, error) {
 	out, err := g.Output(ctx, "rev-parse", "--local-env-vars")
 	if err != nil {
@@ -58,7 +58,7 @@ func (g Git) InOtherRepo(ctx context.Context, dir string) (Git, error) {
 	g.dir = dir
 	g.unset = slices.Clip(g.unset)
 	for name := range strings.FieldsSeq(out) {
-		// Configuration given on the command line ("git -c key=value drill")
+		// Configuration given on the command line ("git -c key=value strand")
 		// is the user's and still applies. git makes the same exception when
 		// it runs a command in a submodule.
 		if name == "GIT_CONFIG_PARAMETERS" || name == "GIT_CONFIG_COUNT" {

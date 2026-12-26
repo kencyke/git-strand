@@ -1,9 +1,9 @@
-// Package manpage renders the git-drill(1) manual page from the command tree,
+// Package manpage renders the git-strand(1) manual page from the command tree,
 // so that the page and the output of -h are written once, in the command
 // definitions.
 //
-// "git drill --help" never reaches git-drill: git answers it by running
-// "man git-drill". The manual page is therefore the long form of the help.
+// "git strand --help" never reaches git-strand: git answers it by running
+// "man git-strand". The manual page is therefore the long form of the help.
 package manpage
 
 import (
@@ -59,7 +59,7 @@ func Render(root *cli.Command) []byte {
 
 type page struct {
 	b strings.Builder
-	// invocation is how users type the program name "git-drill": "git drill".
+	// invocation is how users type the program name "git-strand": "git strand".
 	invocation string
 }
 

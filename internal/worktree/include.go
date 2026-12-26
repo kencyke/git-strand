@@ -11,7 +11,7 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/kencyke/git-drill/internal/git"
+	"github.com/kencyke/git-strand/internal/git"
 )
 
 // includeFile lists, in the syntax of .gitignore, the ignored files that a

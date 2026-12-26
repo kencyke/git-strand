@@ -1,4 +1,4 @@
-// Package cli defines the git-drill command line: its commands, flags and help.
+// Package cli defines the git-strand command line: its commands, flags and help.
 //
 // Files here only translate a command line into a call. What a command does
 // lives in its own package under internal/.
@@ -13,12 +13,12 @@ import (
 
 	"github.com/urfave/cli/v3"
 
-	"github.com/kencyke/git-drill/internal/buildinfo"
-	"github.com/kencyke/git-drill/internal/git"
-	"github.com/kencyke/git-drill/internal/proc"
+	"github.com/kencyke/git-strand/internal/buildinfo"
+	"github.com/kencyke/git-strand/internal/git"
+	"github.com/kencyke/git-strand/internal/proc"
 )
 
-const rootName = "git-drill"
+const rootName = "git-strand"
 
 // Options are the process-level inputs of the command line.
 type Options struct {
@@ -50,10 +50,10 @@ func New(o Options) *cli.Command {
 	root := &cli.Command{
 		Name:      rootName,
 		Usage:     "git commands for coding agent sessions that work in parallel",
-		UsageText: "git drill [global options] <command> [command options] [arguments]",
-		Description: `The commands are for multiple sessions of a coding agent that work in one repository at once, each in a worktree of its own. Run a command as "git drill <command>".
+		UsageText: "git strand [global options] <command> [command options] [arguments]",
+		Description: `The commands are for multiple sessions of a coding agent that work in one repository at once, each in a worktree of its own. Run a command as "git strand <command>".
 
-"git drill -h" prints a summary of the commands and "git drill <command> -h" the options of one command. "git drill --help" opens the manual page.`,
+"git strand -h" prints a summary of the commands and "git strand <command> -h" the options of one command. "git strand --help" opens the manual page.`,
 		Version: o.Version,
 		Commands: []*cli.Command{
 			worktreeCommand(),
@@ -88,7 +88,7 @@ func New(o Options) *cli.Command {
 
 // withoutHelpCommand keeps the library from adding its "help" command, and
 // the alias "h", to the commands below cmd that have no commands of their
-// own. There the first argument is the user's: "git drill snapshot create h"
+// own. There the first argument is the user's: "git strand snapshot create h"
 // makes the snapshot h. Help for these commands is "-h".
 func withoutHelpCommand(cmd *cli.Command) {
 	if len(cmd.Commands) == 0 {

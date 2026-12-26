@@ -1,13 +1,13 @@
-# Using git-drill
+# Using git-strand
 
-These are the situations the commands are made for. The manual page, which `git drill --help` opens, has every option and the exact rules, as does `-h` after a command, such as `git drill worktree add -h`.
+These are the situations the commands are made for. The manual page, which `git strand --help` opens, has every option and the exact rules, as does `-h` after a command, such as `git strand worktree add -h`.
 
 ## A second branch to work on, next to the first
 
-`git worktree add` leaves the submodules of the new worktree unpopulated. `git drill worktree add` checks them out, recursively, and prints the path of the worktree:
+`git worktree add` leaves the submodules of the new worktree unpopulated. `git strand worktree add` checks them out, recursively, and prints the path of the worktree:
 
 ```sh
-dir=$(git drill worktree add fix-login) && cd "$dir"   # branch fix-login, created from HEAD if it does not exist
+dir=$(git strand worktree add fix-login) && cd "$dir"   # branch fix-login, created from HEAD if it does not exist
 ```
 
 If the command fails, it prints no path, and `cd ""` would stay in the current directory without an error. Hence the `&&`.
@@ -17,12 +17,12 @@ The worktree is `.worktrees/fix-login` in the main working tree. The submodules 
 `git clean -ffdx` in the main working tree deletes `.worktrees` with all the work in it. And a tool that looks in the directories above, as Node.js does for `node_modules`, finds what the main working tree has. To avoid both, keep the worktrees outside:
 
 ```sh
-git config drill.worktreeDir ../my-repo.worktrees   # relative to the main working tree
+git config strand.worktreeDir ../my-repo.worktrees   # relative to the main working tree
 ```
 
 ## Files that git ignores, in every new worktree
 
-A new worktree has none of the files that git ignores, such as `.env`. `git drill worktree add` copies those that match a pattern in `.worktreeinclude`, a file in the syntax of `.gitignore` at the top of the working tree the command is run in:
+A new worktree has none of the files that git ignores, such as `.env`. `git strand worktree add` copies those that match a pattern in `.worktreeinclude`, a file in the syntax of `.gitignore` at the top of the working tree the command is run in:
 
 ```gitignore
 .env
@@ -34,25 +34,25 @@ A file is copied only if git ignores it, so `.worktreeinclude` can be committed.
 ## A look at a commit, without a branch
 
 ```sh
-dir=$(git drill worktree add review origin/main --detach) && cd "$dir"
+dir=$(git strand worktree add review origin/main --detach) && cd "$dir"
 ```
 
 ## A worktree that is done with
 
 ```sh
-git drill worktree remove fix-login
+git strand worktree remove fix-login
 ```
 
 The branch is kept. If work would be lost with the worktree, `remove` lists it and removes nothing. `--force` removes the worktree at once, whatever is in it.
 
 ```text
-git-drill: removing the worktree /repo/.worktrees/fix-login would lose:
+git-strand: removing the worktree /repo/.worktrees/fix-login would lose:
    M main.go
   commit 1a2b3c4... in vendor/lib, which only this worktree has: Fix the parser
-To remove it all the same: git drill worktree remove --force fix-login
+To remove it all the same: git strand worktree remove --force fix-login
 ```
 
-Each submodule of a worktree has a repository of its own, which goes with the worktree. To keep a commit of a submodule, push it, or give it a branch in the main working tree, from where `git drill worktree add` also takes it for a new worktree:
+Each submodule of a worktree has a repository of its own, which goes with the worktree. To keep a commit of a submodule, push it, or give it a branch in the main working tree, from where `git strand worktree add` also takes it for a new worktree:
 
 ```sh
 git -C vendor/lib fetch "$PWD/.worktrees/fix-login/vendor/lib" 1a2b3c4...:refs/heads/fix-parser
@@ -64,10 +64,10 @@ Files that git ignores are not listed, and go with the worktree. So write what i
 
 ## An experiment on work that is not committed
 
-`git drill snapshot create` records the working tree, with the changes that are not committed and the files that are not tracked, as a commit that a ref of its own names. The branch, `HEAD` and the index stay as they are, so the work goes on while the experiment runs:
+`git strand snapshot create` records the working tree, with the changes that are not committed and the files that are not tracked, as a commit that a ref of its own names. The branch, `HEAD` and the index stay as they are, so the work goes on while the experiment runs:
 
 ```sh
-commit=$(git drill snapshot create exp-a) &&                          # refs/snapshots/exp-a
+commit=$(git strand snapshot create exp-a) &&                         # refs/snapshots/exp-a
   git push --recurse-submodules=check origin refs/snapshots/exp-a     # the experiment runs on $commit, fetched from origin
 ```
 
@@ -88,7 +88,7 @@ Every worktree of the repository has the ref, and git does the rest:
 A snapshot is the record of what was tried, also if it failed. Once that is not needed any more, remove it:
 
 ```sh
-git drill snapshot remove exp-a
+git strand snapshot remove exp-a
 git push origin --delete refs/snapshots/exp-a
 ```
 
@@ -98,12 +98,12 @@ Each session works in a worktree of its own. All of them start from the same com
 
 ```sh
 base=$(git rev-parse --verify main) || exit                    # the same for every session
-dir=$(git drill worktree add exp-a "$base" --detach) || exit   # no branch, as the snapshots name the commits
+dir=$(git strand worktree add exp-a "$base" --detach) || exit  # no branch, as the snapshots name the commits
 cd "$dir" || exit
 
 # Each iteration, under a name of its own:
 # ... edit ...
-commit=$(git drill snapshot create exp-a/1) || exit
+commit=$(git strand snapshot create exp-a/1) || exit
 git push --recurse-submodules=check origin refs/snapshots/exp-a/1 || exit
 git reset "$commit"                                            # the next snapshot has this one as its parent
 # ... run the experiment on $commit, and note the result with that id ...
@@ -112,7 +112,7 @@ git reset "$commit"                                            # the next snapsh
 After the `git reset`, the worktree has no changes and a snapshot reaches its `HEAD`. So `remove` needs no `--force`, whether the experiment did well or not:
 
 ```sh
-git drill worktree remove exp-a
+git strand worktree remove exp-a
 ```
 
 To take the best one, in the main working tree:

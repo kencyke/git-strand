@@ -46,4 +46,4 @@ formatters:
   settings:
     goimports:
       local-prefixes:
-        - github.com/kencyke/git-drill
+        - github.com/kencyke/git-strand

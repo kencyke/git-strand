@@ -4,10 +4,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/kencyke/git-drill/internal/testutil/gittest"
+	"github.com/kencyke/git-strand/internal/testutil/gittest"
 )
 
-// Standard output is for a caller such as commit=$(git drill snapshot create x).
+// Standard output is for a caller such as commit=$(git strand snapshot create x).
 func TestSnapshotCreatePrintsOnlyTheCommitOnStdout(t *testing.T) {
 	repo := gittest.NewRepo(t)
 	repo.WriteFile("a.txt", "old\n")
@@ -44,8 +44,8 @@ func TestSnapshotCreateSaysHowToTakeANameAgain(t *testing.T) {
 
 	stdout, stderr, code := run(t, "snapshot", "create", "exp")
 
-	want := "git-drill: the snapshot 'exp' exists and is another commit, " + first + "; a snapshot is not moved\n" +
-		"To take the name again, first: git drill snapshot remove exp\n"
+	want := "git-strand: the snapshot 'exp' exists and is another commit, " + first + "; a snapshot is not moved\n" +
+		"To take the name again, first: git strand snapshot remove exp\n"
 	if code != exitFailure || stdout != "" || stderr != want {
 		t.Errorf("exit code = %d, stdout = %q, stderr = %q, want exit code %d and stderr %q", code, stdout, stderr, exitFailure, want)
 	}
@@ -70,7 +70,7 @@ func TestSnapshotRemoveSaysWhatTheSnapshotsWere(t *testing.T) {
 
 	stdout, stderr, code = run(t, "snapshot", "remove", "one")
 
-	if code != exitFailure || stdout != "" || !strings.HasPrefix(stderr, "git-drill: there is no snapshot 'one': ") {
+	if code != exitFailure || stdout != "" || !strings.HasPrefix(stderr, "git-strand: there is no snapshot 'one': ") {
 		t.Errorf("again: exit code = %d, stdout = %q, stderr = %q, want a failure that says there is none", code, stdout, stderr)
 	}
 }
@@ -86,12 +86,12 @@ func TestSnapshotUsageErrors(t *testing.T) {
 		args       []string
 		wantStderr string
 	}{
-		{name: "unknown command", args: []string{"snapshot", "list"}, wantStderr: "git-drill: 'list' is not a git-drill snapshot command\nSee 'git-drill snapshot -h'.\n"},
-		{name: "create without a name", args: []string{"snapshot", "create"}, wantStderr: "git-drill: missing <name>\nSee 'git-drill snapshot create -h'.\n"},
-		{name: "create with a ref", args: []string{"snapshot", "create", "../heads/main"}, wantStderr: "git-drill: invalid snapshot name '../heads/main': " + invalid + "\nSee 'git-drill snapshot create -h'.\n"},
-		{name: "create with two names", args: []string{"snapshot", "create", "one", "two"}, wantStderr: "git-drill: unexpected argument 'two'\nSee 'git-drill snapshot create -h'.\n"},
-		{name: "remove without a name", args: []string{"snapshot", "remove"}, wantStderr: "git-drill: missing <name>\nSee 'git-drill snapshot remove -h'.\n"},
-		{name: "remove with a ref among the names", args: []string{"snapshot", "remove", "one", "refs/heads/../x"}, wantStderr: "git-drill: invalid snapshot name 'refs/heads/../x': " + invalid + "\nSee 'git-drill snapshot remove -h'.\n"},
+		{name: "unknown command", args: []string{"snapshot", "list"}, wantStderr: "git-strand: 'list' is not a git-strand snapshot command\nSee 'git-strand snapshot -h'.\n"},
+		{name: "create without a name", args: []string{"snapshot", "create"}, wantStderr: "git-strand: missing <name>\nSee 'git-strand snapshot create -h'.\n"},
+		{name: "create with a ref", args: []string{"snapshot", "create", "../heads/main"}, wantStderr: "git-strand: invalid snapshot name '../heads/main': " + invalid + "\nSee 'git-strand snapshot create -h'.\n"},
+		{name: "create with two names", args: []string{"snapshot", "create", "one", "two"}, wantStderr: "git-strand: unexpected argument 'two'\nSee 'git-strand snapshot create -h'.\n"},
+		{name: "remove without a name", args: []string{"snapshot", "remove"}, wantStderr: "git-strand: missing <name>\nSee 'git-strand snapshot remove -h'.\n"},
+		{name: "remove with a ref among the names", args: []string{"snapshot", "remove", "one", "refs/heads/../x"}, wantStderr: "git-strand: invalid snapshot name 'refs/heads/../x': " + invalid + "\nSee 'git-strand snapshot remove -h'.\n"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

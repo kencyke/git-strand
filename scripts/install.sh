@@ -1,22 +1,22 @@
 #!/bin/sh
-# Installs git-drill from a GitHub release: the binary, the manual page and the
+# Installs git-strand from a GitHub release: the binary, the manual page and the
 # shell completions, all under one prefix.
 #
-#   curl --proto '=https' --tlsv1.2 -fsSL https://raw.githubusercontent.com/kencyke/git-drill/main/scripts/install.sh | sh
+#   curl --proto '=https' --tlsv1.2 -fsSL https://raw.githubusercontent.com/kencyke/git-strand/main/scripts/install.sh | sh
 #
 # Environment:
-#   GIT_DRILL_VERSION   release to install, such as v1.2.3. Default: the latest release.
-#   GIT_DRILL_PREFIX    directory to install under. Default: $HOME/.local
-#   GIT_DRILL_BASE_URL  URL of a directory that holds the archive and checksums.txt,
+#   GIT_STRAND_VERSION   release to install, such as v1.2.3. Default: the latest release.
+#   GIT_STRAND_PREFIX    directory to install under. Default: $HOME/.local
+#   GIT_STRAND_BASE_URL  URL of a directory that holds the archive and checksums.txt,
 #                       used instead of the GitHub release. For testing a build
 #                       before it is released.
 #
 # The manual page goes to <prefix>/share/man. man searches that directory
 # without configuration when <prefix>/bin is on PATH, which makes
-# "git drill --help" work.
+# "git strand --help" work.
 set -eu
 
-repository="kencyke/git-drill"
+repository="kencyke/git-strand"
 
 fail() {
     echo "install.sh: $*" >&2
@@ -36,7 +36,7 @@ sha256() {
 
 # Downloads the URL $1 to the file $2.
 download() {
-    if [ -n "${GIT_DRILL_BASE_URL:-}" ]; then
+    if [ -n "${GIT_STRAND_BASE_URL:-}" ]; then
         # The caller chose the URL, which may be a file:// one.
         curl -fsSL -o "$2" "$1"
     else
@@ -48,7 +48,7 @@ download() {
 }
 
 main() {
-    prefix="${GIT_DRILL_PREFIX:-$HOME/.local}"
+    prefix="${GIT_STRAND_PREFIX:-$HOME/.local}"
 
     case "$(uname -s)" in
         Linux) os=linux ;;
@@ -60,12 +60,12 @@ main() {
         aarch64 | arm64) arch=arm64 ;;
         *) fail "no build for this processor: $(uname -m)" ;;
     esac
-    archive="git-drill_${os}_${arch}.tar.gz"
+    archive="git-strand_${os}_${arch}.tar.gz"
 
-    if [ -n "${GIT_DRILL_BASE_URL:-}" ]; then
-        base="${GIT_DRILL_BASE_URL}"
-    elif [ -n "${GIT_DRILL_VERSION:-}" ]; then
-        base="https://github.com/${repository}/releases/download/${GIT_DRILL_VERSION}"
+    if [ -n "${GIT_STRAND_BASE_URL:-}" ]; then
+        base="${GIT_STRAND_BASE_URL}"
+    elif [ -n "${GIT_STRAND_VERSION:-}" ]; then
+        base="https://github.com/${repository}/releases/download/${GIT_STRAND_VERSION}"
     else
         base="https://github.com/${repository}/releases/latest/download"
     fi
@@ -97,19 +97,19 @@ main() {
     fish_dir="${prefix}/share/fish/vendor_completions.d"
     mkdir -p "${prefix}/bin" "${prefix}/share/man/man1" "${bash_dir}" "${zsh_dir}" "${fish_dir}"
 
-    install -m 0755 "${work}/files/git-drill" "${prefix}/bin/git-drill"
-    install -m 0644 "${work}/files/man/man1/git-drill.1" "${prefix}/share/man/man1/git-drill.1"
-    # git's bash completion loads the script for "git drill" by the file name git-drill.
-    install -m 0644 "${work}/files/completions/git-drill.bash" "${bash_dir}/git-drill"
-    install -m 0644 "${work}/files/completions/git-drill.zsh" "${zsh_dir}/_git-drill"
-    install -m 0644 "${work}/files/completions/git-drill.fish" "${fish_dir}/git-drill.fish"
+    install -m 0755 "${work}/files/git-strand" "${prefix}/bin/git-strand"
+    install -m 0644 "${work}/files/man/man1/git-strand.1" "${prefix}/share/man/man1/git-strand.1"
+    # git's bash completion loads the script for "git strand" by the file name git-strand.
+    install -m 0644 "${work}/files/completions/git-strand.bash" "${bash_dir}/git-strand"
+    install -m 0644 "${work}/files/completions/git-strand.zsh" "${zsh_dir}/_git-strand"
+    install -m 0644 "${work}/files/completions/git-strand.fish" "${fish_dir}/git-strand.fish"
 
-    echo "Installed $("${prefix}/bin/git-drill" --version) under ${prefix}"
+    echo "Installed $("${prefix}/bin/git-strand" --version) under ${prefix}"
     case ":${PATH}:" in
         *":${prefix}/bin:"*) ;;
-        *) echo "Add ${prefix}/bin to PATH to run it as 'git drill'." ;;
+        *) echo "Add ${prefix}/bin to PATH to run it as 'git strand'." ;;
     esac
-    echo "zsh completes 'git drill' once ${zsh_dir} is in \$fpath."
+    echo "zsh completes 'git strand' once ${zsh_dir} is in \$fpath."
 }
 
 # Called on the last line, so that a download cut short runs nothing.

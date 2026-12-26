@@ -10,7 +10,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/kencyke/git-drill/internal/git"
+	"github.com/kencyke/git-strand/internal/git"
 )
 
 // gitlinkMode is the mode of a tree entry that is a commit of another repository.

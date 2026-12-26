@@ -6,10 +6,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/kencyke/git-drill/internal/testutil/gittest"
+	"github.com/kencyke/git-strand/internal/testutil/gittest"
 )
 
-// Standard output is for a caller such as dir=$(git drill worktree add x) && cd "$dir".
+// Standard output is for a caller such as dir=$(git strand worktree add x) && cd "$dir".
 func TestWorktreeAddPrintsOnlyThePathOnStdout(t *testing.T) {
 	repo := gittest.NewRepo(t)
 	repo.WriteFile(".gitignore", ".env\n")
@@ -80,9 +80,9 @@ func TestWorktreeRemoveExitsWith3IfWorkWouldBeLost(t *testing.T) {
 
 	stdout, stderr, code := run(t, "worktree", "remove", "topic")
 
-	want := "git-drill: removing the worktree " + path + " would lose:\n" +
+	want := "git-strand: removing the worktree " + path + " would lose:\n" +
 		"  ?? new.txt\n" +
-		"To remove it all the same: git drill worktree remove --force topic\n"
+		"To remove it all the same: git strand worktree remove --force topic\n"
 	if code != exitUnsaved || stdout != "" || stderr != want {
 		t.Errorf("exit code = %d, stdout = %q, stderr = %q, want exit code %d and stderr %q", code, stdout, stderr, exitUnsaved, want)
 	}
@@ -127,10 +127,10 @@ func TestWorktreeRemoveSaysWhereTheCommitsAre(t *testing.T) {
 	check := func(where string) {
 		t.Helper()
 		stdout, stderr, code := run(t, "worktree", "remove", "topic")
-		want := "git-drill: removing the worktree " + path + " would lose:\n" +
+		want := "git-strand: removing the worktree " + path + " would lose:\n" +
 			"  commit " + head + ", which no ref reaches: use the local work\n" +
 			"  commit " + local + " in " + where + ", which only this worktree has: local work\n" +
-			"To remove it all the same: git drill worktree remove --force topic\n"
+			"To remove it all the same: git strand worktree remove --force topic\n"
 		if code != exitUnsaved || stdout != "" || stderr != want {
 			t.Errorf("exit code = %d, stdout = %q, stderr = %q, want exit code %d and stderr %q", code, stdout, stderr, exitUnsaved, want)
 		}
@@ -146,7 +146,7 @@ func TestWorktreeAddQuotesThePathForAShell(t *testing.T) {
 	upstream := gittest.InitRepo(t)
 	upstream.Commit("on main")
 	repo.AddSubmodule(upstream, "vendor/lib")
-	repo.Git("config", "drill.worktreeDir", "my worktrees")
+	repo.Git("config", "strand.worktreeDir", "my worktrees")
 	t.Chdir(repo.Dir)
 	if err := os.RemoveAll(upstream.Dir); err != nil {
 		t.Fatal(err)
@@ -176,9 +176,9 @@ func TestWorktreeAddSaysHowToGoOnAfterAFailure(t *testing.T) {
 		t.Errorf("exit code = %d, stdout = %q, want a failure that prints no path", code, stdout)
 	}
 	for _, want := range []string{
-		"git-drill: the worktree " + path + " is incomplete: `git submodule update --init --recursive` in " + path + " exited with ",
+		"git-strand: the worktree " + path + " is incomplete: `git submodule update --init --recursive` in " + path + " exited with ",
 		"\nTo go on: git -C " + path + " submodule update --init --recursive\n",
-		"\nTo start again, first: git drill worktree remove --force topic\n",
+		"\nTo start again, first: git strand worktree remove --force topic\n",
 	} {
 		if !strings.Contains(stderr, want) {
 			t.Errorf("stderr = %q, want it to contain %q", stderr, want)
@@ -203,7 +203,7 @@ func TestWorktreeAddSaysHowToStartAgainAfterASubmoduleWasCloned(t *testing.T) {
 
 	_, stderr, code := run(t, "worktree", "add", "lost")
 
-	if want := "\nTo start again, first: git drill worktree remove --force lost\n"; code != exitFailure || !strings.Contains(stderr, want) {
+	if want := "\nTo start again, first: git strand worktree remove --force lost\n"; code != exitFailure || !strings.Contains(stderr, want) {
 		t.Fatalf("add: exit code = %d, stderr = %q, want a failure that says %q", code, stderr, want)
 	}
 	if _, stderr, code := run(t, "worktree", "remove", "lost"); code != exitUnsaved || !strings.Contains(stderr, "  D  vendor/lib/lib.txt\n") {
@@ -225,13 +225,13 @@ func TestWorktreeUsageErrors(t *testing.T) {
 		args       []string
 		wantStderr string
 	}{
-		{name: "unknown command", args: []string{"worktree", "list"}, wantStderr: "git-drill: 'list' is not a git-drill worktree command\nSee 'git-drill worktree -h'.\n"},
-		{name: "add without a name", args: []string{"worktree", "add"}, wantStderr: "git-drill: missing <name>\nSee 'git-drill worktree add -h'.\n"},
-		{name: "add with a path", args: []string{"worktree", "add", "../topic"}, wantStderr: "git-drill: invalid worktree name '../topic': " + invalid + "\nSee 'git-drill worktree add -h'.\n"},
-		{name: "add with too many arguments", args: []string{"worktree", "add", "topic", "main", "extra"}, wantStderr: "git-drill: unexpected argument 'extra'\nSee 'git-drill worktree add -h'.\n"},
-		{name: "remove without a name", args: []string{"worktree", "remove"}, wantStderr: "git-drill: missing <name>\nSee 'git-drill worktree remove -h'.\n"},
-		{name: "remove with a path", args: []string{"worktree", "remove", ".worktrees/topic"}, wantStderr: "git-drill: invalid worktree name '.worktrees/topic': " + invalid + "\nSee 'git-drill worktree remove -h'.\n"},
-		{name: "remove with two names", args: []string{"worktree", "remove", "one", "two"}, wantStderr: "git-drill: unexpected argument 'two'\nSee 'git-drill worktree remove -h'.\n"},
+		{name: "unknown command", args: []string{"worktree", "list"}, wantStderr: "git-strand: 'list' is not a git-strand worktree command\nSee 'git-strand worktree -h'.\n"},
+		{name: "add without a name", args: []string{"worktree", "add"}, wantStderr: "git-strand: missing <name>\nSee 'git-strand worktree add -h'.\n"},
+		{name: "add with a path", args: []string{"worktree", "add", "../topic"}, wantStderr: "git-strand: invalid worktree name '../topic': " + invalid + "\nSee 'git-strand worktree add -h'.\n"},
+		{name: "add with too many arguments", args: []string{"worktree", "add", "topic", "main", "extra"}, wantStderr: "git-strand: unexpected argument 'extra'\nSee 'git-strand worktree add -h'.\n"},
+		{name: "remove without a name", args: []string{"worktree", "remove"}, wantStderr: "git-strand: missing <name>\nSee 'git-strand worktree remove -h'.\n"},
+		{name: "remove with a path", args: []string{"worktree", "remove", ".worktrees/topic"}, wantStderr: "git-strand: invalid worktree name '.worktrees/topic': " + invalid + "\nSee 'git-strand worktree remove -h'.\n"},
+		{name: "remove with two names", args: []string{"worktree", "remove", "one", "two"}, wantStderr: "git-strand: unexpected argument 'two'\nSee 'git-strand worktree remove -h'.\n"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

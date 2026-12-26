@@ -5,7 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/kencyke/git-drill/internal/testutil/gittest"
+	"github.com/kencyke/git-strand/internal/testutil/gittest"
 )
 
 func TestIsolateDoesNotReadTheConfigurationItShutsOut(t *testing.T) {

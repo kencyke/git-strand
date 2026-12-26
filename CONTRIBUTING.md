@@ -1,14 +1,14 @@
 # Contributing
 
-Bug reports and pull requests are welcome on [GitHub](https://github.com/kencyke/git-drill). For a new command or a larger change, open an issue first, so the design can be agreed before the code is written. [What belongs in git-drill](#what-belongs-in-git-drill) says which commands are taken.
+Bug reports and pull requests are welcome on [GitHub](https://github.com/kencyke/git-strand). For a new command or a larger change, open an issue first, so the design can be agreed before the code is written. [What belongs in git-strand](#what-belongs-in-git-strand) says which commands are taken.
 
 Report a security problem privately, as [SECURITY.md](SECURITY.md) describes.
 
 Contributions are licensed under the [MIT License](LICENSE), like the rest of the project.
 
-## What belongs in git-drill
+## What belongs in git-strand
 
-git-drill is for running multiple sessions of a coding agent in one repository at once. It is not a collection of git commands that are convenient in general.
+git-strand is for running multiple sessions of a coding agent in one repository at once. It is not a collection of git commands that are convenient in general.
 
 A command belongs here if this way of working needs it and git leaves it to the caller. A shorter spelling of something git already does is not taken.
 
@@ -25,7 +25,7 @@ The commands are for people and agents that know git. Each does one thing, and l
 
 | Command | Does |
 |---|---|
-| `make build` | builds `build/bin/git-drill` |
+| `make build` | builds `build/bin/git-strand` |
 | `make check` | lint, tests with the race detector, govulncheck |
 | `make fmt` | formats the code |
 | `make snapshot` | builds the release archives into `dist/` without publishing |
@@ -37,14 +37,14 @@ The commands are for people and agents that know git. Each does one thing, and l
 |---|---|
 | `main.go` | the entry point |
 | `internal/cli` | the command line: one file per command, which only reads flags and arguments |
-| `internal/worktree` | what `git drill worktree` does |
-| `internal/snapshot` | what `git drill snapshot` does |
+| `internal/worktree` | what `git strand worktree` does |
+| `internal/snapshot` | what `git strand snapshot` does |
 | `internal/git` | running git and splitting its machine-readable output |
 | `internal/proc` | starting processes; the only package that imports `os/exec` |
 | `internal/manpage` | rendering the manual page from the command definitions |
-| `internal/completion` | the parts of the completion scripts that make `git drill <TAB>` work |
+| `internal/completion` | the parts of the completion scripts that make `git strand <TAB>` work |
 | `internal/testutil/gittest` | git repositories for tests, isolated from the machine's configuration |
-| `testdata/script` | end-to-end tests that run `git drill ...` through git |
+| `testdata/script` | end-to-end tests that run `git strand ...` through git |
 | `docs/usage.md` | the situations the commands are made for, with examples |
 
 golangci-lint enforces two import rules: only `internal/proc` imports `os/exec`, and only `internal/cli` and `internal/manpage` import the command-line library.
@@ -54,7 +54,7 @@ golangci-lint enforces two import rules: only `internal/proc` imports `os/exec`,
 1. Put what the command does in its own package under `internal/`. It takes a `git.Git` and plain values, not the command-line library's types.
 2. Add `internal/cli/cmd_<name>.go` with the command definition, and list it in `New` in `internal/cli/root.go`. Its action gets the `git.Git` from `gitFrom(ctx)`, which is what makes `--verbose` apply.
 3. Write `Usage`, `ArgsUsage` and `Description` in the definition. `-h` and the manual page are both generated from them. A command without `ArgsUsage` rejects arguments.
-4. Run `go test ./internal/cli -update` and review the diff of `internal/cli/testdata/git-drill.1`, the manual page as users get it.
+4. Run `go test ./internal/cli -update` and review the diff of `internal/cli/testdata/git-strand.1`, the manual page as users get it.
 5. Add a scenario in `testdata/script`.
 6. Add a section to `docs/usage.md` if there is a situation worth showing. The options and the exact rules stay in `Description`, not there.
 

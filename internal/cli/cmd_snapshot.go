@@ -7,7 +7,7 @@ import (
 
 	"github.com/urfave/cli/v3"
 
-	"github.com/kencyke/git-drill/internal/snapshot"
+	"github.com/kencyke/git-strand/internal/snapshot"
 )
 
 const flagMessage = "message"
@@ -16,7 +16,7 @@ func snapshotCommand() *cli.Command {
 	return &cli.Command{
 		Name:  "snapshot",
 		Usage: "record a working tree as a commit, without moving its branch",
-		Description: `"git commit" moves a branch, rewrites the index and runs hooks. "git drill snapshot create" records the working tree as it is, with the changes that are not committed and the files that are not tracked, as a commit that a ref of its own names. The branch, HEAD and the index stay as they are, so the work goes on while something else, such as an experiment on another machine, runs on the commit.
+		Description: `"git commit" moves a branch, rewrites the index and runs hooks. "git strand snapshot create" records the working tree as it is, with the changes that are not committed and the files that are not tracked, as a commit that a ref of its own names. The branch, HEAD and the index stay as they are, so the work goes on while something else, such as an experiment on another machine, runs on the commit.
 
 The ref of the snapshot <name> is refs/snapshots/<name>. Every worktree of the repository has it, so a snapshot made in one worktree is merged or picked in another:
 
@@ -41,7 +41,7 @@ func snapshotCreateCommand() *cli.Command {
 
 The id of the commit is printed on standard output and everything else on standard error, which lists what the commit has that HEAD lacks:
 
-    commit=$(git drill snapshot create fix-login)
+    commit=$(git strand snapshot create fix-login)
 
 Asked again for a snapshot that exists, the command prints the same commit if the working tree, HEAD and the message are the same. Otherwise it fails and leaves the snapshot as it is.
 

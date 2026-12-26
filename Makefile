@@ -11,12 +11,12 @@ GORELEASER ?= go run github.com/goreleaser/goreleaser/v2@$(GORELEASER_VERSION)
 # VERSION stamps the binary, e.g. `make build VERSION=v1.2.3`. Without it the
 # binary reports the version Go derives from the module or the checkout.
 VERSION ?=
-LDFLAGS := $(if $(VERSION),-ldflags "-X github.com/kencyke/git-drill/internal/buildinfo.version=$(VERSION)")
+LDFLAGS := $(if $(VERSION),-ldflags "-X github.com/kencyke/git-strand/internal/buildinfo.version=$(VERSION)")
 
 .PHONY: build test lint fmt vuln check assets snapshot snapshot-test release clean
 
 build:
-	go build $(LDFLAGS) -o build/bin/git-drill .
+	go build $(LDFLAGS) -o build/bin/git-strand .
 
 test:
 	go test -race ./...
@@ -37,10 +37,10 @@ check: lint test vuln
 # printed by the binary, so they always describe the commands it has.
 assets: build
 	mkdir -p build/man/man1 build/completions
-	build/bin/git-drill man > build/man/man1/git-drill.1
-	build/bin/git-drill completion bash > build/completions/git-drill.bash
-	build/bin/git-drill completion zsh > build/completions/git-drill.zsh
-	build/bin/git-drill completion fish > build/completions/git-drill.fish
+	build/bin/git-strand man > build/man/man1/git-strand.1
+	build/bin/git-strand completion bash > build/completions/git-strand.bash
+	build/bin/git-strand completion zsh > build/completions/git-strand.zsh
+	build/bin/git-strand completion fish > build/completions/git-strand.fish
 
 # Builds the release archives into dist/ without publishing anything.
 snapshot:

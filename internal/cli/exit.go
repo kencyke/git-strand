@@ -7,9 +7,9 @@ import (
 
 	"github.com/urfave/cli/v3"
 
-	"github.com/kencyke/git-drill/internal/proc"
-	"github.com/kencyke/git-drill/internal/snapshot"
-	"github.com/kencyke/git-drill/internal/worktree"
+	"github.com/kencyke/git-strand/internal/proc"
+	"github.com/kencyke/git-strand/internal/snapshot"
+	"github.com/kencyke/git-strand/internal/worktree"
 )
 
 // Exit codes. Add a command-specific code here when a command needs one that a
@@ -54,7 +54,7 @@ func report(err error, stderr io.Writer) int {
 		code = exitUsage
 	}
 	if unsaved, ok := errors.AsType[*worktree.UnsavedError](err); ok {
-		message += fmt.Sprintf("To remove it all the same: git drill worktree remove --force %s\n", unsaved.Name)
+		message += fmt.Sprintf("To remove it all the same: git strand worktree remove --force %s\n", unsaved.Name)
 		code = exitUnsaved
 	}
 	if incomplete, ok := errors.AsType[*worktree.IncompleteError](err); ok {
@@ -63,10 +63,10 @@ func report(err error, stderr io.Writer) int {
 		}
 		// With --force: a submodule that git cloned and could not check out
 		// looks to "remove" like one whose every file was deleted.
-		message += fmt.Sprintf("To start again, first: git drill worktree remove --force %s\n", incomplete.Name)
+		message += fmt.Sprintf("To start again, first: git strand worktree remove --force %s\n", incomplete.Name)
 	}
 	if exists, ok := errors.AsType[*snapshot.ExistsError](err); ok {
-		message += fmt.Sprintf("To take the name again, first: git drill snapshot remove %s\n", exists.Name)
+		message += fmt.Sprintf("To take the name again, first: git strand snapshot remove %s\n", exists.Name)
 	}
 	// The only exit code urfave/cli picks itself is 3, for "help <unknown topic>".
 	if coder, ok := errors.AsType[cli.ExitCoder](err); ok && coder.ExitCode() == libraryUnknownHelpTopic {

@@ -1,4 +1,4 @@
-module github.com/kencyke/git-drill
+module github.com/kencyke/git-strand
 
 go 1.27.0
 

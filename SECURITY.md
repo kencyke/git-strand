@@ -2,9 +2,9 @@
 
 ## Reporting a vulnerability
 
-Report a vulnerability privately through [GitHub's vulnerability reporting form](https://github.com/kencyke/git-drill/security/advisories/new), not in a public issue or pull request.
+Report a vulnerability privately through [GitHub's vulnerability reporting form](https://github.com/kencyke/git-strand/security/advisories/new), not in a public issue or pull request.
 
-Say which version is affected (`git drill --version`), what an attacker can do, and how to reproduce it. You can expect a first answer within a week.
+Say which version is affected (`git strand --version`), what an attacker can do, and how to reproduce it. You can expect a first answer within a week.
 
 ## Supported versions
 
@@ -24,8 +24,8 @@ The checksum shows that the download is complete and is the file the release hol
 That is what the attestation shows. The release workflow signs a record, for each archive, that it built the archive in this repository, and from which tag and commit. To check an archive against it, with the [GitHub CLI](https://cli.github.com) logged in, put the version you downloaded in place of `v1.2.3`:
 
 ```sh
-gh attestation verify git-drill_linux_amd64.tar.gz --repo kencyke/git-drill \
-    --signer-workflow kencyke/git-drill/.github/workflows/release.yml \
+gh attestation verify git-strand_linux_amd64.tar.gz --repo kencyke/git-strand \
+    --signer-workflow kencyke/git-strand/.github/workflows/release.yml \
     --source-ref refs/tags/v1.2.3
 ```
 
