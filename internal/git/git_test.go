@@ -176,3 +176,30 @@ func TestTraceShowsEveryGitCommand(t *testing.T) {
 		t.Errorf("trace = %q, want %q", trace.String(), want)
 	}
 }
+
+// git says where it keeps a ref: in the directory of the worktree, or in the
+// one that the worktrees share.
+func TestWorktreeRefsAreTheOnesThatAWorktreeHasForItself(t *testing.T) {
+	repo := gittest.NewRepo(t)
+	repo.Commit("first")
+	linked := filepath.Join(t.TempDir(), "linked")
+	repo.Git("worktree", "add", "--quiet", "--detach", linked)
+	g := git.New(proc.Runner{}).In(linked)
+	own, err := g.Output(t.Context(), "rev-parse", "--path-format=absolute", "--git-dir")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// The others are what "git for-each-ref" can list in a repository that
+	// git and its commands have used.
+	shared := []string{"heads", "tags", "remotes", "stash", "notes", "replace", "original", "prefetch", "bundles", "namespaces", "strand"}
+	for _, name := range slices.Concat(git.WorktreeRefs, shared) {
+		path, err := g.Output(t.Context(), "rev-parse", "--path-format=absolute", "--git-path", "refs/"+name+"/x")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, want := strings.HasPrefix(path, own+"/"), slices.Contains(git.WorktreeRefs, name); got != want {
+			t.Errorf("git keeps refs/%s/x in %s: in the directory of the worktree, %s, is %t, want %t", name, path, own, got, want)
+		}
+	}
+}

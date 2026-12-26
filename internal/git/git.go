@@ -19,6 +19,11 @@ import (
 	"github.com/kencyke/git-strand/internal/proc"
 )
 
+// WorktreeRefs name, below refs/, the refs that each worktree has for itself,
+// as those of a bisect or of a rebase that is going on. All other refs are
+// shared by the worktrees of a repository.
+var WorktreeRefs = []string{"bisect", "worktree", "rewritten"}
+
 // Git runs git commands with a fixed working directory, environment and input.
 // The zero value is not usable; create one with New. Methods that return a Git
 // leave the receiver unchanged.

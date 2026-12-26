@@ -149,11 +149,6 @@ func unsavedWork(ctx context.Context, g git.Git, path string) ([]string, error) 
 	return work, nil
 }
 
-// ownRefs match the refs that a worktree has for itself, as those of a bisect
-// or of a rebase that is going on. They go with the worktree, so that a commit
-// that only they reach is not kept.
-var ownRefs = []string{"refs/bisect/*", "refs/worktree/*", "refs/rewritten/*"}
-
 // unreachedCommits returns the line of an UnsavedError for the commits of the
 // worktree that top runs in that HEAD reaches and no ref does, as the ones
 // made on a detached HEAD. There is none if there are no such commits. The ones
@@ -166,8 +161,10 @@ func unreachedCommits(ctx context.Context, top git.Git) ([]string, error) {
 	// HEAD on an unborn branch names nothing, and is left out. The newest
 	// commit comes first.
 	args := []string{"rev-list", "--no-commit-header", "--format=%H %s", "--ignore-missing", "HEAD", "--not"}
-	for _, own := range ownRefs {
-		args = append(args, "--exclude="+own)
+	// The refs that the worktree has for itself go with it, so that a commit
+	// that only they reach is not kept.
+	for _, own := range git.WorktreeRefs {
+		args = append(args, "--exclude=refs/"+own+"/*")
 	}
 	// "--" ends the revisions: git would not tell HEAD from a file of that name.
 	out, err := top.Output(ctx, append(args, "--glob=refs/*", "--")...)
