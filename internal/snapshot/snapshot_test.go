@@ -3,6 +3,7 @@ package snapshot_test
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -90,6 +91,43 @@ func TestCreateCommitsTheWorkingTree(t *testing.T) {
 		"  M\tchanged.txt\n  D\tdeleted.txt\n  A\tdir/untracked.txt\n  A\tstaged.txt\n"
 	if messages != wantMessages {
 		t.Errorf("messages = %q, want %q", messages, wantMessages)
+	}
+}
+
+// A working tree with a directory that git was not told to ignore has more
+// paths than anyone reads.
+func TestCreateListsOnlySomeOfManyPaths(t *testing.T) {
+	tests := []struct {
+		name  string
+		files int
+		// wantLast is the last of the lines after the first one, of which
+		// there are wantLines.
+		wantLines int
+		wantLast  string
+	}{
+		// A line that counts a single path would only take the place of that path's own.
+		{name: "one more than are listed", files: 21, wantLines: 21, wantLast: "  A\tnew-20.txt"},
+		{name: "more", files: 23, wantLines: 21, wantLast: "  3 more paths"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			repo := gittest.NewRepo(t)
+			repo.Commit("first")
+			for i := range tt.files {
+				repo.WriteFile(fmt.Sprintf("new-%02d.txt", i), "new\n")
+			}
+
+			commit, messages := create(t, repo.Dir, snapshot.CreateOptions{Name: "exp"})
+
+			lines := strings.Split(strings.TrimSuffix(messages, "\n"), "\n")[1:]
+			if len(lines) != tt.wantLines || lines[0] != "  A\tnew-00.txt" || lines[len(lines)-1] != tt.wantLast {
+				t.Errorf("messages = %q, want %d lines after the first, from new-00.txt to %q", messages, tt.wantLines, tt.wantLast)
+			}
+			// The snapshot has them all.
+			if files := strings.Count(repo.Git("ls-tree", "--name-only", commit), "\n") + 1; files != tt.files {
+				t.Errorf("the snapshot has %d files, want %d", files, tt.files)
+			}
+		})
 	}
 }
 

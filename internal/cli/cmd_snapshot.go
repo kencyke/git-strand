@@ -51,6 +51,8 @@ The id of the commit is printed on standard output and everything else on standa
 
     commit=$(git strand snapshot create fix-login)
 
+A long list is cut short, with the number of paths that are left out.
+
 Asked again for a snapshot that exists, the command prints the same commit if the working tree, HEAD and the message are the same. Otherwise it fails and leaves the snapshot as it is.
 
 A commit records a submodule as the commit that the submodule is at. So the command fails if a submodule has changes of its own, and if the working tree has a git repository that .gitmodules does not declare. A submodule that is not checked out is recorded as the index records it. The command also fails while a path is unmerged.

@@ -876,6 +876,42 @@ func TestRemoveListsOnlySomeOfManyCommits(t *testing.T) {
 	}
 }
 
+// The worktree has two paths more than are listed, and its submodule one: a
+// line that counts a single path would only take the place of that path's own.
+func TestRemoveListsOnlySomeOfManyChanges(t *testing.T) {
+	repo, path := withSubmodules(t)
+	var want []string
+	for i := range 22 {
+		name := fmt.Sprintf("new-%02d.txt", i)
+		write(t, filepath.Join(path, name), "")
+		if i < 20 {
+			want = append(want, "?? "+name)
+		}
+	}
+	want = append(want, "2 more paths that are changed or untracked")
+	for i := range 21 {
+		name := fmt.Sprintf("new-%02d.txt", i)
+		write(t, filepath.Join(path, "vendor", "middle", name), "")
+		want = append(want, "?? vendor/middle/"+name)
+	}
+
+	unsaved := checkUnsaved(t, remove(t, repo.Dir, worktree.RemoveOptions{Name: "topic"}), path)
+
+	if !slices.Equal(unsaved.Work, want) {
+		t.Errorf("work = %q, want %q", unsaved.Work, want)
+	}
+
+	// One more in the submodule, and they are counted there too.
+	write(t, filepath.Join(path, "vendor", "middle", "new-21.txt"), "")
+	want = append(want[:len(want)-1], "2 more paths in vendor/middle that are changed or untracked")
+
+	unsaved = checkUnsaved(t, remove(t, repo.Dir, worktree.RemoveOptions{Name: "topic"}), path)
+
+	if !slices.Equal(unsaved.Work, want) {
+		t.Errorf("with one more: work = %q, want %q", unsaved.Work, want)
+	}
+}
+
 // withoutIDs replaces the commit ids, which differ from run to run.
 func withoutIDs(work []string) []string {
 	plain := make([]string, len(work))

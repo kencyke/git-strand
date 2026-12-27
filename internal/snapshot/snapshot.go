@@ -26,6 +26,8 @@ const (
 	// prefixConfig names what the refs of the snapshots are below.
 	prefixConfig  = "strand.snapshotPrefix"
 	defaultPrefix = "refs/strand/snapshots"
+	// maxPathsListed bounds how many paths of a snapshot Create names.
+	maxPathsListed = 20
 )
 
 // takenRefs name, below refs/, the refs that are no place for snapshots: all
@@ -349,6 +351,7 @@ type description struct {
 
 // describe tells messages which commit the snapshot is and what it has that
 // HEAD lacks: files that nobody has committed, and so that nobody has reviewed.
+// Past maxPathsListed the paths are counted.
 func describe(ctx context.Context, g git.Git, messages io.Writer, d description) error {
 	short, err := g.Output(ctx, "rev-parse", "--short", d.commit)
 	if err != nil {
@@ -367,7 +370,12 @@ func describe(ctx context.Context, g git.Git, messages io.Writer, d description)
 	if err != nil {
 		return err
 	}
-	_, err = fmt.Fprintf(messages, "%s, which is HEAD and:\n  %s\n", was, strings.ReplaceAll(changes, "\n", "\n  "))
+	paths := strings.Split(changes, "\n")
+	// A line that counts a single path would only take the place of that path's own.
+	if more := len(paths) - maxPathsListed; more > 1 {
+		paths = append(paths[:maxPathsListed], fmt.Sprintf("%d more paths", more))
+	}
+	_, err = fmt.Fprintf(messages, "%s, which is HEAD and:\n  %s\n", was, strings.Join(paths, "\n  "))
 	return err
 }
 

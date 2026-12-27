@@ -106,7 +106,7 @@ git removes a worktree that has submodules only with --force, which also turns o
     commits of the worktree that no ref reaches, as those made on a detached HEAD
     commits of a submodule that only the worktree has, and the entries of its stash
 
-Otherwise it lists what it found, removes nothing and exits with status 3. With --force it does not look, and removes the worktree at once.
+Otherwise it lists what it found, removes nothing and exits with status 3. A long list is cut short, with the number of paths or commits that are left out. With --force it does not look, and removes the worktree at once.
 
 The commits of a submodule are those that its HEAD, an entry of its stash or a ref other than a tag reaches. One is safe once a remote-tracking branch of the submodule reaches it, or HEAD or a ref of the same submodule in the main working tree. No remote is asked. So push it, or fetch it into the main working tree, from where "git strand worktree add" also takes it for a new worktree:
 

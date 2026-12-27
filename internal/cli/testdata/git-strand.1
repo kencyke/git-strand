@@ -86,7 +86,7 @@ commits of a submodule that only the worktree has, and the entries of its stash
 .fi
 .RE
 .PP
-Otherwise it lists what it found, removes nothing and exits with status 3. With \-\-force it does not look, and removes the worktree at once.
+Otherwise it lists what it found, removes nothing and exits with status 3. A long list is cut short, with the number of paths or commits that are left out. With \-\-force it does not look, and removes the worktree at once.
 .PP
 The commits of a submodule are those that its HEAD, an entry of its stash or a ref other than a tag reaches. One is safe once a remote\-tracking branch of the submodule reaches it, or HEAD or a ref of the same submodule in the main working tree. No remote is asked. So push it, or fetch it into the main working tree, from where "git strand worktree add" also takes it for a new worktree:
 .PP
@@ -142,6 +142,8 @@ The id of the commit is printed on standard output and everything else on standa
 commit=$(git strand snapshot create fix\-login)
 .fi
 .RE
+.PP
+A long list is cut short, with the number of paths that are left out.
 .PP
 Asked again for a snapshot that exists, the command prints the same commit if the working tree, HEAD and the message are the same. Otherwise it fails and leaves the snapshot as it is.
 .PP

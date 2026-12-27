@@ -13,9 +13,12 @@ import (
 	"github.com/kencyke/git-strand/internal/git"
 )
 
-// maxCommitsListed bounds how many commits of one repository an UnsavedError
-// names.
-const maxCommitsListed = 10
+// maxCommitsListed and maxChangesListed bound how many commits of one
+// repository an UnsavedError names, and how many of its paths.
+const (
+	maxCommitsListed = 10
+	maxChangesListed = 20
+)
 
 // RemoveOptions say which worktree Remove removes.
 type RemoveOptions struct {
@@ -119,7 +122,7 @@ func unsavedWork(ctx context.Context, g git.Git, path string) ([]string, error) 
 	checkedOut := make(map[string]string)
 	for _, submodule := range submodules {
 		sub := top.In(submoduleDir(path, submodule))
-		changed, err := changes(ctx, sub, submodule+"/")
+		changed, err := changes(ctx, sub, submodule)
 		if err != nil {
 			return nil, err
 		}
@@ -179,8 +182,10 @@ func unreachedCommits(ctx context.Context, top git.Git) ([]string, error) {
 }
 
 // changes lists the uncommitted changes and untracked files of one repository
-// as "git status --short" shows them, with prefix before each path.
-func changes(ctx context.Context, g git.Git, prefix string) ([]string, error) {
+// as "git status --short" shows them. The repository is that of the worktree,
+// or that of the submodule at the path submodule, which then comes before
+// each path. Past maxChangesListed the paths are counted.
+func changes(ctx context.Context, g git.Git, submodule string) ([]string, error) {
 	// The options fix what the user's configuration could change. Without
 	// renames, every record is one path. "dirty" leaves out a submodule whose
 	// only difference is inside it: that is listed when its turn comes.
@@ -188,12 +193,20 @@ func changes(ctx context.Context, g git.Git, prefix string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
+	prefix, where := "", ""
+	if submodule != "" {
+		prefix, where = submodule+"/", " in "+submodule
+	}
 	lines := make([]string, 0, len(records))
 	for _, record := range records {
 		// "XY <path>": two status letters and a space.
 		if len(record) > 3 {
 			lines = append(lines, record[:3]+prefix+record[3:])
 		}
+	}
+	// A line that counts a single path would only take the place of that path's own.
+	if more := len(lines) - maxChangesListed; more > 1 {
+		lines = append(lines[:maxChangesListed], fmt.Sprintf("%d more paths%s that are changed or untracked", more, where))
 	}
 	return lines, nil
 }
