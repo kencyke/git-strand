@@ -1160,6 +1160,78 @@ func TestAddInASubmodule(t *testing.T) {
 	checkRemoved(t, path)
 }
 
+// git names the main working tree without symbolic links. The configuration may
+// have one, as where the home directory is a link.
+func TestAddSeesThroughALinkWhereTheDirectoryOfTheWorktreesIs(t *testing.T) {
+	// linked has a repository, and a link to it that is not in it.
+	linked := func(t *testing.T) (repo gittest.Repo, link string) {
+		t.Helper()
+		repo = gittest.NewRepo(t)
+		repo.Commit("first")
+		link = filepath.Join(t.TempDir(), "link")
+		if err := os.Symlink(repo.Dir, link); err != nil {
+			t.Fatal(err)
+		}
+		return repo, link
+	}
+
+	t.Run("inside the main working tree", func(t *testing.T) {
+		repo, link := linked(t)
+		// Neither directory exists yet.
+		repo.Git("config", "strand.worktreeDir", filepath.Join(link, "trees", "linked"))
+
+		path, _ := add(t, repo.Dir, worktree.AddOptions{Name: "topic"})
+
+		if want := filepath.Join(link, "trees", "linked", "topic"); path != want {
+			t.Errorf("path = %q, want it as the configuration has it, %q", path, want)
+		}
+		if got := readFile(t, filepath.Join(repo.Dir, ".git", "info", "exclude")); !strings.HasSuffix(got, "\n/trees/linked/\n") {
+			t.Errorf("info/exclude = %q, want /trees/linked/ at its end", got)
+		}
+		if status := repo.Git("status", "--porcelain"); status != "" {
+			t.Errorf("status of the main working tree = %q, want the worktrees ignored", status)
+		}
+	})
+
+	t.Run("the main working tree itself", func(t *testing.T) {
+		repo, link := linked(t)
+		repo.Git("config", "strand.worktreeDir", link)
+
+		_, err := worktree.Add(t.Context(), gitIn(repo.Dir), worktree.AddOptions{Name: "nowhere"}, io.Discard)
+
+		if err == nil || !strings.Contains(err.Error(), "strand.worktreeDir") {
+			t.Errorf("error = %v, want one about strand.worktreeDir", err)
+		}
+	})
+
+	t.Run("outside, by a link in the main working tree", func(t *testing.T) {
+		repo, _ := linked(t)
+		if err := os.Symlink(t.TempDir(), filepath.Join(repo.Dir, ".worktrees")); err != nil {
+			t.Fatal(err)
+		}
+
+		_, messages := add(t, repo.Dir, worktree.AddOptions{Name: "topic"})
+
+		if strings.Contains(messages, "Added") {
+			t.Errorf("messages = %q, want nothing added for a directory outside", messages)
+		}
+	})
+
+	// git still lists the worktree, by the path without the link.
+	t.Run("a worktree whose directory is gone", func(t *testing.T) {
+		repo, link := linked(t)
+		repo.Git("config", "strand.worktreeDir", filepath.Join(link, "trees"))
+		path, _ := add(t, repo.Dir, worktree.AddOptions{Name: "topic"})
+		if err := os.RemoveAll(path); err != nil {
+			t.Fatal(err)
+		}
+
+		if err := remove(t, repo.Dir, worktree.RemoveOptions{Name: "topic"}); err != nil {
+			t.Errorf("Remove: %v", err)
+		}
+	})
+}
+
 // Nothing in a repository that was made with --separate-git-dir says where its
 // main working tree is, nor whether the directory of the worktrees is inside it.
 func TestAddInARepositoryThatDoesNotNameItsWorkingTree(t *testing.T) {

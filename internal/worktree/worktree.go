@@ -239,7 +239,8 @@ func readLayout(ctx context.Context, g git.Git) (layout, error) {
 		dir = filepath.Join(main.path, dir)
 	}
 	dir = filepath.Clean(dir)
-	if dir == main.path {
+	// git names the main working tree without symbolic links.
+	if resolved(dir) == main.path {
 		return layout{}, fmt.Errorf("%s is %s itself; it must name a directory for the worktrees alone", dirConfig, main.path)
 	}
 	return layout{main: main, dir: dir, linked: entries[1:], mainUnknown: mainErr != nil}, nil
@@ -283,7 +284,7 @@ func (l layout) ensureIgnored(ctx context.Context, g git.Git, name string, messa
 		_, err := fmt.Fprintf(messages, "Warning: git does not tell where the main working tree is, so %s is not listed in info/exclude; have git ignore it if it is inside a working tree.\n", l.dir)
 		return err
 	}
-	rel, err := filepath.Rel(l.main.path, l.dir)
+	rel, err := filepath.Rel(l.main.path, resolved(l.dir))
 	if err != nil || !filepath.IsLocal(rel) {
 		return nil // kept outside the main working tree
 	}
