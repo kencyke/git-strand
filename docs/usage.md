@@ -77,6 +77,49 @@ Files that git ignores are not listed, and go with the worktree. So write what i
 
 `remove` does not know whether a worktree is in use. A lock says so, and `remove` leaves a locked worktree alone. `git strand worktree add --lock` locks the worktree as it is made, and `git worktree lock` one that exists.
 
+## Claude Code sessions in these worktrees
+
+Claude Code makes a worktree for `claude --worktree <name>` and for a subagent that works in one of its own. It leaves the submodules unpopulated. With these hooks in `.claude/settings.json`, it asks git-strand for the worktree, and to remove it when the session ends:
+
+```json
+{
+  "hooks": {
+    "WorktreeCreate": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "name=$(jq -r .name) && { git strand worktree path \"$name\" 2>/dev/null || git strand worktree add \"$name\"; }"
+          }
+        ]
+      }
+    ],
+    "WorktreeRemove": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "git strand worktree remove \"$(basename \"$(jq -r .worktree_path)\")\""
+          }
+        ]
+      }
+    ]
+  }
+}
+```
+
+The hooks need `jq`. Claude Code gives the first one a name and works in the directory whose path it prints. It runs the hook again for a name that has a worktree already, hence `path` before `add`.
+
+What differs from the worktrees that Claude Code makes itself:
+
+- The branch has the name of the worktree and starts at `HEAD`. Claude Code's own is `worktree-<name>` and starts at the default branch of the remote. For that start, the hook runs `git strand worktree add -b "$name" "$name" origin/HEAD`.
+- A name with a `/`, which Claude Code takes, is no name of a worktree here. `add` refuses it, and Claude Code shows the message.
+- With a hook, Claude Code does not read `.worktreeinclude`. `add` does, in the working tree that the hook runs in.
+- git runs the filters that the configuration of the repository names, as for any `git worktree add`. Claude Code turns them off for its own worktrees.
+- If `add` cannot finish a worktree, it keeps it and exits with status 4. Claude Code shows the message, which says how to go on. Do that, or remove the worktree, before the next session with that name: the hook would open the worktree as it is.
+- When a session ends and the worktree is to go, `remove` leaves it alone if work would be lost with it, and the worktree stays. Run `git strand worktree remove` to see what that is. The branch stays in any case.
+- Claude Code does not run the second hook for the worktree of a subagent. Remove it with `git strand worktree remove`; `git worktree list` has the names.
+
 ## An experiment on work that is not committed
 
 `git strand snapshot create` records the working tree, with the changes that are not committed and the files that are not tracked, as a commit that a ref of its own names. The branch, `HEAD` and the index stay as they are, so the work goes on while the experiment runs:
