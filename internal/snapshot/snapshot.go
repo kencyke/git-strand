@@ -130,7 +130,7 @@ func (e *ExistsError) Error() string {
 //
 // The commit has what "git add --all" would add, and is signed if
 // commit.gpgSign says so. The branch, HEAD and the index are left as they
-// are, and no hook runs.
+// are, and none of the hooks of "git commit" runs.
 //
 // It tells messages what the snapshot has, and warns of each submodule that it
 // moves to a commit that no remote is known to have.
