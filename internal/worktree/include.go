@@ -68,10 +68,19 @@ func ignoredOf(ctx context.Context, top git.Git, paths []string) ([]string, erro
 	if len(paths) == 0 {
 		return nil, nil
 	}
-	input := strings.NewReader(strings.Join(paths, "\x00") + "\x00")
-	ignored, err := top.WithStdin(input).OutputZ(ctx, "check-ignore", "--stdin", "-z")
+	// git reads each path as a pathspec, and one that starts with a colon as
+	// one with magic: it would answer for "memory:" when asked about
+	// ":memory:". After "./" it takes the path as it is.
+	var input strings.Builder
+	for _, path := range paths {
+		input.WriteString("./" + path + "\x00")
+	}
+	ignored, err := top.WithStdin(strings.NewReader(input.String())).OutputZ(ctx, "check-ignore", "--stdin", "-z")
 	if git.ExitedWith(err, 1) {
 		return nil, nil // git ignores none of them
+	}
+	for i, path := range ignored {
+		ignored[i] = strings.TrimPrefix(path, "./")
 	}
 	return ignored, err
 }

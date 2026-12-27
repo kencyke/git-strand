@@ -291,6 +291,25 @@ func TestAddLeavesOutWhatAGitignoreThatIsLeftOutHides(t *testing.T) {
 	}
 }
 
+// git reads a path that starts with a colon as a pathspec with magic.
+func TestAddCopiesAFileWhoseNameStartsWithAColon(t *testing.T) {
+	repo := gittest.NewRepo(t)
+	repo.WriteFile(".gitignore", ":memory:\n/:/\n")
+	repo.WriteFile(".worktreeinclude", ":memory:\n:/\n")
+	repo.Commit("first")
+	repo.WriteFile(":memory:", "content")
+	repo.WriteFile(":/x", "content")
+
+	path, messages := add(t, repo.Dir, worktree.AddOptions{Name: "topic"})
+
+	if got, want := filesIn(t, path), []string{".gitignore", ".worktreeinclude", ":/x", ":memory:"}; !slices.Equal(got, want) {
+		t.Errorf("files of the worktree = %q, want %q", got, want)
+	}
+	if !strings.Contains(messages, "Copied 2 ignored files that") {
+		t.Errorf("messages = %q, want the number of files copied", messages)
+	}
+}
+
 // A copy must not go through a symbolic link that the checked-out commit
 // tracks: not out of the worktree, and not to another directory of it, where
 // git does not ignore the file.
