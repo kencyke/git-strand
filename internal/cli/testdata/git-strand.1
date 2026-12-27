@@ -152,6 +152,8 @@ Make a commit of the working tree and a ref for it.
 .PP
 Makes a commit of the working tree on top of HEAD, and the ref refs/strand/snapshots/<name> for it. The commit has what "git add \-\-all" would add: the changes, staged or not, and the untracked files, but no file that git ignores and no change to one that is marked skip\-worktree or assume\-unchanged. It is made in the user's name and signed if commit.gpgSign says so, as "git commit" makes one, but none of the hooks of "git commit" runs. If the working tree has nothing that HEAD lacks, the snapshot is HEAD itself.
 .PP
+During a merge that is not committed yet, the commit is that merge: its parents are HEAD and what is being merged. The merge stays in progress.
+.PP
 The id of the commit is printed on standard output and everything else on standard error, which lists what the commit has that HEAD lacks:
 .PP
 .RS "4"
@@ -162,7 +164,7 @@ commit=$(git strand snapshot create fix\-login)
 .PP
 A long list is cut short, with the number of paths that are left out.
 .PP
-Asked again for a snapshot that exists, the command prints the same commit if the working tree, HEAD and the message are the same. Otherwise it fails and leaves the snapshot as it is.
+Asked again for a snapshot that exists, the command prints the same commit if the working tree, HEAD, the merge in progress and the message are the same. Otherwise it fails and leaves the snapshot as it is.
 .PP
 A commit records a submodule as the commit that the submodule is at. So the command fails if a submodule has changes of its own, and if the working tree has a git repository that .gitmodules does not declare. A submodule that is not checked out is recorded as the index records it. The command also fails while a path is unmerged.
 .PP

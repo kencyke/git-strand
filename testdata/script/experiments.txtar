@@ -49,16 +49,17 @@ cmp rate.txt $WORK/best.txt
 stderr 'Not possible to fast-forward'
 
 # The results of two sessions are put together in a worktree that starts from
-# the snapshot of one. The snapshot is the merge, so the worktree goes without
-# --force and main takes what was tried.
+# the snapshot of one. The merge stops at a conflict. Once that is resolved, the
+# snapshot is the merge, so the worktree goes without --force and main takes
+# what was tried.
 exec git strand worktree add mix strand/snapshots/exp-b/2 --detach
 cd .worktrees/mix
 ! exec git merge --quiet strand/snapshots/exp-a/2
 cp $WORK/mixed.txt rate.txt
 exec git add rate.txt
-exec git commit --quiet --no-edit
 exec git strand snapshot create mix/1
-stderr 'which is HEAD'
+stderr '^  the merge of [0-9a-f]+$'
+exec git reset --quiet strand/snapshots/mix/1
 cd $WORK/app
 exec git strand worktree remove mix
 exec git merge --quiet --ff-only strand/snapshots/mix/1

@@ -126,18 +126,20 @@ func (e *ExistsError) Error() string {
 
 // Create makes a commit of the working tree g runs in, on top of HEAD, and
 // the ref of the snapshot for it. It returns the id of the commit, which is
-// HEAD itself if the working tree has nothing that HEAD lacks.
+// HEAD itself if the working tree has nothing that HEAD lacks and no merge is
+// in progress.
 //
 // The commit has what "git add --all" would add, and is signed if
-// commit.gpgSign says so. The branch, HEAD and the index are left as they
-// are, and none of the hooks of "git commit" runs.
+// commit.gpgSign says so. During a merge it is the merge, as one of "git
+// commit" is. The branch, HEAD and the index are left as they are, and so is
+// the merge. None of the hooks of "git commit" runs.
 //
 // It tells messages what the snapshot has, and warns of each submodule that it
 // moves to a commit that no remote is known to have.
 //
 // Asked again for a snapshot that exists, Create returns the same commit if
-// the working tree, HEAD and the message are the same, and an ExistsError
-// otherwise.
+// the working tree, HEAD, the merge in progress and the message are the same,
+// and an ExistsError otherwise.
 func Create(ctx context.Context, g git.Git, o CreateOptions, messages io.Writer) (string, error) {
 	prefix, err := readPrefix(ctx, g)
 	if err != nil {
@@ -163,6 +165,10 @@ func Create(ctx context.Context, g git.Git, o CreateOptions, messages io.Writer)
 		return "", err
 	}
 
+	merged, err := mergeHeads(ctx, g)
+	if err != nil {
+		return "", err
+	}
 	tree, err := writeTree(ctx, g, top)
 	if err != nil {
 		return "", err
@@ -181,16 +187,17 @@ func Create(ctx context.Context, g git.Git, o CreateOptions, messages io.Writer)
 	}
 
 	commit := head
-	if tree != headTree {
+	if tree != headTree || len(merged) > 0 {
+		parents := slices.Concat([]string{head}, merged)
 		message := cmp.Or(o.Message, "Snapshot "+o.Name)
 		if existing == "" {
-			if commit, err = commitTree(ctx, g, tree, head, message); err != nil {
+			if commit, err = commitTree(ctx, g, tree, parents, message); err != nil {
 				return "", err
 			}
 		} else {
 			// The commit is not made again to be compared: its date would be
 			// another one, and so would its signature.
-			same, err := isCommitOf(ctx, g, existing, tree, head, message)
+			same, err := isCommitOf(ctx, g, existing, tree, parents, message)
 			if err != nil {
 				return "", err
 			}
@@ -211,7 +218,7 @@ func Create(ctx context.Context, g git.Git, o CreateOptions, messages io.Writer)
 	default:
 		return "", &ExistsError{Name: o.Name, Commit: existing}
 	}
-	if err := describe(ctx, g, messages, description{ref: ref, commit: commit, head: head, existed: existing != ""}); err != nil {
+	if err := describe(ctx, g, messages, description{ref: ref, commit: commit, head: head, merged: merged, existed: existing != ""}); err != nil {
 		return commit, err
 	}
 	for _, warning := range warnings {
@@ -222,16 +229,37 @@ func Create(ctx context.Context, g git.Git, o CreateOptions, messages io.Writer)
 	return commit, nil
 }
 
-// commitTree makes the commit of tree on top of head and returns its id.
+// mergeHeads returns the commits that the merge in progress merges into HEAD.
+// There are none if no merge is in progress.
+func mergeHeads(ctx context.Context, g git.Git) ([]string, error) {
+	path, err := g.Output(ctx, "rev-parse", "--path-format=absolute", "--git-path", "MERGE_HEAD")
+	if err != nil {
+		return nil, err
+	}
+	// As the name of a commit, MERGE_HEAD is the first one alone. The file has
+	// one on each line.
+	heads, err := os.ReadFile(path) //nolint:gosec // G304: a file of the repository, as git names it
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	} else if err != nil {
+		return nil, err
+	}
+	return strings.Fields(string(heads)), nil
+}
+
+// commitTree makes the commit of tree on top of parents and returns its id.
 //
 // The commit is signed if commit.gpgSign says so, as one of "git commit" is:
 // "git commit-tree" leaves that variable to its caller.
-func commitTree(ctx context.Context, g git.Git, tree, head, message string) (string, error) {
+func commitTree(ctx context.Context, g git.Git, tree string, parents []string, message string) (string, error) {
 	sign, err := g.Output(ctx, "config", "--type=bool", "--default", "false", "--get", "commit.gpgSign")
 	if err != nil {
 		return "", err
 	}
-	args := []string{"commit-tree", tree, "-p", head, "-m", message}
+	args := []string{"commit-tree", tree, "-m", message}
+	for _, parent := range parents {
+		args = append(args, "-p", parent)
+	}
 	if sign == "true" {
 		// Without a key, git takes user.signingKey, or else the committer.
 		args = append(args, "-S")
@@ -240,16 +268,15 @@ func commitTree(ctx context.Context, g git.Git, tree, head, message string) (str
 }
 
 // isCommitOf reports whether commit is one that commitTree makes of tree,
-// head and message: its tree is tree, its only parent is head, and its
-// message is message.
-func isCommitOf(ctx context.Context, g git.Git, commit, tree, head, message string) (bool, error) {
+// parents and message.
+func isCommitOf(ctx context.Context, g git.Git, commit, tree string, parents []string, message string) (bool, error) {
 	object, err := g.Output(ctx, "cat-file", "commit", commit)
 	if err != nil {
 		return false, err
 	}
 	// The first empty line ends the header.
 	header, recorded, _ := strings.Cut(object, "\n\n")
-	var trees, parents []string
+	var trees, recordedParents []string
 	for line := range strings.SplitSeq(header, "\n") {
 		// A line that continues the one before it, as those of a signature
 		// do, starts with a space and so has no key.
@@ -257,12 +284,12 @@ func isCommitOf(ctx context.Context, g git.Git, commit, tree, head, message stri
 		case "tree":
 			trees = append(trees, value)
 		case "parent":
-			parents = append(parents, value)
+			recordedParents = append(recordedParents, value)
 		}
 	}
 	// git ends a message with a newline if it has none, and Output leaves out
 	// the last one of what git printed.
-	return slices.Equal(trees, []string{tree}) && slices.Equal(parents, []string{head}) &&
+	return slices.Equal(trees, []string{tree}) && slices.Equal(recordedParents, parents) &&
 		recorded == strings.TrimSuffix(message, "\n"), nil
 }
 
@@ -345,13 +372,15 @@ func copyIndex(from, to string) error {
 
 type description struct {
 	ref, commit, head string
+	// merged are the parents of the commit besides HEAD.
+	merged []string
 	// existed says that the snapshot was this commit before.
 	existed bool
 }
 
 // describe tells messages which commit the snapshot is and what it has that
-// HEAD lacks: files that nobody has committed, and so that nobody has reviewed.
-// Past maxPathsListed the paths are counted.
+// HEAD lacks: the commits it merges, and files that nobody has committed, and
+// so that nobody has reviewed. Past maxPathsListed the paths are counted.
 func describe(ctx context.Context, g git.Git, messages io.Writer, d description) error {
 	short, err := g.Output(ctx, "rev-parse", "--short", d.commit)
 	if err != nil {
@@ -379,7 +408,16 @@ func describe(ctx context.Context, g git.Git, messages io.Writer, d description)
 	if more := len(paths) - maxPathsListed; more > 1 {
 		paths = append(paths[:maxPathsListed], fmt.Sprintf("%d more paths", more))
 	}
-	_, err = fmt.Fprintf(messages, "%s, which is HEAD and:\n  %s\n", was, strings.Join(paths, "\n  "))
+	lines := make([]string, 0, len(d.merged)+len(paths))
+	for _, other := range d.merged {
+		short, err := g.Output(ctx, "rev-parse", "--short", other)
+		if err != nil {
+			return err
+		}
+		lines = append(lines, "the merge of "+short)
+	}
+	lines = append(lines, paths...)
+	_, err = fmt.Fprintf(messages, "%s, which is HEAD and:\n  %s\n", was, strings.Join(lines, "\n  "))
 	return err
 }
 

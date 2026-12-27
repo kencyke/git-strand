@@ -148,4 +148,6 @@ git merge strand/snapshots/exp-a/2             # or git cherry-pick, for the las
 commit=$(git strand snapshot create mix/1)     # the merge itself, as the working tree has nothing else
 ```
 
+If `git merge` stops at a conflict, resolve it and `git add` the files. The snapshot is the merge then as well, and `git reset "$commit"` makes it the commit of the worktree.
+
 From here it is an iteration like the others: push it, run the experiment on `$commit`, and take it with `git merge --ff-only` if it did better than both.

@@ -495,6 +495,75 @@ func TestCreateRefusesUnmergedPaths(t *testing.T) {
 	}
 }
 
+// repoInAMerge has a merge of other branches that is ready to be committed, and
+// returns their commits. With "ours" as the strategy, it changes no file.
+func repoInAMerge(t *testing.T, strategy string, branches ...string) (repo gittest.Repo, merged []string) {
+	t.Helper()
+	repo = gittest.NewRepo(t)
+	repo.WriteFile("a.txt", "a\n")
+	repo.Commit("first")
+	for _, branch := range branches {
+		repo.Git("switch", "--quiet", "-c", branch, "main")
+		repo.WriteFile(branch+".txt", "new\n")
+		merged = append(merged, repo.Commit(branch))
+	}
+	repo.Git("switch", "--quiet", "main")
+	repo.WriteFile("b.txt", "b\n")
+	repo.Commit("second")
+	repo.Git(append([]string{"merge", "--quiet", "--no-commit", "--strategy=" + strategy}, branches...)...)
+	return repo, merged
+}
+
+// A commit without the other parents would have what was merged, and git would
+// not know that it was.
+func TestCreateDuringAMergeRecordsTheMerge(t *testing.T) {
+	tests := []struct {
+		name     string
+		strategy string
+		branches []string
+		paths    string
+	}{
+		{name: "of one branch", strategy: "ort", branches: []string{"one"}, paths: "  A\tone.txt\n"},
+		{name: "of two branches", strategy: "octopus", branches: []string{"one", "two"}, paths: "  A\tone.txt\n  A\ttwo.txt\n"},
+		{name: "that changes no file", strategy: "ours", branches: []string{"one"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			repo, merged := repoInAMerge(t, tt.strategy, tt.branches...)
+			head := repo.Git("rev-parse", "HEAD")
+
+			commit, messages := create(t, repo.Dir, snapshot.CreateOptions{Name: "exp"})
+
+			if got, want := repo.Git("show", "--no-patch", "--format=%P", commit), head+" "+strings.Join(merged, " "); got != want {
+				t.Errorf("parents = %q, want HEAD and what is merged, %q", got, want)
+			}
+			want := "Created refs/strand/snapshots/exp at " + repo.Git("rev-parse", "--short", commit) + ", which is HEAD and:\n"
+			for _, other := range merged {
+				want += "  the merge of " + repo.Git("rev-parse", "--short", other) + "\n"
+			}
+			if want += tt.paths; messages != want {
+				t.Errorf("messages = %q, want %q", messages, want)
+			}
+			if got := repo.Git("rev-parse", "HEAD", "MERGE_HEAD"); got != head+"\n"+merged[0] {
+				t.Errorf("HEAD and MERGE_HEAD = %q, want the merge still in progress", got)
+			}
+
+			again, _ := create(t, repo.Dir, snapshot.CreateOptions{Name: "exp"})
+			if again != commit {
+				t.Errorf("again: commit = %s, want the commit the snapshot is, %s", again, commit)
+			}
+
+			// The files are the same, and the merge is not in progress any more.
+			repo.Git("merge", "--quit")
+			var out bytes.Buffer
+			_, err := snapshot.Create(t.Context(), gitIn(repo.Dir), snapshot.CreateOptions{Name: "exp"}, &out)
+			if _, ok := errors.AsType[*snapshot.ExistsError](err); !ok {
+				t.Errorf("without the merge: error = %v, want an ExistsError", err)
+			}
+		})
+	}
+}
+
 func TestNames(t *testing.T) {
 	for _, name := range []string{"a", "exp-1", "fix_login.v2", "team/exp/3", "20261224-101500"} {
 		if err := snapshot.CheckName(name); err != nil {
