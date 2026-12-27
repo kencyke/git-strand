@@ -132,7 +132,8 @@ func (e *ExistsError) Error() string {
 // The commit has what "git add --all" would add, and is signed if
 // commit.gpgSign says so. During a merge it is the merge, as one of "git
 // commit" is. The branch, HEAD and the index are left as they are, and so is
-// the merge. None of the hooks of "git commit" runs.
+// the merge. The hooks that "git commit" has for a commit and its message do
+// not run.
 //
 // It tells messages what the snapshot has, and warns of each submodule that it
 // moves to a commit that no remote is known to have.

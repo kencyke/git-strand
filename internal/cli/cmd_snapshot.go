@@ -45,7 +45,7 @@ func snapshotCreateCommand() *cli.Command {
 		Name:      "create",
 		Usage:     "make a commit of the working tree and a ref for it",
 		ArgsUsage: "<name>",
-		Description: `Makes a commit of the working tree on top of HEAD, and the ref refs/strand/snapshots/<name> for it. The commit has what "git add --all" would add: the changes, staged or not, and the untracked files, but no file that git ignores and no change to one that is marked skip-worktree or assume-unchanged. It is made in the user's name and signed if commit.gpgSign says so, as "git commit" makes one, but none of the hooks of "git commit" runs. If the working tree has nothing that HEAD lacks, the snapshot is HEAD itself.
+		Description: `Makes a commit of the working tree on top of HEAD, and the ref refs/strand/snapshots/<name> for it. The commit has what "git add --all" would add: the changes, staged or not, and the untracked files, but no file that git ignores and no change to one that is marked skip-worktree or assume-unchanged. It is made in the user's name and signed if commit.gpgSign says so, as "git commit" makes one, but the hooks pre-commit, prepare-commit-msg, commit-msg and post-commit do not run. Those that git runs for a change of any index or ref, post-index-change and reference-transaction, do. If the working tree has nothing that HEAD lacks, the snapshot is HEAD itself.
 
 During a merge that is not committed yet, the commit is that merge: its parents are HEAD and what is being merged. The merge stays in progress.
 

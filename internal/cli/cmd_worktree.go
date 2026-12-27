@@ -44,7 +44,7 @@ func worktreeAddCommand() *cli.Command {
 		Name:      "add",
 		Usage:     "create a worktree with its submodules and the ignored files it needs",
 		ArgsUsage: "<name> [<commit-ish>]",
-		Description: `Creates the worktree <name> as "git worktree add <path> [<commit-ish>]" does. Without <commit-ish> it checks out the branch <name>, which is created from HEAD if it does not exist. With <commit-ish> it checks out that branch or commit.
+		Description: `Creates the worktree <name> as "git worktree add <path> [<commit-ish>]" does. Without <commit-ish> it checks out the branch <name>, which is created if it does not exist: from HEAD, or, if worktree.guessRemote is set and one remote has a branch <name>, from that one. With <commit-ish> it checks out that branch or commit.
 
 It then copies ignored files from the working tree the command is run in, and checks out the submodules, recursively. To take the files and HEAD from another working tree, run the command there with "git -C <directory> strand worktree add".
 

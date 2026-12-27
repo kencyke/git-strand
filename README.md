@@ -19,7 +19,7 @@ git-strand is for running multiple sessions of a coding agent in one repository 
 
 - **Worktrees that are ready to work in.** `git worktree add` leaves the submodules of a new worktree unpopulated and gives it none of the files that git ignores, such as `.env`. `git strand worktree add` checks out the submodules, recursively, and copies the ignored files that `.worktreeinclude` lists.
 - **Removal that does not lose work.** `git strand worktree remove` lists the changes, untracked files and commits that would go with the worktree, and removes nothing. `--force` removes it all the same.
-- **Snapshots that leave the branch alone.** `git strand snapshot create` records the working tree, with the changes that are not committed and the files that are not tracked, as a commit under `refs/strand/snapshots/`. The branch, `HEAD` and the index stay as they are, and none of the hooks of `git commit` runs.
+- **Snapshots that leave the branch alone.** `git strand snapshot create` records the working tree, with the changes that are not committed and the files that are not tracked, as a commit under `refs/strand/snapshots/`. The branch, `HEAD` and the index stay as they are, and hooks such as `pre-commit` and `commit-msg` do not run.
 - **git for everything else.** A snapshot is a commit with a ref, so `git push`, `git merge`, `git cherry-pick` and `git notes` work on it as on any other.
 - **Made to be scripted.** A command prints its result, a path or a commit id, on standard output and everything else on standard error. `--verbose` prints each git command before it runs.
 - **A single binary.** It comes with a manual page and completions for bash, zsh and fish.

@@ -43,7 +43,8 @@ func CheckName(name string) error {
 type AddOptions struct {
 	Name string
 	// CommitIsh is what to check out. Without it, that is the branch called
-	// Name, created from HEAD if it does not exist.
+	// Name. If it does not exist, git creates it from HEAD, or as
+	// worktree.guessRemote says.
 	CommitIsh *string
 	// NewBranch, ResetBranch and Detach are -b, -B and --detach.
 	NewBranch   *string
