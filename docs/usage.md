@@ -12,7 +12,7 @@ dir=$(git strand worktree add fix-login) && cd "$dir"   # branch fix-login, crea
 
 If the command fails, it prints no path, and `cd ""` would stay in the current directory without an error. Hence the `&&`.
 
-The worktree is `.worktrees/fix-login` in the main working tree. The submodules are cloned from their remotes, which takes the network. Setup that is the project's own, such as installing dependencies, is left to the caller.
+The worktree is `.worktrees/fix-login` in the main working tree, and `git strand worktree path fix-login` prints that path again. The submodules are cloned from their remotes, which takes the network. Setup that is the project's own, such as installing dependencies, is left to the caller.
 
 `git clean -ffdx` in the main working tree deletes `.worktrees` with all the work in it. And a tool that looks in the directories above, as Node.js does for `node_modules`, finds what the main working tree has. To avoid both, keep the worktrees outside:
 

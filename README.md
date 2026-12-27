@@ -75,6 +75,7 @@ git strand completion bash   # or zsh, fish; `git strand completion -h` says whe
 | Command | Does |
 |---|---|
 | `git strand worktree add <name> [<commit-ish>]` | creates a worktree with its submodules and the ignored files it needs |
+| `git strand worktree path <name>` | prints the path of a worktree |
 | `git strand worktree remove <name>` | removes a worktree unless work would be lost with it |
 | `git strand snapshot create <name>` | makes a commit of the working tree and a ref for it |
 | `git strand snapshot remove <name>...` | removes the refs of snapshots |

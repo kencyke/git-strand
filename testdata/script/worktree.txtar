@@ -23,6 +23,19 @@ exists .worktrees/topic/.env
 exec git -C .worktrees/topic branch --show-current
 stdout '^topic$'
 
+# "path" prints that path again, and none for a name without a worktree. So a
+# script that is given a name opens the worktree or creates it.
+exec git strand worktree path topic
+stdout '/app/\.worktrees/topic$'
+! stdout '\n.'
+! stderr .
+! exec git strand worktree path other
+! stdout .
+stderr '^git-strand: there is no worktree ''other'': git lists none at .*/app/\.worktrees/other$'
+exec sh -c 'git strand worktree path topic 2>/dev/null || git strand worktree add topic'
+stdout '/app/\.worktrees/topic$'
+! stderr .
+
 # git ignores the worktrees in the main working tree.
 exec git status --porcelain
 ! stdout .

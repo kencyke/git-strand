@@ -25,7 +25,7 @@ func worktreeCommand() *cli.Command {
 		Usage: "create and remove worktrees that are ready to work in",
 		Description: `"git worktree add" leaves the submodules of the new worktree unpopulated and gives it none of the files that git ignores, such as .env. "git strand worktree add" creates a worktree that has both, and "git strand worktree remove" removes one unless work would be lost with it.
 
-The worktrees are kept in one directory and are called by the name of their directory there. It is .worktrees in the main working tree, wherever the commands are run, unless the configuration variable strand.worktreeDir names another. A relative value is relative to the main working tree. In a submodule, the main working tree is that of the submodule. In a repository made with "git clone --separate-git-dir", git does not tell where it is, and the value has to be an absolute path.
+The worktrees are kept in one directory and are called by the name of their directory there: "git strand worktree path" prints where one is. The directory is .worktrees in the main working tree, wherever the commands are run, unless the configuration variable strand.worktreeDir names another. A relative value is relative to the main working tree. In a submodule, the main working tree is that of the submodule. In a repository made with "git clone --separate-git-dir", git does not tell where it is, and the value has to be an absolute path.
 
 A directory inside the main working tree is within reach of what is run there: "git clean -ffdx" deletes it, with every worktree and the work in it, and a tool that looks for a file in the directories above, as Node.js does for node_modules, finds the one of the main working tree. To avoid both, name a directory outside:
 
@@ -34,6 +34,7 @@ A directory inside the main working tree is within reach of what is run there: "
 If that directory is inside the main working tree and git does not ignore it, "add" lists it in the info/exclude file of the repository. Otherwise "git add --all" in the main working tree would record the worktrees as embedded repositories. Where git does not tell where the main working tree is, "add" lists nothing and warns of it instead.`,
 		Commands: []*cli.Command{
 			worktreeAddCommand(),
+			worktreePathCommand(),
 			worktreeRemoveCommand(),
 		},
 	}
@@ -101,6 +102,39 @@ If a step after the creation of the worktree fails, the worktree is kept and the
 				return newUsageError(cmd, err)
 			}
 			path, err := worktree.Add(ctx, gitFrom(ctx), o, cmd.Root().ErrWriter)
+			if err != nil {
+				return err
+			}
+			_, err = fmt.Fprintln(cmd.Root().Writer, path)
+			return err
+		},
+	}
+}
+
+func worktreePathCommand() *cli.Command {
+	return &cli.Command{
+		Name:      "path",
+		Usage:     "print the path of a worktree",
+		ArgsUsage: "<name>",
+		Description: `Prints the path of the worktree <name>, as "git worktree list" has it, on standard output. It fails, and prints no path, if git lists no worktree of that name in the directory of the worktrees.
+
+Where that directory is depends on the configuration of each repository, so a script that is given a name asks for the path. This opens the worktree if there is one and creates it otherwise:
+
+    dir=$(git strand worktree path fix-login 2>/dev/null || git strand worktree add fix-login) && cd "$dir"
+
+git also lists a worktree whose directory is gone, until "git worktree prune" or "git strand worktree remove". The path of such a worktree is printed as well.`,
+		Action: func(ctx context.Context, cmd *cli.Command) error {
+			args := cmd.Args().Slice()
+			if len(args) == 0 {
+				return newUsageError(cmd, errors.New("missing <name>"))
+			}
+			if len(args) > 1 {
+				return newUsageError(cmd, fmt.Errorf("unexpected argument '%s'", args[1]))
+			}
+			if err := worktree.CheckName(args[0]); err != nil {
+				return newUsageError(cmd, err)
+			}
+			path, err := worktree.Path(ctx, gitFrom(ctx), args[0])
 			if err != nil {
 				return err
 			}

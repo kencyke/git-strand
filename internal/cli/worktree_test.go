@@ -36,6 +36,28 @@ func TestWorktreeAddPrintsOnlyThePathOnStdout(t *testing.T) {
 // What is given goes to git as it is, also when it is empty, as "$base" is
 // after the command that was to set it failed. git refuses it, and does not
 // start from HEAD instead.
+// A caller that is given a name, as a hook of Claude Code is, opens the
+// worktree if there is one and creates it otherwise.
+func TestWorktreePathPrintsThePathOfAWorktreeThatExists(t *testing.T) {
+	repo := gittest.NewRepo(t)
+	repo.Commit("first")
+	t.Chdir(repo.Dir)
+
+	stdout, stderr, code := run(t, "worktree", "path", "topic")
+	if want := "git-strand: there is no worktree 'topic': git lists none at " + filepath.Join(repo.Dir, ".worktrees", "topic") + "\n"; code != exitFailure || stdout != "" || stderr != want {
+		t.Errorf("before add: exit code = %d, stdout = %q, stderr = %q, want exit code %d and stderr %q", code, stdout, stderr, exitFailure, want)
+	}
+
+	added, _, code := run(t, "worktree", "add", "topic")
+	if code != exitOK {
+		t.Fatalf("add: exit code = %d", code)
+	}
+	stdout, stderr, code = run(t, "worktree", "path", "topic")
+	if code != exitOK || stdout != added || stderr != "" {
+		t.Errorf("after add: exit code = %d, stdout = %q, stderr = %q, want what add printed, %q, and nothing else", code, stdout, stderr, added)
+	}
+}
+
 func TestWorktreeAddLeavesItToGitToRefuse(t *testing.T) {
 	tests := []struct {
 		name       string
@@ -281,6 +303,9 @@ func TestWorktreeUsageErrors(t *testing.T) {
 		{name: "add without a name", args: []string{"worktree", "add"}, wantStderr: "git-strand: missing <name>\nSee 'git-strand worktree add -h'.\n"},
 		{name: "add with a path", args: []string{"worktree", "add", "../topic"}, wantStderr: "git-strand: invalid worktree name '../topic': " + invalid + "\nSee 'git-strand worktree add -h'.\n"},
 		{name: "add with too many arguments", args: []string{"worktree", "add", "topic", "main", "extra"}, wantStderr: "git-strand: unexpected argument 'extra'\nSee 'git-strand worktree add -h'.\n"},
+		{name: "path without a name", args: []string{"worktree", "path"}, wantStderr: "git-strand: missing <name>\nSee 'git-strand worktree path -h'.\n"},
+		{name: "path with a path", args: []string{"worktree", "path", ".worktrees/topic"}, wantStderr: "git-strand: invalid worktree name '.worktrees/topic': " + invalid + "\nSee 'git-strand worktree path -h'.\n"},
+		{name: "path with two names", args: []string{"worktree", "path", "one", "two"}, wantStderr: "git-strand: unexpected argument 'two'\nSee 'git-strand worktree path -h'.\n"},
 		{name: "remove without a name", args: []string{"worktree", "remove"}, wantStderr: "git-strand: missing <name>\nSee 'git-strand worktree remove -h'.\n"},
 		{name: "remove with a path", args: []string{"worktree", "remove", ".worktrees/topic"}, wantStderr: "git-strand: invalid worktree name '.worktrees/topic': " + invalid + "\nSee 'git-strand worktree remove -h'.\n"},
 		{name: "remove with two names", args: []string{"worktree", "remove", "one", "two"}, wantStderr: "git-strand: unexpected argument 'two'\nSee 'git-strand worktree remove -h'.\n"},

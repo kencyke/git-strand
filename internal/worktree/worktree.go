@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/kencyke/git-strand/internal/git"
@@ -160,6 +161,21 @@ func Add(ctx context.Context, g git.Git, o AddOptions, messages io.Writer) (stri
 	return path, nil
 }
 
+// Path returns the path of the worktree called name, as git lists it. That
+// is also the path of a worktree whose directory is gone, which Remove takes
+// off the list.
+func Path(ctx context.Context, g git.Git, name string) (string, error) {
+	if err := CheckName(name); err != nil {
+		return "", err
+	}
+	l, err := readLayout(ctx, g)
+	if err != nil {
+		return "", err
+	}
+	target, err := l.named(name)
+	return target.path, err
+}
+
 // entry is one record of "git worktree list --porcelain".
 type entry struct {
 	path string
@@ -172,7 +188,8 @@ type entry struct {
 type layout struct {
 	// main is the main worktree, or the repository itself if it is bare.
 	main entry
-	// dir is the directory the worktrees made here are kept in.
+	// dir is the directory the worktrees made here are kept in, without
+	// symbolic links: as git names a worktree there.
 	dir    string
 	linked []entry
 	// mainUnknown says that git does not tell where the main working tree is,
@@ -183,16 +200,25 @@ type layout struct {
 
 func (l layout) path(name string) string { return filepath.Join(l.dir, name) }
 
-// find returns the linked worktree at path.
-func (l layout) find(path string) (entry, bool) {
-	// git lists the paths with symbolic links resolved.
-	real := resolved(path)
-	for _, e := range l.linked {
-		if e.path == path || e.path == real {
-			return e, true
-		}
+// named returns the worktree that is called name: the one that git lists in
+// the directory of the worktrees under that name.
+//
+// git lists a worktree by the path that it had, without symbolic links, when
+// it was made or last repaired. A directory above it can have become a link
+// since, as one that was moved and left a link behind. And the name can be
+// that of a link to a worktree that was moved away. So the worktree is also
+// the one whose path leads where the name does.
+func (l layout) named(name string) (entry, error) {
+	path := l.path(name)
+	i := slices.IndexFunc(l.linked, func(e entry) bool { return e.path == path })
+	if i < 0 {
+		real := resolved(path)
+		i = slices.IndexFunc(l.linked, func(e entry) bool { return resolved(e.path) == real })
 	}
-	return entry{}, false
+	if i < 0 {
+		return entry{}, fmt.Errorf("there is no worktree '%s': git lists none at %s", name, path)
+	}
+	return l.linked[i], nil
 }
 
 // worktreesOf lists the worktrees of the repository that g runs in. The first
@@ -239,9 +265,10 @@ func readLayout(ctx context.Context, g git.Git) (layout, error) {
 		}
 		dir = filepath.Join(main.path, dir)
 	}
-	dir = filepath.Clean(dir)
-	// git names the main working tree without symbolic links.
-	if resolved(dir) == main.path {
+	// git names the main working tree and the worktrees without symbolic
+	// links. The directory need not exist yet.
+	dir = resolved(filepath.Clean(dir))
+	if dir == main.path {
 		return layout{}, fmt.Errorf("%s is %s itself; it must name a directory for the worktrees alone", dirConfig, main.path)
 	}
 	return layout{main: main, dir: dir, linked: entries[1:], mainUnknown: mainErr != nil}, nil
@@ -285,7 +312,7 @@ func (l layout) ensureIgnored(ctx context.Context, g git.Git, name string, messa
 		_, err := fmt.Fprintf(messages, "Warning: git does not tell where the main working tree is, so %s is not listed in info/exclude; have git ignore it if it is inside a working tree.\n", l.dir)
 		return err
 	}
-	rel, err := filepath.Rel(l.main.path, resolved(l.dir))
+	rel, err := filepath.Rel(l.main.path, l.dir)
 	if err != nil || !filepath.IsLocal(rel) {
 		return nil // kept outside the main working tree
 	}

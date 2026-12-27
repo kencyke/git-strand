@@ -1388,8 +1388,11 @@ func TestAddSeesThroughALinkWhereTheDirectoryOfTheWorktreesIs(t *testing.T) {
 
 		path, _ := add(t, repo.Dir, worktree.AddOptions{Name: "topic"})
 
-		if want := filepath.Join(link, "trees", "linked", "topic"); path != want {
-			t.Errorf("path = %q, want it as the configuration has it, %q", path, want)
+		if want := filepath.Join(repo.Dir, "trees", "linked", "topic"); path != want {
+			t.Errorf("path = %q, want it without the link, %q", path, want)
+		}
+		if listed := repo.Git("worktree", "list", "--porcelain"); !strings.Contains(listed, "worktree "+path+"\n") {
+			t.Errorf("git lists %q, want the path that add returned, %q", listed, path)
 		}
 		if got := readFile(t, filepath.Join(repo.Dir, ".git", "info", "exclude")); !strings.HasSuffix(got, "\n/trees/linked/\n") {
 			t.Errorf("info/exclude = %q, want /trees/linked/ at its end", got)
@@ -1412,12 +1415,21 @@ func TestAddSeesThroughALinkWhereTheDirectoryOfTheWorktreesIs(t *testing.T) {
 
 	t.Run("outside, by a link in the main working tree", func(t *testing.T) {
 		repo, _ := linked(t)
-		if err := os.Symlink(t.TempDir(), filepath.Join(repo.Dir, ".worktrees")); err != nil {
+		outside, err := filepath.EvalSymlinks(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(outside, filepath.Join(repo.Dir, ".worktrees")); err != nil {
 			t.Fatal(err)
 		}
 
-		_, messages := add(t, repo.Dir, worktree.AddOptions{Name: "topic"})
+		path, messages := add(t, repo.Dir, worktree.AddOptions{Name: "topic"})
 
+		// A caller that refuses a link below the top of the repository, as
+		// Claude Code does for the path of a hook, takes this one.
+		if want := filepath.Join(outside, "topic"); path != want {
+			t.Errorf("path = %q, want it without the link, %q", path, want)
+		}
 		if strings.Contains(messages, "Added") {
 			t.Errorf("messages = %q, want nothing added for a directory outside", messages)
 		}
@@ -1436,6 +1448,132 @@ func TestAddSeesThroughALinkWhereTheDirectoryOfTheWorktreesIs(t *testing.T) {
 			t.Errorf("Remove: %v", err)
 		}
 	})
+}
+
+// The name of a worktree is all that a caller has: where the worktrees are
+// kept is the configuration of each repository.
+func TestPath(t *testing.T) {
+	repo := gittest.NewRepo(t)
+	repo.Commit("first")
+	outside, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(outside, link); err != nil {
+		t.Fatal(err)
+	}
+	repo.Git("config", "strand.worktreeDir", link)
+	added, _ := add(t, repo.Dir, worktree.AddOptions{Name: "topic"})
+
+	t.Run("of a worktree, as git lists it", func(t *testing.T) {
+		// Asked in the worktree itself, as anywhere else in the repository.
+		for _, dir := range []string{repo.Dir, added} {
+			path, err := worktree.Path(t.Context(), gitIn(dir), "topic")
+			if want := filepath.Join(outside, "topic"); err != nil || path != want || path != added {
+				t.Errorf("in %s: Path = %q, %v; want %q, which Add returned as %q", dir, path, err, want, added)
+			}
+		}
+	})
+
+	t.Run("of a name that no worktree has", func(t *testing.T) {
+		// A directory there is no worktree, and neither is one elsewhere.
+		if err := os.Mkdir(filepath.Join(outside, "plain"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		repo.Git("worktree", "add", "--quiet", filepath.Join(t.TempDir(), "elsewhere"))
+		for _, name := range []string{"none", "plain", "elsewhere"} {
+			path, err := worktree.Path(t.Context(), gitIn(repo.Dir), name)
+			if err == nil || !strings.Contains(err.Error(), "there is no worktree '"+name+"'") || path != "" {
+				t.Errorf("Path(%q) = %q, %v; want no path and an error that there is no such worktree", name, path, err)
+			}
+		}
+		if _, err := worktree.Path(t.Context(), gitIn(repo.Dir), "../topic"); err == nil || !strings.Contains(err.Error(), "invalid worktree name") {
+			t.Errorf("Path of a path: error = %v, want the name refused", err)
+		}
+	})
+
+	// git still lists it, and Remove takes it off the list.
+	t.Run("of a worktree whose directory is gone", func(t *testing.T) {
+		if err := os.RemoveAll(added); err != nil {
+			t.Fatal(err)
+		}
+		path, err := worktree.Path(t.Context(), gitIn(repo.Dir), "topic")
+		if err != nil || path != added {
+			t.Errorf("Path = %q, %v; want %q, which git lists", path, err, added)
+		}
+		if err := remove(t, repo.Dir, worktree.RemoveOptions{Name: "topic"}); err != nil {
+			t.Fatalf("Remove: %v", err)
+		}
+		if _, err := worktree.Path(t.Context(), gitIn(repo.Dir), "topic"); err == nil {
+			t.Error("Path after Remove: no error, want that there is no such worktree")
+		}
+	})
+}
+
+// git lists a worktree by the path that it was made at. The directory of the
+// worktrees can be moved since, with a link where it was: the worktree works
+// as before, and has its name still.
+func TestPathOfAWorktreeBelowADirectoryThatBecameALink(t *testing.T) {
+	repo := gittest.NewRepo(t)
+	repo.Commit("first")
+	parent, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir, moved := filepath.Join(parent, "trees"), filepath.Join(parent, "moved")
+	repo.Git("config", "strand.worktreeDir", dir)
+	added, _ := add(t, repo.Dir, worktree.AddOptions{Name: "topic"})
+	if err := os.Rename(dir, moved); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(moved, dir); err != nil {
+		t.Fatal(err)
+	}
+
+	path, err := worktree.Path(t.Context(), gitIn(repo.Dir), "topic")
+	if err != nil || path != added {
+		t.Errorf("Path = %q, %v; want %q, which git lists", path, err, added)
+	}
+	if _, err := worktree.Path(t.Context(), gitIn(repo.Dir), "other"); err == nil {
+		t.Error("Path of a name that no worktree has: no error")
+	}
+	if err := remove(t, repo.Dir, worktree.RemoveOptions{Name: "topic"}); err != nil {
+		t.Fatalf("Remove: %v", err)
+	}
+	checkRemoved(t, filepath.Join(moved, "topic"))
+}
+
+// A worktree can be moved away, with a link where it was, and
+// "git worktree repair" has git list it where it is now. The name leads there.
+func TestPathOfAWorktreeThatIsALinkToWhereItWasMoved(t *testing.T) {
+	repo := gittest.NewRepo(t)
+	repo.Commit("first")
+	added, _ := add(t, repo.Dir, worktree.AddOptions{Name: "topic"})
+	parent, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	moved := filepath.Join(parent, "elsewhere")
+	if err := os.Rename(added, moved); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(moved, added); err != nil {
+		t.Fatal(err)
+	}
+	run(t, moved, "worktree", "repair")
+	if listed := repo.Git("worktree", "list", "--porcelain"); !strings.Contains(listed, "worktree "+moved+"\n") {
+		t.Fatalf("git lists %q, want the worktree where it is now, %q", listed, moved)
+	}
+
+	path, err := worktree.Path(t.Context(), gitIn(repo.Dir), "topic")
+	if err != nil || path != moved {
+		t.Errorf("Path = %q, %v; want %q, which git lists", path, err, moved)
+	}
+	if err := remove(t, repo.Dir, worktree.RemoveOptions{Name: "topic"}); err != nil {
+		t.Fatalf("Remove: %v", err)
+	}
+	checkRemoved(t, moved)
 }
 
 // Nothing in a repository that was made with --separate-git-dir says where its

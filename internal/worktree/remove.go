@@ -57,9 +57,9 @@ func Remove(ctx context.Context, g git.Git, o RemoveOptions) error {
 	if err != nil {
 		return err
 	}
-	target, ok := l.find(l.path(o.Name))
-	if !ok {
-		return fmt.Errorf("there is no worktree '%s': git lists none at %s", o.Name, l.path(o.Name))
+	target, err := l.named(o.Name)
+	if err != nil {
+		return err
 	}
 	if !o.Force {
 		work, err := unsavedWork(ctx, g, target.path, l.linked)
