@@ -365,12 +365,16 @@ func describe(ctx context.Context, g git.Git, messages io.Writer, d description)
 		_, err = fmt.Fprintf(messages, "%s, which is HEAD.\n", was)
 		return err
 	}
-	// Without renames, every line is one path.
-	changes, err := g.Output(ctx, "diff", "--name-status", "--no-renames", "--ignore-submodules=none", d.head, d.commit, "--")
+	// Without renames, every path has one status before it. git is asked for
+	// the paths as they are: what it quotes is up to core.quotePath.
+	changes, err := g.OutputZ(ctx, "diff", "--name-status", "--no-renames", "--ignore-submodules=none", "-z", d.head, d.commit, "--")
 	if err != nil {
 		return err
 	}
-	paths := strings.Split(changes, "\n")
+	paths := make([]string, 0, len(changes)/2)
+	for i := 0; i+1 < len(changes); i += 2 {
+		paths = append(paths, changes[i]+"\t"+git.Printable(changes[i+1]))
+	}
 	// A line that counts a single path would only take the place of that path's own.
 	if more := len(paths) - maxPathsListed; more > 1 {
 		paths = append(paths[:maxPathsListed], fmt.Sprintf("%d more paths", more))

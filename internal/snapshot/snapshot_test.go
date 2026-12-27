@@ -131,6 +131,26 @@ func TestCreateListsOnlySomeOfManyPaths(t *testing.T) {
 	}
 }
 
+// git quotes a path that it prints on a line of its own, but with
+// core.quotePath off it leaves in what is past ASCII: the codes that a
+// terminal takes as the start of a command, or that turn the text around.
+func TestCreateQuotesAPathThatHasMoreThanCharactersToShow(t *testing.T) {
+	repo := gittest.NewRepo(t)
+	repo.Commit("first")
+	repo.Git("config", "core.quotePath", "false")
+	repo.WriteFile("c1\u009b2Kx", "new\n")
+	repo.WriteFile("gpj.\u202eexe", "new\n")
+	repo.WriteFile("日本語.txt", "new\n")
+
+	_, messages := create(t, repo.Dir, snapshot.CreateOptions{Name: "exp"})
+
+	for _, want := range []string{"  A\t\"c1\\u009b2Kx\"\n", "  A\t\"gpj.\\u202eexe\"\n", "  A\t日本語.txt\n"} {
+		if !strings.Contains(messages, want) {
+			t.Errorf("messages = %q, want %q in them", messages, want)
+		}
+	}
+}
+
 func TestCreateLeavesTheBranchAndTheIndexAlone(t *testing.T) {
 	repo := repoWithChanges(t)
 	state := func() string {

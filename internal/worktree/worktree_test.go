@@ -664,6 +664,32 @@ func TestAddKeepsACopyOpenToTheGroupThatItSharesWithTheOriginal(t *testing.T) {
 	}
 }
 
+// The system names the file in its error, as it is.
+func TestAddQuotesThePathOfACopyThatFails(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads every file")
+	}
+	repo := gittest.NewRepo(t)
+	repo.WriteFile(".gitignore", "/gen/\n")
+	repo.WriteFile(".worktreeinclude", "gen/\n")
+	repo.Commit("first")
+	name := "gen/x\n  (nothing else)\x1b[1A\x1b[2Kclean"
+	repo.WriteFile(name, "content")
+	if err := os.Chmod(filepath.Join(repo.Dir, name), 0); err != nil {
+		t.Fatal(err)
+	}
+
+	_, err := worktree.Add(t.Context(), gitIn(repo.Dir), worktree.AddOptions{Name: "topic"}, io.Discard)
+
+	if _, ok := errors.AsType[*worktree.IncompleteError](err); !ok {
+		t.Fatalf("error = %v, want an IncompleteError", err)
+	}
+	want := `copying "gen/x\n  (nothing else)\x1b[1A\x1b[2Kclean": `
+	if message := err.Error(); !strings.Contains(message, want) || strings.ContainsAny(message, "\n\x1b") {
+		t.Errorf("error = %q, want it to have %q and the name nowhere as it is", message, want)
+	}
+}
+
 func TestAddChecksOutSubmodulesRecursively(t *testing.T) {
 	repo := gittest.NewRepo(t)
 	leaf := gittest.InitRepo(t)

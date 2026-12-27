@@ -151,7 +151,7 @@ func (f ignoredFiles) copyAll(ctx context.Context, created git.Git, c *copier) (
 		why, err := obstacle(c.from, c.to, submodules, path)
 		switch {
 		case err != nil:
-			return nil, fmt.Errorf("copying %s: %w", git.Printable(path), err)
+			return nil, copyError(path, err)
 		case why != "":
 			leftOut[path] = why
 		// A file system that folds case hands git the file under any spelling.
@@ -167,7 +167,7 @@ func (f ignoredFiles) copyAll(ctx context.Context, created git.Git, c *copier) (
 	// more, as the answers were given with it.
 	for _, path := range rules {
 		if err := c.copyFile(filepath.FromSlash(path)); err != nil {
-			return nil, fmt.Errorf("copying %s: %w", git.Printable(path), err)
+			return nil, copyError(path, err)
 		}
 	}
 	for {
@@ -189,7 +189,7 @@ func (f ignoredFiles) copyAll(ctx context.Context, created git.Git, c *copier) (
 				continue
 			}
 			if err := removeCopy(c.to, filepath.FromSlash(path)); err != nil {
-				return nil, err
+				return nil, copyError(path, err)
 			}
 			leftOut[path] = notIgnored
 		}
@@ -203,11 +203,23 @@ func (f ignoredFiles) copyAll(ctx context.Context, created git.Git, c *copier) (
 				continue
 			}
 			if err := c.copyFile(filepath.FromSlash(path)); err != nil {
-				return nil, fmt.Errorf("copying %s: %w", git.Printable(path), err)
+				return nil, copyError(path, err)
 			}
 		}
 		return leftOut, nil
 	}
+}
+
+// copyError says that the copy of the file at path failed with err. An error
+// of the system has the name of the file as it is, so only what went wrong
+// is taken from it.
+func copyError(path string, err error) error {
+	if failed, ok := errors.AsType[*fs.PathError](err); ok {
+		err = fmt.Errorf("%s: %w", failed.Op, failed.Err)
+	} else if failed, ok := errors.AsType[*os.LinkError](err); ok {
+		err = fmt.Errorf("%s: %w", failed.Op, failed.Err)
+	}
+	return fmt.Errorf("copying %s: %w", git.Printable(path), err)
 }
 
 // removeCopy removes the copy at name from the worktree, and the directories

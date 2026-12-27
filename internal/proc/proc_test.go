@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -109,6 +110,35 @@ func TestTrace(t *testing.T) {
 	want := `+ KEY='a value' true plain 'two words' '' 'it'\''s'  # in /` + "\n"
 	if trace.String() != want {
 		t.Errorf("trace = %q, want %q", trace.String(), want)
+	}
+}
+
+// The directory can be that of a submodule, whose path is the commit's to choose.
+func TestErrorAndTraceQuoteWhatIsNotACharacterToShow(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "v\x1b[1A\x1b[2Kx")
+	var trace bytes.Buffer
+	run := func() error {
+		_, err := Runner{Trace: &trace}.Output(t.Context(), Command{Name: "sh", Args: []string{"-c", "exit 3", "a\nb"}, Dir: dir})
+		return err
+	}
+	// The system names the directory in its error too.
+	missing := run()
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	trace.Reset()
+	exited := run()
+
+	messages := map[string]string{"error of a directory that is not there": missing.Error(), "error of an exit": exited.Error(), "trace": strings.TrimSuffix(trace.String(), "\n")}
+	for name, message := range messages {
+		if strings.ContainsAny(message, "\n\x1b") {
+			t.Errorf("%s = %q, want the directory and the argument quoted", name, message)
+		}
+		for _, want := range []string{`v\x1b[1A\x1b[2Kx"`, `"'a\nb'"`} {
+			if !strings.Contains(message, want) {
+				t.Errorf("%s = %q, want %s in it", name, message, want)
+			}
+		}
 	}
 }
 

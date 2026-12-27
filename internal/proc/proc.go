@@ -10,11 +10,15 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 )
 
 // waitAfterInterrupt is how long an interrupted child gets to exit before it is killed.
@@ -62,10 +66,14 @@ func (e *Error) Error() string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "`%s`", commandLine(e.Name, e.Args))
 	if e.Dir != "" {
-		fmt.Fprintf(&b, " in %s", e.Dir)
+		fmt.Fprintf(&b, " in %s", Printable(e.Dir))
 	}
 	if _, exited := errors.AsType[*exec.ExitError](e.Err); exited && e.ExitCode >= 0 {
 		fmt.Fprintf(&b, " exited with %d", e.ExitCode)
+	} else if failed, ok := errors.AsType[*fs.PathError](e.Err); ok {
+		// As for a directory that is not there. The system names the path as
+		// it is, and the message has it already.
+		fmt.Fprintf(&b, " failed: %s: %v", failed.Op, failed.Err)
 	} else {
 		fmt.Fprintf(&b, " failed: %v", e.Err)
 	}
@@ -144,25 +152,39 @@ func traceLine(c Command) string {
 	b.WriteString("+ ")
 	for _, entry := range c.Env {
 		name, value, _ := strings.Cut(entry, "=")
-		b.WriteString(name + "=" + Quote(value) + " ")
+		b.WriteString(name + "=" + Printable(Quote(value)) + " ")
 	}
 	b.WriteString(commandLine(c.Name, c.Args))
 	if c.Dir != "" {
-		b.WriteString("  # in " + c.Dir)
+		b.WriteString("  # in " + Printable(c.Dir))
 	}
 	return b.String()
 }
 
 func commandLine(name string, args []string) string {
 	words := make([]string, 0, 1+len(args))
-	words = append(words, Quote(name))
+	words = append(words, Printable(Quote(name)))
 	for _, arg := range args {
-		words = append(words, Quote(arg))
+		words = append(words, Printable(Quote(arg)))
 	}
 	return strings.Join(words, " ")
 }
 
-// Quote renders a word so that pasting it into a POSIX shell gives the same word.
+// Printable returns s as a message for the user has it: quoted, as a string
+// of Go is, if it has anything that is not a character to show. A path or an
+// argument can have a newline in it, or the codes that make a terminal move
+// its cursor and erase a line, and the message would show a line that nobody
+// wrote, or hide one.
+func Printable(s string) string {
+	if utf8.ValidString(s) && !strings.ContainsFunc(s, func(r rune) bool { return !unicode.IsPrint(r) }) {
+		return s
+	}
+	return strconv.Quote(s)
+}
+
+// Quote renders a word so that pasting it into a POSIX shell gives the same
+// word. It leaves in what is not a character to show; a message for the user
+// has the result as Printable returns it.
 func Quote(word string) string {
 	const safe = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789%+,-./:=@_^"
 	if word != "" && strings.Trim(word, safe) == "" {

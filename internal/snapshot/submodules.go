@@ -100,13 +100,20 @@ func checkSubmodules(ctx context.Context, g git.Git, top, tree, head string) (wa
 			continue
 		}
 		sub := other.In(dir)
-		// The options fix what the user's configuration could hide.
-		changes, err := sub.Output(ctx, "status", "--porcelain", "--untracked-files=normal", "--ignore-submodules=none")
+		// The options fix what the user's configuration could hide. Without
+		// renames, every record is one path, which git gives as it is.
+		changes, err := sub.OutputZ(ctx, "status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=normal", "--ignore-submodules=none")
 		if err != nil {
 			return nil, err
 		}
-		if changes != "" {
-			return nil, fmt.Errorf("the submodule %s has changes, which a snapshot cannot carry:\n  %s", git.Printable(link.path), strings.ReplaceAll(changes, "\n", "\n  "))
+		if len(changes) > 0 {
+			for i, record := range changes {
+				// "XY <path>": two status letters and a space.
+				if len(record) > 3 {
+					changes[i] = record[:3] + git.Printable(record[3:])
+				}
+			}
+			return nil, fmt.Errorf("the submodule %s has changes, which a snapshot cannot carry:\n  %s", git.Printable(link.path), strings.Join(changes, "\n  "))
 		}
 		if slices.Contains(recorded, link) {
 			continue
