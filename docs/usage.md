@@ -60,7 +60,7 @@ git -C vendor/lib fetch "$PWD/.worktrees/fix-login/vendor/lib" 1a2b3c4...:refs/h
 
 Files that git ignores are not listed, and go with the worktree. So write what is to stay, such as the output of a long run, somewhere else.
 
-`remove` does not know whether a worktree is in use. `git worktree lock` says so, and `remove` leaves a locked worktree alone.
+`remove` does not know whether a worktree is in use. A lock says so, and `remove` leaves a locked worktree alone. `git strand worktree add --lock` locks the worktree as it is made, and `git worktree lock` one that exists.
 
 ## An experiment on work that is not committed
 

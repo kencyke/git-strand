@@ -14,6 +14,8 @@ const (
 	flagNewBranch   = "b"
 	flagResetBranch = "B"
 	flagDetach      = "detach"
+	flagLock        = "lock"
+	flagReason      = "reason"
 	flagForce       = "force"
 )
 
@@ -56,11 +58,15 @@ The path of the new worktree is printed on standard output and everything else o
 
     dir=$(git strand worktree add fix-login) && cd "$dir"
 
+With --lock, git locks the worktree as it makes it, and the worktree is locked while its submodules are checked out. That says that it is in use: "git strand worktree remove" leaves it alone until "git worktree unlock".
+
 If a step after the creation of the worktree fails, the worktree is kept and the message says how to go on.`,
 		Flags: []cli.Flag{
 			&cli.StringFlag{Name: flagNewBranch, Usage: "create the branch `new-branch` at <commit-ish>, or at HEAD, and check it out"},
 			&cli.StringFlag{Name: flagResetBranch, Usage: "as -b, but reset `new-branch` if it exists"},
 			&cli.BoolFlag{Name: flagDetach, Aliases: []string{"d"}, Usage: "check out <commit-ish>, or HEAD, without a branch"},
+			&cli.BoolFlag{Name: flagLock, Usage: "keep the worktree locked once it is made"},
+			&cli.StringFlag{Name: flagReason, Usage: "with --lock, say `why` the worktree is locked"},
 		},
 		Action: func(ctx context.Context, cmd *cli.Command) error {
 			args := cmd.Args().Slice()
@@ -70,9 +76,12 @@ If a step after the creation of the worktree fails, the worktree is kept and the
 			if len(args) > 2 {
 				return newUsageError(cmd, fmt.Errorf("unexpected argument '%s'", args[2]))
 			}
-			o := worktree.AddOptions{Name: args[0], Detach: cmd.Bool(flagDetach)}
+			o := worktree.AddOptions{Name: args[0], Detach: cmd.Bool(flagDetach), Lock: cmd.Bool(flagLock)}
 			if len(args) == 2 {
 				o.CommitIsh = new(args[1])
+			}
+			if cmd.IsSet(flagReason) {
+				o.Reason = new(cmd.String(flagReason))
 			}
 			if cmd.IsSet(flagNewBranch) {
 				o.NewBranch = new(cmd.String(flagNewBranch))

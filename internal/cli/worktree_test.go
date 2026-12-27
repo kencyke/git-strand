@@ -47,6 +47,7 @@ func TestWorktreeAddLeavesItToGitToRefuse(t *testing.T) {
 		{name: "an empty new branch", args: []string{"topic", "-b", ""}, wantStderr: "fatal: '' is not a valid branch name\n"},
 		{name: "an empty branch to reset", args: []string{"topic", "-B", ""}, wantStderr: "fatal: '' is not a valid branch name\n"},
 		{name: "two ways to choose the branch", args: []string{"topic", "-b", "new", "--detach"}, wantStderr: "cannot be used together\n"},
+		{name: "a reason without a lock", args: []string{"topic", "--reason", "session 1"}, wantStderr: "fatal: the option '--reason' requires '--lock'\n"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -63,6 +64,28 @@ func TestWorktreeAddLeavesItToGitToRefuse(t *testing.T) {
 				t.Errorf("worktrees = %q, want none made", worktrees)
 			}
 		})
+	}
+}
+
+func TestWorktreeAddPassesTheLockOnToGit(t *testing.T) {
+	repo := gittest.NewRepo(t)
+	repo.Commit("first")
+	t.Chdir(repo.Dir)
+
+	stdout, stderr, code := run(t, "worktree", "add", "topic", "--lock", "--reason", "session 1")
+
+	if path := filepath.Join(repo.Dir, ".worktrees", "topic"); code != exitOK || stdout != path+"\n" {
+		t.Errorf("exit code = %d, stdout = %q, stderr = %q, want the path %q", code, stdout, stderr, path)
+	}
+	if listed := repo.Git("worktree", "list", "--porcelain"); !strings.Contains(listed, "\nlocked session 1\n") {
+		t.Errorf("git lists the worktrees as %q, want the lock and its reason in it", listed)
+	}
+
+	// git says why it leaves the worktree alone, also when forced.
+	stdout, stderr, code = run(t, "worktree", "remove", "--force", "topic")
+
+	if want := "cannot remove a locked working tree, lock reason: session 1\n"; code != exitFailure || stdout != "" || !strings.Contains(stderr, want) {
+		t.Errorf("remove: exit code = %d, stdout = %q, stderr = %q, want a failure in which git says %q", code, stdout, stderr, want)
 	}
 }
 
@@ -211,6 +234,35 @@ func TestWorktreeAddSaysHowToStartAgainAfterASubmoduleWasCloned(t *testing.T) {
 	}
 	if _, stderr, code := run(t, "worktree", "remove", "--force", "lost"); code != exitOK {
 		t.Errorf("remove --force: exit code = %d, stderr = %q", code, stderr)
+	}
+}
+
+// The worktree that is kept is locked, as asked, and git removes a locked one
+// with no single --force. So the message names the unlock first.
+func TestWorktreeAddSaysHowToStartAgainWithALockedWorktree(t *testing.T) {
+	repo := gittest.NewRepo(t)
+	upstream := gittest.InitRepo(t)
+	upstream.Commit("on main")
+	repo.AddSubmodule(upstream, "vendor/lib")
+	repo.Git("switch", "--quiet", "-c", "lost")
+	repo.Git("update-index", "--cacheinfo", "160000,"+strings.Repeat("1", 40)+",vendor/lib")
+	repo.Git("commit", "--quiet", "-m", "record a commit that nobody has")
+	repo.Git("switch", "--quiet", "main")
+	t.Chdir(repo.Dir)
+
+	_, stderr, code := run(t, "worktree", "add", "lost", "--lock")
+
+	path := filepath.Join(repo.Dir, ".worktrees", "lost")
+	want := "\nTo start again, first: git worktree unlock " + path + " && git strand worktree remove --force lost\n"
+	if code != exitFailure || !strings.Contains(stderr, want) {
+		t.Fatalf("add: exit code = %d, stderr = %q, want a failure that says %q", code, stderr, want)
+	}
+	if _, stderr, code := run(t, "worktree", "remove", "--force", "lost"); code != exitFailure {
+		t.Errorf("remove --force of the locked worktree: exit code = %d, stderr = %q, want git's refusal", code, stderr)
+	}
+	repo.Git("worktree", "unlock", path)
+	if _, stderr, code := run(t, "worktree", "remove", "--force", "lost"); code != exitOK {
+		t.Errorf("remove --force after the unlock: exit code = %d, stderr = %q", code, stderr)
 	}
 }
 

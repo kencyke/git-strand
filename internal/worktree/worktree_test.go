@@ -262,6 +262,39 @@ func TestAddChoosesTheBranchAsGitWorktreeAddDoes(t *testing.T) {
 	}
 }
 
+// git locks the worktree as it makes it, so the lock is there while the
+// submodules are checked out.
+func TestAddKeepsTheWorktreeLocked(t *testing.T) {
+	tests := []struct {
+		name       string
+		reason     *string
+		wantListed string
+	}{
+		// git gives a reason of its own.
+		{name: "without a reason", wantListed: "\nlocked"},
+		{name: "with a reason", reason: new("session 1"), wantListed: "\nlocked session 1\n"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			repo := gittest.NewRepo(t)
+			repo.Commit("first")
+
+			path, _ := add(t, repo.Dir, worktree.AddOptions{Name: "topic", Lock: true, Reason: tt.reason})
+
+			if listed := repo.Git("worktree", "list", "--porcelain"); !strings.Contains(listed, tt.wantListed) {
+				t.Errorf("git lists the worktrees as %q, want %q in it", listed, tt.wantListed)
+			}
+			if err := remove(t, repo.Dir, worktree.RemoveOptions{Name: "topic"}); err == nil {
+				t.Error("Remove of the locked worktree succeeded, want git's refusal")
+			}
+			repo.Git("worktree", "unlock", path)
+			if err := remove(t, repo.Dir, worktree.RemoveOptions{Name: "topic"}); err != nil {
+				t.Errorf("Remove after the unlock: %v", err)
+			}
+		})
+	}
+}
+
 // Wherever the command runs, the worktree goes below the main working tree.
 // HEAD and the ignored files are those of the working tree it runs in.
 func TestAddFromALinkedWorktree(t *testing.T) {

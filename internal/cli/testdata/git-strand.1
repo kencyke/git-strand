@@ -61,6 +61,8 @@ dir=$(git strand worktree add fix\-login) && cd "$dir"
 .fi
 .RE
 .PP
+With \-\-lock, git locks the worktree as it makes it, and the worktree is locked while its submodules are checked out. That says that it is in use: "git strand worktree remove" leaves it alone until "git worktree unlock".
+.PP
 If a step after the creation of the worktree fails, the worktree is kept and the message says how to go on.
 .TP
 \fB\-b\fR \fI<new\-branch>\fR
@@ -71,6 +73,12 @@ As \-b, but reset new\-branch if it exists.
 .TP
 \fB\-d\fR, \fB\-\-detach\fR
 Check out <commit\-ish>, or HEAD, without a branch.
+.TP
+\fB\-\-lock\fR
+Keep the worktree locked once it is made.
+.TP
+\fB\-\-reason\fR=\fI<why>\fR
+With \-\-lock, say why the worktree is locked.
 .SS "worktree remove <name>"
 Remove a worktree unless work would be lost with it.
 .PP

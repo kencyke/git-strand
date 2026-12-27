@@ -201,6 +201,18 @@ exec git strand worktree remove deleted
 exec git worktree list
 ! stdout deleted
 
+# A worktree that is locked from the start says that it is in use, as one
+# that "git worktree lock" has locked. It stays until it is unlocked.
+exec git strand worktree add held --lock --reason 'session 1'
+exec git worktree list --porcelain
+stdout '^locked session 1$'
+! exec git strand worktree remove --force held
+stderr 'cannot remove a locked working tree, lock reason: session 1$'
+exists .worktrees/held
+exec git worktree unlock .worktrees/held
+exec git strand worktree remove held
+! exists .worktrees/held
+
 # What git does not take, git refuses: "$base" that a command failed to set
 # does not start a worktree from HEAD.
 ! exec git strand worktree add nowhere ''

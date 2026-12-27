@@ -62,8 +62,13 @@ func report(err error, stderr io.Writer) int {
 			message += fmt.Sprintf("To go on: git -C %s submodule update --init --recursive\n", proc.Quote(incomplete.Path))
 		}
 		// With --force: a submodule that git cloned and could not check out
-		// looks to "remove" like one whose every file was deleted.
-		message += fmt.Sprintf("To start again, first: git strand worktree remove --force %s\n", incomplete.Name)
+		// looks to "remove" like one whose every file was deleted. And
+		// unlocked first: "remove" leaves a locked worktree alone.
+		unlock := ""
+		if incomplete.Locked {
+			unlock = fmt.Sprintf("git worktree unlock %s && ", proc.Quote(incomplete.Path))
+		}
+		message += fmt.Sprintf("To start again, first: %sgit strand worktree remove --force %s\n", unlock, incomplete.Name)
 	}
 	if exists, ok := errors.AsType[*snapshot.ExistsError](err); ok {
 		message += fmt.Sprintf("To take the name again, first: git strand snapshot remove %s\n", exists.Name)

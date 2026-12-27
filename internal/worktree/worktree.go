@@ -49,6 +49,10 @@ type AddOptions struct {
 	NewBranch   *string
 	ResetBranch *string
 	Detach      bool
+	// Lock and Reason are --lock and --reason: git locks the worktree as it
+	// makes it, so that it is locked while Add does the rest.
+	Lock   bool
+	Reason *string
 }
 
 // IncompleteError reports a worktree that Add created and could not finish.
@@ -59,7 +63,10 @@ type IncompleteError struct {
 	// SubmodulesPending is set if what failed is the checkout of the
 	// submodules, which git can continue.
 	SubmodulesPending bool
-	Err               error
+	// Locked is set if the worktree was made with Lock. It is locked still,
+	// and git removes it only once it is unlocked.
+	Locked bool
+	Err    error
 }
 
 func (e *IncompleteError) Error() string {
@@ -117,6 +124,12 @@ func Add(ctx context.Context, g git.Git, o AddOptions, messages io.Writer) (stri
 	if o.Detach {
 		args = append(args, "--detach")
 	}
+	if o.Lock {
+		args = append(args, "--lock")
+	}
+	if o.Reason != nil {
+		args = append(args, "--reason", *o.Reason)
+	}
 	args = append(args, "--", path)
 	if o.CommitIsh != nil {
 		args = append(args, *o.CommitIsh)
@@ -126,7 +139,7 @@ func Add(ctx context.Context, g git.Git, o AddOptions, messages io.Writer) (stri
 		return "", err
 	}
 
-	incomplete := &IncompleteError{Name: o.Name, Path: path}
+	incomplete := &IncompleteError{Name: o.Name, Path: path, Locked: o.Lock}
 	if err := files.copyTo(path, messages); err != nil {
 		incomplete.Err = err
 		return "", incomplete
