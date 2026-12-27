@@ -26,7 +26,7 @@ The commands are for people and agents that know git. Each does one thing, and l
 | Command | Does |
 |---|---|
 | `make build` | builds `build/bin/git-strand` |
-| `make check` | lint, tests with the race detector, govulncheck |
+| `make check` | lint of the code and of the workflows, tests with the race detector, govulncheck |
 | `make fmt` | formats the code |
 | `make snapshot` | builds the release archives into `dist/` without publishing |
 | `make snapshot-test` | installs from `dist/` with `scripts/install.sh` and checks the result |

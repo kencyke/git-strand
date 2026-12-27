@@ -64,6 +64,7 @@ jobs:
           cache-dependency-path: |
             go.mod
             .golangci.yml
+            Makefile
       - uses: golangci/golangci-lint-action@7ea8a6a1a5d2fe712d3dd4b2c555144a110eb5b6 # v10.0.0
         with:
           # Keep in step with golangciLintVersion in .devcontainer/devcontainer.json.
@@ -74,6 +75,8 @@ jobs:
         run: |
           shellcheck scripts/*.sh
           shellcheck --shell=bash internal/completion/git-strand.bash
+      # actionlint at the version the Makefile names, the one "make check" runs.
+      - run: make actionlint
 
   vuln:
     runs-on: ubuntu-latest

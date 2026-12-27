@@ -1,6 +1,7 @@
 # golangci-lint comes from the devcontainer; its version is set in
 # .devcontainer/devcontainer.json and, for CI, in .github/workflows/ci.yml.
 GOVULNCHECK_VERSION := v1.11.0
+ACTIONLINT_VERSION := v1.7.12
 # Keep in step with the goreleaser version in .github/workflows/ci.yml.
 GORELEASER_VERSION := v2.20.7
 # The default builds goreleaser from source, which Go checks against the public
@@ -13,7 +14,7 @@ GORELEASER ?= go run github.com/goreleaser/goreleaser/v2@$(GORELEASER_VERSION)
 VERSION ?=
 LDFLAGS := $(if $(VERSION),-ldflags "-X github.com/kencyke/git-strand/internal/buildinfo.version=$(VERSION)")
 
-.PHONY: build test lint fmt vuln check assets snapshot snapshot-test release clean
+.PHONY: build test lint actionlint fmt vuln check assets snapshot snapshot-test release clean
 
 build:
 	go build $(LDFLAGS) -o build/bin/git-strand .
@@ -21,9 +22,16 @@ build:
 test:
 	go test -race ./...
 
-lint:
+lint: actionlint
 	golangci-lint run
 	go mod tidy -diff
+
+# Checks the workflows: their syntax, and that what an expression names is
+# there, as the output of a job that another one reads. The release workflow
+# runs only when a tag is pushed, which is late to find a mistake in it.
+# Where shellcheck is installed, as in CI, it also checks their scripts.
+actionlint:
+	go run github.com/rhysd/actionlint/cmd/actionlint@$(ACTIONLINT_VERSION)
 
 fmt:
 	golangci-lint fmt
