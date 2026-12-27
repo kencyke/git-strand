@@ -177,6 +177,120 @@ func TestAddLeavesAFileOfTheCheckoutAlone(t *testing.T) {
 	}
 }
 
+// The commit that is checked out can lack the .gitignore of the working tree
+// the command runs in. A copy would be untracked there, for "git add --all"
+// to commit.
+func TestAddLeavesOutAFileThatTheWorktreeDoesNotIgnore(t *testing.T) {
+	repo := gittest.NewRepo(t)
+	repo.WriteFile(".worktreeinclude", ".env\nlocal/\n")
+	repo.Commit("first")
+	repo.Git("branch", "ignores-less")
+	repo.WriteFile(".gitignore", ".env\nlocal/\n")
+	repo.Commit("ignore the files")
+	repo.Git("switch", "--quiet", "ignores-less")
+	repo.WriteFile(".gitignore", "local/\n")
+	repo.Commit("ignore one of them")
+	repo.Git("switch", "--quiet", "main")
+	repo.WriteFile(".env", "SECRET=1")
+	repo.WriteFile("local/settings.json", "{}")
+
+	path, messages := add(t, repo.Dir, worktree.AddOptions{Name: "topic", CommitIsh: new("ignores-less")})
+
+	if got, want := filesIn(t, path), []string{".gitignore", ".worktreeinclude", "local/settings.json"}; !slices.Equal(got, want) {
+		t.Errorf("files of the worktree = %q, want %q", got, want)
+	}
+	for _, want := range []string{"warning: not copying .env: git does not ignore it in the worktree\n", "Copied 1 ignored file that"} {
+		if !strings.Contains(messages, want) {
+			t.Errorf("messages = %q, want them to contain %q", messages, want)
+		}
+	}
+	if status := run(t, path, "status", "--porcelain"); status != "" {
+		t.Errorf("status of the worktree = %q, want it clean", status)
+	}
+}
+
+// A tool that makes a directory can have git ignore it with a .gitignore
+// inside, as "python -m venv" does. The copy of that file is what has git
+// ignore the other copies.
+func TestAddCopiesWhatAGitignoreAmongTheCopiesHides(t *testing.T) {
+	repo := gittest.NewRepo(t)
+	repo.WriteFile(".worktreeinclude", ".venv/\n")
+	repo.Commit("first")
+	repo.WriteFile(".venv/.gitignore", "*\n")
+	repo.WriteFile(".venv/bin/python", "#!")
+
+	path, messages := add(t, repo.Dir, worktree.AddOptions{Name: "topic"})
+
+	if got, want := filesIn(t, path), []string{".venv/.gitignore", ".venv/bin/python", ".worktreeinclude"}; !slices.Equal(got, want) {
+		t.Errorf("files of the worktree = %q, want %q", got, want)
+	}
+	if !strings.Contains(messages, "Copied 2 ignored files that") {
+		t.Errorf("messages = %q, want the number of files copied", messages)
+	}
+	if status := run(t, path, "status", "--porcelain"); status != "" {
+		t.Errorf("status of the worktree = %q, want it clean", status)
+	}
+}
+
+// A .gitignore among the copies can also have git show a file that the commit
+// of the worktree hides.
+func TestAddLeavesOutAFileThatAGitignoreAmongTheCopiesShows(t *testing.T) {
+	repo := gittest.NewRepo(t)
+	repo.WriteFile(".gitignore", "/conf/\n")
+	repo.WriteFile(".worktreeinclude", "conf/\n")
+	repo.Commit("first")
+	repo.Git("switch", "--quiet", "-c", "ignores-the-files")
+	repo.WriteFile(".gitignore", "conf/*\n")
+	repo.Commit("ignore the files of conf, each by itself")
+	repo.Git("switch", "--quiet", "main")
+	repo.WriteFile("conf/.gitignore", "!secret\n")
+	repo.WriteFile("conf/secret", "content")
+	repo.WriteFile("conf/other", "content")
+
+	path, messages := add(t, repo.Dir, worktree.AddOptions{Name: "topic", CommitIsh: new("ignores-the-files")})
+
+	if got, want := filesIn(t, path), []string{".gitignore", ".worktreeinclude", "conf/.gitignore", "conf/other"}; !slices.Equal(got, want) {
+		t.Errorf("files of the worktree = %q, want %q", got, want)
+	}
+	for _, want := range []string{"warning: not copying conf/secret: git does not ignore it in the worktree\n", "Copied 2 ignored files that"} {
+		if !strings.Contains(messages, want) {
+			t.Errorf("messages = %q, want them to contain %q", messages, want)
+		}
+	}
+	if status := run(t, path, "status", "--porcelain"); status != "" {
+		t.Errorf("status of the worktree = %q, want it clean", status)
+	}
+}
+
+// What a .gitignore among the copies hides is not hidden any more once that
+// file is left out itself.
+func TestAddLeavesOutWhatAGitignoreThatIsLeftOutHides(t *testing.T) {
+	repo := gittest.NewRepo(t)
+	repo.WriteFile(".worktreeinclude", "local/\n")
+	repo.Commit("first")
+	repo.Git("branch", "ignores-nothing")
+	repo.WriteFile(".gitignore", "/local/\n")
+	repo.Commit("ignore the directory")
+	repo.WriteFile("local/.gitignore", "*.key\n")
+	repo.WriteFile("local/deep/id.key", "content")
+
+	path, messages := add(t, repo.Dir, worktree.AddOptions{Name: "topic", CommitIsh: new("ignores-nothing")})
+
+	// Nor are the directories left that were made for the copies.
+	if entries, err := os.ReadDir(path); err != nil || len(entries) != 2 {
+		t.Errorf("the worktree has %v, error = %v; want .git and .worktreeinclude alone", entries, err)
+	}
+	for _, want := range []string{
+		"warning: not copying local/.gitignore: git does not ignore it in the worktree\n",
+		"warning: not copying local/deep/id.key: git does not ignore it in the worktree\n",
+		"Copied 0 ignored files",
+	} {
+		if !strings.Contains(messages, want) {
+			t.Errorf("messages = %q, want them to contain %q", messages, want)
+		}
+	}
+}
+
 // A copy must not go through a symbolic link that the checked-out commit
 // tracks: not out of the worktree, and not to another directory of it, where
 // git does not ignore the file.

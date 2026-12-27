@@ -54,7 +54,7 @@ git clones each submodule from its remote. A commit that it does not get from th
 
 The files copied are those that match a pattern in the .worktreeinclude file at the top of that working tree and that git ignores. The file has the syntax of .gitignore and git does the matching, so a tracked file is never copied. Without a .worktreeinclude nothing is copied.
 
-A file is left out, with a warning, if the new worktree has taken its place: by a file of that name, or by a file, a symbolic link or a submodule where a directory of it would be.
+A file is left out, with a warning, if git does not ignore it in the new worktree as well: the commit that is checked out there can have another .gitignore, and "git add --all" would then commit the copy. What a .gitignore among the copies says counts as well. So is a file whose place the new worktree has taken: by a file of that name, or by a file, a symbolic link or a submodule where a directory of it would be.
 
 The path of the new worktree is printed on standard output and everything else on standard error. Nothing is printed on standard output if the command fails, and a shell takes cd "" for a success that stays where it is, so go there only after a success:
 

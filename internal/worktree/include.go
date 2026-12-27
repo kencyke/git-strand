@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/kencyke/git-strand/internal/git"
@@ -57,12 +58,22 @@ func selectIgnored(ctx context.Context, g git.Git, source string) (ignoredFiles,
 		return files, err
 	}
 	// Of those, the ones that git ignores.
-	input := strings.NewReader(strings.Join(matched, "\x00") + "\x00")
-	files.paths, err = top.WithStdin(input).OutputZ(ctx, "check-ignore", "--stdin", "-z")
-	if git.ExitedWith(err, 1) {
-		return files, nil // git ignores none of them
-	}
+	files.paths, err = ignoredOf(ctx, top, matched)
 	return files, err
+}
+
+// ignoredOf returns those of paths that git ignores in the working tree that
+// top runs at the top of. A file that is tracked there is not one of them.
+func ignoredOf(ctx context.Context, top git.Git, paths []string) ([]string, error) {
+	if len(paths) == 0 {
+		return nil, nil
+	}
+	input := strings.NewReader(strings.Join(paths, "\x00") + "\x00")
+	ignored, err := top.WithStdin(input).OutputZ(ctx, "check-ignore", "--stdin", "-z")
+	if git.ExitedWith(err, 1) {
+		return nil, nil // git ignores none of them
+	}
+	return ignored, err
 }
 
 // copyTo copies the files into the new worktree at dest, which created runs
@@ -85,25 +96,19 @@ func (f ignoredFiles) copyTo(ctx context.Context, created git.Git, dest string, 
 			return err
 		}
 		defer to.Close() //nolint:errcheck // a directory handle; the files are closed where they are written
-		submodules, err := submodulePaths(ctx, created)
+		leftOut, err := f.copyAll(ctx, created, from, to)
 		if err != nil {
 			return err
 		}
 		for _, path := range f.paths {
-			why, err := obstacle(from, to, submodules, path)
-			if err == nil && why == "" {
-				err = copyFile(from, to, filepath.FromSlash(path))
-			}
-			if err != nil {
-				return fmt.Errorf("copying %s: %w", path, err)
-			}
-			if why != "" {
-				if _, err := fmt.Fprintf(messages, "warning: not copying %s: %s\n", path, why); err != nil {
-					return err
-				}
+			why, ok := leftOut[path]
+			if !ok {
+				copied++
 				continue
 			}
-			copied++
+			if _, err := fmt.Fprintf(messages, "warning: not copying %s: %s\n", path, why); err != nil {
+				return err
+			}
 		}
 	}
 	noun := "files"
@@ -112,6 +117,104 @@ func (f ignoredFiles) copyTo(ctx context.Context, created git.Git, dest string, 
 	}
 	_, err := fmt.Fprintf(messages, "Copied %d ignored %s that %s names.\n", copied, noun, includeFile)
 	return err
+}
+
+// notIgnored is why a file is left out that the new worktree would show as
+// untracked.
+const notIgnored = "git does not ignore it in the worktree"
+
+// copyAll copies the files to the new worktree, which created runs in, and
+// returns those that it left out, each with the reason.
+//
+// The worktree is at another commit than the working tree that the files are
+// from. That commit can track something where a file would go. And it can
+// lack the .gitignore that hides the file: the copy would be untracked there,
+// and "git add --all" would commit a secret. So a file is copied only to
+// where git ignores it.
+func (f ignoredFiles) copyAll(ctx context.Context, created git.Git, from, to *os.Root) (map[string]string, error) {
+	submodules, err := submodulePaths(ctx, created)
+	if err != nil {
+		return nil, err
+	}
+	leftOut := make(map[string]string)
+	var rules, others []string
+	for _, path := range f.paths {
+		why, err := obstacle(from, to, submodules, path)
+		switch {
+		case err != nil:
+			return nil, fmt.Errorf("copying %s: %w", path, err)
+		case why != "":
+			leftOut[path] = why
+		// A file system that folds case hands git the file under any spelling.
+		case strings.EqualFold(filepath.Base(path), ".gitignore"):
+			rules = append(rules, path)
+		default:
+			others = append(others, path)
+		}
+	}
+	// What git ignores is also up to the .gitignore files among the copies,
+	// as the one that a tool puts into the directory it makes, so they go
+	// first. One that git does not ignore goes again, and git is asked once
+	// more, as the answers were given with it.
+	for _, path := range rules {
+		if err := copyFile(from, to, filepath.FromSlash(path)); err != nil {
+			return nil, fmt.Errorf("copying %s: %w", path, err)
+		}
+	}
+	for {
+		// git is asked only about the paths that nothing is in the way of:
+		// it answers for none if one of them is behind a symbolic link or in
+		// a submodule.
+		ignored, err := ignoredOf(ctx, created, slices.Concat(rules, others))
+		if err != nil {
+			return nil, err
+		}
+		isIgnored := make(map[string]bool, len(ignored))
+		for _, path := range ignored {
+			isIgnored[path] = true
+		}
+		kept := make([]string, 0, len(rules))
+		for _, path := range rules {
+			if isIgnored[path] {
+				kept = append(kept, path)
+				continue
+			}
+			if err := removeCopy(to, filepath.FromSlash(path)); err != nil {
+				return nil, err
+			}
+			leftOut[path] = notIgnored
+		}
+		if len(kept) < len(rules) {
+			rules = kept
+			continue
+		}
+		for _, path := range others {
+			if !isIgnored[path] {
+				leftOut[path] = notIgnored
+				continue
+			}
+			if err := copyFile(from, to, filepath.FromSlash(path)); err != nil {
+				return nil, fmt.Errorf("copying %s: %w", path, err)
+			}
+		}
+		return leftOut, nil
+	}
+}
+
+// removeCopy removes the copy at name from the worktree, and the directories
+// that were made for it alone.
+func removeCopy(to *os.Root, name string) error {
+	if err := to.Remove(name); err != nil {
+		return err
+	}
+	// Only a directory with nothing in it goes. The checkout makes none but
+	// that of a submodule, which no copy is in.
+	for dir := filepath.Dir(name); dir != "."; dir = filepath.Dir(dir) {
+		if to.Remove(dir) != nil {
+			break
+		}
+	}
+	return nil
 }
 
 // submodulePaths returns the paths, with slashes, that the index of the

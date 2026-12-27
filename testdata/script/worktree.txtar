@@ -213,6 +213,21 @@ exec git worktree unlock .worktrees/held
 exec git strand worktree remove held
 ! exists .worktrees/held
 
+# The branch of a worktree can lack the .gitignore that hides a file. A copy
+# would be untracked there, for "git add --all" to commit, so there is none.
+exec git switch --quiet -c ignores-less
+exec git rm --quiet .gitignore
+exec git commit --quiet -m 'ignore nothing'
+exec git switch --quiet main
+exec git strand worktree add ignores-less
+stderr '^warning: not copying \.env: git does not ignore it in the worktree$'
+stderr '^Copied 0 ignored files that \.worktreeinclude names\.$'
+! exists .worktrees/ignores-less/.env
+exec git -C .worktrees/ignores-less status --porcelain
+! stdout .
+exec git strand worktree remove ignores-less
+! exists .worktrees/ignores-less
+
 # What git does not take, git refuses: "$base" that a command failed to set
 # does not start a worktree from HEAD.
 ! exec git strand worktree add nowhere ''

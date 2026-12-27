@@ -29,7 +29,7 @@ A new worktree has none of the files that git ignores, such as `.env`. `git stra
 config/secrets.json
 ```
 
-A file is copied only if git ignores it, so `.worktreeinclude` can be committed. Other tools that create worktrees read the same file.
+A file is copied only if git ignores it, in this working tree and in the new worktree, so `.worktreeinclude` can be committed. Other tools that create worktrees read the same file.
 
 ## A look at a commit, without a branch
 
