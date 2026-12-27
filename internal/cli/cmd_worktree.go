@@ -112,7 +112,7 @@ func worktreeRemoveCommand() *cli.Command {
 git removes a worktree that has submodules only with --force, which also turns off its check for changes. And each submodule of a worktree has a repository of its own, which is removed with the worktree. So this command looks first, and removes the worktree only if it finds none of these:
 
     changes and untracked files, in the worktree and in its submodules
-    commits of the worktree that no ref reaches, as those made on a detached HEAD
+    commits that the HEAD of the worktree reaches and no ref does, as those made on a detached HEAD
     commits of a submodule that only the worktree has, and the entries of its stash
 
 Otherwise it lists what it found, removes nothing and exits with status 3. A long list is cut short, with the number of paths or commits that are left out. With --force it does not look, and removes the worktree at once.
@@ -121,7 +121,7 @@ The commits of a submodule are those that its HEAD, an entry of its stash or a r
 
     git -C <submodule> fetch <worktree>/<submodule> <commit>:refs/heads/<branch>
 
-Everything else goes with the worktree without a word: ignored files, what only a reflog or a tag of a submodule has, and what "git status" does not show, such as changes to a file that is marked skip-worktree. So does what git still has of a worktree whose directory is gone.
+Everything else goes with the worktree without a word: ignored files, commits that only the reflog of its HEAD or a ref of its own has, as one of refs/bisect, what only a reflog or a tag of a submodule has, and what "git status" does not show, such as changes to a file that is marked skip-worktree. So does what git still has of a worktree whose directory is gone.
 
 "git worktree lock" says that a worktree is in use: a locked one is left alone, with --force too, until "git worktree unlock".`,
 		Flags: []cli.Flag{
