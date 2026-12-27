@@ -42,7 +42,8 @@ That is for a commit you trust. `add` fetches the submodules from the URLs that 
 ```sh
 git fetch origin pull/123/head:pr-123           # a branch, so that a ref reaches the commits
 git worktree add .worktrees/pr-123 pr-123       # in the main working tree
-git strand worktree remove pr-123               # the branch stays, until git branch -D pr-123
+git strand worktree remove pr-123               # the branch stays
+git branch -D pr-123                            # or "git strand worktree add pr-123" takes it, as one you trust
 ```
 
 Without the branch, no ref reaches the commit of the worktree, and `remove` lists it as work that would be lost.
