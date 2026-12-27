@@ -242,6 +242,34 @@ func TestAddDoesNotWriteThroughASymlinkOfTheWorktree(t *testing.T) {
 	}
 }
 
+// git clones a submodule only into an empty directory.
+func TestAddLeavesOutAFileWhereTheWorktreeHasASubmodule(t *testing.T) {
+	repo := gittest.NewRepo(t)
+	sub := gittest.InitRepo(t)
+	sub.WriteFile("sub.txt", "sub")
+	sub.Commit("sub")
+	repo.WriteFile(".gitignore", "/cache/\n")
+	repo.WriteFile(".worktreeinclude", "cache/\n")
+	repo.Commit("first")
+	repo.Git("switch", "--quiet", "-c", "has-submodule")
+	repo.Git("submodule", "--quiet", "add", "--force", "--", sub.Dir, "cache")
+	repo.Commit("a submodule where main has ignored files")
+	repo.Git("switch", "--quiet", "main")
+	if err := os.RemoveAll(filepath.Join(repo.Dir, "cache")); err != nil {
+		t.Fatal(err)
+	}
+	repo.WriteFile("cache/token", "content")
+
+	path, messages := add(t, repo.Dir, worktree.AddOptions{Name: "topic", CommitIsh: new("has-submodule")})
+
+	if want := "warning: not copying cache/token: the worktree has a submodule there\n"; !strings.Contains(messages, want) {
+		t.Errorf("messages = %q, want them to contain %q", messages, want)
+	}
+	if got, want := filesIn(t, filepath.Join(path, "cache")), []string{"sub.txt"}; !slices.Equal(got, want) {
+		t.Errorf("files of the submodule = %q, want %q", got, want)
+	}
+}
+
 func TestAddChecksOutSubmodulesRecursively(t *testing.T) {
 	repo := gittest.NewRepo(t)
 	leaf := gittest.InitRepo(t)

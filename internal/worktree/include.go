@@ -65,9 +65,9 @@ func selectIgnored(ctx context.Context, g git.Git, source string) (ignoredFiles,
 	return files, err
 }
 
-// copyTo copies the files into the new worktree at dest and tells messages
-// how many, and which ones it left out.
-func (f ignoredFiles) copyTo(dest string, messages io.Writer) error {
+// copyTo copies the files into the new worktree at dest, which created runs
+// in, and tells messages how many, and which ones it left out.
+func (f ignoredFiles) copyTo(ctx context.Context, created git.Git, dest string, messages io.Writer) error {
 	if !f.listed {
 		return nil
 	}
@@ -85,8 +85,12 @@ func (f ignoredFiles) copyTo(dest string, messages io.Writer) error {
 			return err
 		}
 		defer to.Close() //nolint:errcheck // a directory handle; the files are closed where they are written
+		submodules, err := submodulePaths(ctx, created)
+		if err != nil {
+			return err
+		}
 		for _, path := range f.paths {
-			why, err := obstacle(from, to, path)
+			why, err := obstacle(from, to, submodules, path)
 			if err == nil && why == "" {
 				err = copyFile(from, to, filepath.FromSlash(path))
 			}
@@ -110,10 +114,29 @@ func (f ignoredFiles) copyTo(dest string, messages io.Writer) error {
 	return err
 }
 
+// submodulePaths returns the paths, with slashes, that the index of the
+// working tree that top runs in has a submodule at, checked out or not.
+func submodulePaths(ctx context.Context, top git.Git) ([]string, error) {
+	entries, err := top.OutputZ(ctx, "ls-files", "--stage", "-z")
+	if err != nil {
+		return nil, err
+	}
+	var paths []string
+	for _, entry := range entries {
+		// "<mode> <object> <stage>\t<path>"
+		meta, path, _ := strings.Cut(entry, "\t")
+		if strings.HasPrefix(meta, git.GitlinkMode+" ") {
+			paths = append(paths, path)
+		}
+	}
+	return paths, nil
+}
+
 // obstacle returns why the file at path, with slashes, cannot go to the same
 // path in the worktree: what the file is, or what the worktree has there. It
-// is empty if nothing is in the way.
-func obstacle(from, to *os.Root, path string) (string, error) {
+// is empty if nothing is in the way. submodules are the paths that the
+// worktree has a submodule at.
+func obstacle(from, to *os.Root, submodules []string, path string) (string, error) {
 	name := filepath.FromSlash(path)
 	info, err := from.Lstat(name)
 	if err != nil {
@@ -122,6 +145,13 @@ func obstacle(from, to *os.Root, path string) (string, error) {
 	// git lists a repository inside the working tree as one directory.
 	if !info.Mode().IsRegular() && info.Mode()&fs.ModeSymlink == 0 {
 		return "it is not a file or a symbolic link", nil
+	}
+	// The directory of a submodule is empty until git clones the submodule,
+	// which it does not do into a directory that has a file.
+	for _, submodule := range submodules {
+		if path == submodule || strings.HasPrefix(path, submodule+"/") {
+			return "the worktree has a submodule there", nil
+		}
 	}
 	// From the top down, so that each directory is looked at where it is and
 	// not where a symbolic link above it leads: a file written through a link

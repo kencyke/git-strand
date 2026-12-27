@@ -140,15 +140,15 @@ func Add(ctx context.Context, g git.Git, o AddOptions, messages io.Writer) (stri
 	}
 
 	incomplete := &IncompleteError{Name: o.Name, Path: path, Locked: o.Lock}
-	if err := files.copyTo(path, messages); err != nil {
+	created, err := g.InOtherRepo(ctx, path)
+	if err == nil {
+		err = files.copyTo(ctx, created, path, messages)
+	}
+	if err != nil {
 		incomplete.Err = err
 		return "", incomplete
 	}
-	created, err := g.InOtherRepo(ctx, path)
-	var others []workingTree
-	if err == nil {
-		others, err = workingTreesAt(ctx, created, source, l.main.path)
-	}
+	others, err := workingTreesAt(ctx, created, source, l.main.path)
 	if err == nil {
 		err = checkOutSubmodules(ctx, created, path, others, messages)
 	}
