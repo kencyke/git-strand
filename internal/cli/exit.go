@@ -22,6 +22,9 @@ const (
 	// exitUnsaved: "worktree remove" found work that would be lost with the
 	// worktree, and removed nothing.
 	exitUnsaved = 3
+	// exitIncomplete: "worktree add" created the worktree and could not finish
+	// it. The worktree is there, unlike after any other failure.
+	exitIncomplete = 4
 	// exitInterrupted: ended by Ctrl-C or SIGTERM; 128 + SIGINT, as shells report it.
 	exitInterrupted = 130
 )
@@ -61,6 +64,7 @@ func report(err error, stderr io.Writer) int {
 		if incomplete.SubmodulesPending {
 			message += fmt.Sprintf("To go on: git -C %s submodule update --init --recursive\n", proc.Quote(incomplete.Path))
 		}
+		code = exitIncomplete
 		// With --force: a submodule that git cloned and could not check out
 		// looks to "remove" like one whose every file was deleted. And
 		// unlocked first: "remove" leaves a locked worktree alone.
@@ -74,8 +78,12 @@ func report(err error, stderr io.Writer) int {
 		message += fmt.Sprintf("To take the name again, first: git strand snapshot remove %s\n", exists.Name)
 	}
 	// The only exit code urfave/cli picks itself is 3, for "help <unknown topic>".
-	if coder, ok := errors.AsType[cli.ExitCoder](err); ok && coder.ExitCode() == libraryUnknownHelpTopic {
-		code = exitUsage
+	// A program that was run has an exit code as well, which says nothing of
+	// the command line: a hook of git can exit with 3.
+	if _, ran := errors.AsType[*proc.Error](err); !ran {
+		if coder, ok := errors.AsType[cli.ExitCoder](err); ok && coder.ExitCode() == libraryUnknownHelpTopic {
+			code = exitUsage
+		}
 	}
 	// A failed write to stderr has nowhere left to be reported.
 	_, _ = io.WriteString(stderr, message)

@@ -1240,6 +1240,99 @@ func TestAddKeepsAWorktreeWhoseSubmodulesItCouldNotCheckOut(t *testing.T) {
 	}
 }
 
+// failingHook makes the post-checkout hook of repo fail.
+func failingHook(t *testing.T, repo gittest.Repo) {
+	t.Helper()
+	hooks := filepath.Join(repo.Dir, ".git", "hooks")
+	if err := os.MkdirAll(hooks, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(hooks, "post-checkout"), []byte("#!/bin/sh\nexit 1\n"), 0o700); err != nil { //nolint:gosec // G306: a hook is a program
+		t.Fatal(err)
+	}
+}
+
+// git fails if the post-checkout hook does, and has made the worktree by
+// then. A caller is told that it is there, and git ignores it as any other.
+func TestAddKeepsAWorktreeWhosePostCheckoutHookFails(t *testing.T) {
+	repo := gittest.NewRepo(t)
+	repo.WriteFile(".gitignore", ".env\n")
+	repo.WriteFile(".worktreeinclude", ".env\n")
+	repo.Commit("first")
+	repo.WriteFile(".env", "SECRET=1")
+	failingHook(t, repo)
+
+	var messages bytes.Buffer
+	_, err := worktree.Add(t.Context(), gitIn(repo.Dir), worktree.AddOptions{Name: "topic", Lock: true}, &messages)
+
+	incomplete, ok := errors.AsType[*worktree.IncompleteError](err)
+	if !ok {
+		t.Fatalf("error = %v, want an IncompleteError", err)
+	}
+	path := filepath.Join(repo.Dir, ".worktrees", "topic")
+	if incomplete.Path != path || incomplete.Name != "topic" || incomplete.SubmodulesPending || !incomplete.Locked {
+		t.Errorf("error = %+v, want it to name the worktree, which is locked, and no pending submodules", incomplete)
+	}
+	if listed := repo.Git("worktree", "list", "--porcelain"); !strings.Contains(listed, "worktree "+path+"\n") || !strings.Contains(listed, "\nlocked") {
+		t.Errorf("git lists %q, want the worktree %q, locked", listed, path)
+	}
+	if got := readFile(t, filepath.Join(repo.Dir, ".git", "info", "exclude")); !strings.HasSuffix(got, "\n/.worktrees/\n") {
+		t.Errorf("info/exclude = %q, want /.worktrees/ at its end", got)
+	}
+	if status := repo.Git("status", "--porcelain"); status != "" {
+		t.Errorf("status of the main working tree = %q, want the worktrees ignored", status)
+	}
+	if got, err := worktree.Path(t.Context(), gitIn(repo.Dir), "topic"); err != nil || got != path {
+		t.Errorf("Path = %q, %v; want %q", got, err, path)
+	}
+
+	// git refuses a name that it lists already, and makes nothing: the
+	// worktree on the list is not one that this command made.
+	if err := os.RemoveAll(path); err != nil {
+		t.Fatal(err)
+	}
+	_, err = worktree.Add(t.Context(), gitIn(repo.Dir), worktree.AddOptions{Name: "topic"}, &messages)
+	if _, ok := errors.AsType[*worktree.IncompleteError](err); err == nil || ok {
+		t.Errorf("error for a worktree that git lists already = %v, want one that is no IncompleteError", err)
+	}
+}
+
+// Choosing the files to copy can take long. A worktree of the same name that
+// another session makes meanwhile is its own: this command made nothing, and
+// does not say how to remove it.
+func TestAddLeavesAWorktreeThatAnotherCommandMadeMeanwhile(t *testing.T) {
+	repo := gittest.NewRepo(t)
+	repo.WriteFile(".gitignore", ".env\n")
+	repo.WriteFile(".worktreeinclude", ".env\n")
+	repo.Commit("first")
+	path := filepath.Join(repo.Dir, ".worktrees", "same")
+	// The other command runs as git is asked for the ignored files, once.
+	real := filepath.Join(repo.Git("--exec-path"), "git")
+	bin, marker := t.TempDir(), filepath.Join(t.TempDir(), "done")
+	wrapper := "#!/bin/sh\n" +
+		"if [ \"$1\" = status ] && [ ! -e '" + marker + "' ]; then\n" +
+		"  : >'" + marker + "'\n" +
+		"  '" + real + "' worktree add --quiet '" + path + "' >/dev/null 2>&1\n" +
+		"fi\n" +
+		"exec '" + real + "' \"$@\"\n"
+	if err := os.WriteFile(filepath.Join(bin, "git"), []byte(wrapper), 0o700); err != nil { //nolint:gosec // G306: a program
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	_, err := worktree.Add(t.Context(), gitIn(repo.Dir), worktree.AddOptions{Name: "same"}, io.Discard)
+
+	if _, statErr := os.Stat(marker); statErr != nil {
+		t.Fatalf("the other command did not run: %v", statErr)
+	}
+	if _, ok := errors.AsType[*worktree.IncompleteError](err); err == nil || ok {
+		t.Errorf("error = %v, want one that is no IncompleteError: the worktree is not of this command", err)
+	}
+	if listed := repo.Git("worktree", "list", "--porcelain"); !strings.Contains(listed, "worktree "+path+"\n") {
+		t.Errorf("git lists %q, want the worktree of the other command, %q", listed, path)
+	}
+}
+
 // refsOfSubmodule returns the refs of the submodule at dir.
 func refsOfSubmodule(t *testing.T, dir string) string {
 	t.Helper()

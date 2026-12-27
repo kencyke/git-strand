@@ -217,8 +217,8 @@ func TestWorktreeAddSaysHowToGoOnAfterAFailure(t *testing.T) {
 	stdout, stderr, code := run(t, "worktree", "add", "topic")
 
 	path := filepath.Join(repo.Dir, ".worktrees", "topic")
-	if code != exitFailure || stdout != "" {
-		t.Errorf("exit code = %d, stdout = %q, want a failure that prints no path", code, stdout)
+	if code != exitIncomplete || stdout != "" {
+		t.Errorf("exit code = %d, stdout = %q, want exit code %d and no path", code, stdout, exitIncomplete)
 	}
 	for _, want := range []string{
 		"git-strand: the worktree " + path + " is incomplete: `git submodule update --init --recursive` in " + path + " exited with ",
@@ -227,6 +227,75 @@ func TestWorktreeAddSaysHowToGoOnAfterAFailure(t *testing.T) {
 	} {
 		if !strings.Contains(stderr, want) {
 			t.Errorf("stderr = %q, want it to contain %q", stderr, want)
+		}
+	}
+}
+
+// git makes the worktree and fails, if its post-checkout hook does. The exit
+// status says that the worktree is there: "path" would print it as any other.
+//
+// The exit status of the hook is not that of the command: 3 is also what the
+// library has for a help topic that it does not know, a mistake in the
+// command line.
+func TestWorktreeAddExitsWith4IfGitFailsAndKeepsTheWorktree(t *testing.T) {
+	for _, status := range []string{"1", "3"} {
+		t.Run("hook exits with "+status, func(t *testing.T) {
+			testWorktreeAddWithFailingHook(t, status)
+		})
+	}
+}
+
+func testWorktreeAddWithFailingHook(t *testing.T, status string) {
+	t.Helper()
+	repo := gittest.NewRepo(t)
+	repo.Commit("first")
+	repo.WriteFile(".git/hooks/post-checkout", "#!/bin/sh\nexit "+status+"\n")
+	if err := os.Chmod(filepath.Join(repo.Dir, ".git", "hooks", "post-checkout"), 0o700); err != nil { //nolint:gosec // G302: a hook is a program
+		t.Fatal(err)
+	}
+	t.Chdir(repo.Dir)
+
+	stdout, stderr, code := run(t, "worktree", "add", "topic")
+
+	path := filepath.Join(repo.Dir, ".worktrees", "topic")
+	if code != exitIncomplete || stdout != "" {
+		t.Errorf("exit code = %d, stdout = %q, want exit code %d and no path", code, stdout, exitIncomplete)
+	}
+	for _, want := range []string{
+		"git-strand: the worktree " + path + " is incomplete: `git worktree add -- " + path + "` exited with ",
+		"\nTo start again, first: git strand worktree remove --force topic\n",
+	} {
+		if !strings.Contains(stderr, want) {
+			t.Errorf("stderr = %q, want it to contain %q", stderr, want)
+		}
+	}
+	if strings.Contains(stderr, "To go on") {
+		t.Errorf("stderr = %q, want no way to go on: git says none for a hook", stderr)
+	}
+	if stdout, _, code := run(t, "worktree", "path", "topic"); code != exitOK || stdout != path+"\n" {
+		t.Errorf("path: exit code = %d, stdout = %q, want the worktree that was kept, %q", code, stdout, path)
+	}
+	if _, stderr, code := run(t, "worktree", "remove", "--force", "topic"); code != exitOK {
+		t.Errorf("remove --force: exit code = %d, stderr = %q", code, stderr)
+	}
+}
+
+// A caller that cleans up after a failure has to know whether there is
+// something of its own to clean up.
+func TestWorktreeAddExitsWith1IfItCreatedNothing(t *testing.T) {
+	repo := gittest.NewRepo(t)
+	repo.Commit("first")
+	t.Chdir(repo.Dir)
+	if _, stderr, code := run(t, "worktree", "add", "topic"); code != exitOK {
+		t.Fatalf("add: exit code = %d, stderr = %q", code, stderr)
+	}
+
+	for _, args := range [][]string{
+		{"worktree", "add", "topic"},                   // the worktree of someone else
+		{"worktree", "add", "other", "no-such-commit"}, // git refuses
+	} {
+		if stdout, stderr, code := run(t, args...); code != exitFailure || stdout != "" {
+			t.Errorf("%v: exit code = %d, stdout = %q, stderr = %q, want exit code %d and no path", args, code, stdout, stderr, exitFailure)
 		}
 	}
 }
@@ -248,8 +317,8 @@ func TestWorktreeAddSaysHowToStartAgainAfterASubmoduleWasCloned(t *testing.T) {
 
 	_, stderr, code := run(t, "worktree", "add", "lost")
 
-	if want := "\nTo start again, first: git strand worktree remove --force lost\n"; code != exitFailure || !strings.Contains(stderr, want) {
-		t.Fatalf("add: exit code = %d, stderr = %q, want a failure that says %q", code, stderr, want)
+	if want := "\nTo start again, first: git strand worktree remove --force lost\n"; code != exitIncomplete || !strings.Contains(stderr, want) {
+		t.Fatalf("add: exit code = %d, stderr = %q, want exit code %d and %q", code, stderr, exitIncomplete, want)
 	}
 	if _, stderr, code := run(t, "worktree", "remove", "lost"); code != exitUnsaved || !strings.Contains(stderr, "  D  vendor/lib/lib.txt\n") {
 		t.Errorf("remove: exit code = %d, stderr = %q, want it to take the clone for deleted files", code, stderr)
@@ -276,8 +345,8 @@ func TestWorktreeAddSaysHowToStartAgainWithALockedWorktree(t *testing.T) {
 
 	path := filepath.Join(repo.Dir, ".worktrees", "lost")
 	want := "\nTo start again, first: git worktree unlock " + path + " && git strand worktree remove --force lost\n"
-	if code != exitFailure || !strings.Contains(stderr, want) {
-		t.Fatalf("add: exit code = %d, stderr = %q, want a failure that says %q", code, stderr, want)
+	if code != exitIncomplete || !strings.Contains(stderr, want) {
+		t.Fatalf("add: exit code = %d, stderr = %q, want exit code %d and %q", code, stderr, exitIncomplete, want)
 	}
 	if _, stderr, code := run(t, "worktree", "remove", "--force", "lost"); code != exitFailure {
 		t.Errorf("remove --force of the locked worktree: exit code = %d, stderr = %q, want git's refusal", code, stderr)

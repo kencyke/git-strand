@@ -133,12 +133,28 @@ func Add(ctx context.Context, g git.Git, o AddOptions, messages io.Writer) (stri
 	if o.CommitIsh != nil {
 		args = append(args, *o.CommitIsh)
 	}
-	// Run where the user is: HEAD and <commit-ish> are theirs to mean.
-	if err := g.StdoutToStderr().Run(ctx, args...); err != nil {
+	// Read again: choosing the files can take long, and a worktree of the name
+	// that another command has made by now is not one that this command made.
+	entries, err := worktreesOf(ctx, g)
+	if err != nil {
 		return "", err
 	}
+	l.linked = entries[1:]
 
 	incomplete := &IncompleteError{Name: o.Name, Path: path, Locked: o.Lock}
+	// Run where the user is: HEAD and <commit-ish> are theirs to mean.
+	if err := g.StdoutToStderr().Run(ctx, args...); err != nil {
+		// git keeps the worktree, locked if it was to be, where what fails is
+		// the post-checkout hook. An interruption can be what ends the hook,
+		// and the worktree is looked for, and ignored, all the same.
+		after := context.WithoutCancel(ctx)
+		if !l.created(after, g, o.Name) {
+			return "", err
+		}
+		incomplete.Err = errors.Join(err, l.ensureIgnored(after, g, o.Name, messages))
+		return "", incomplete
+	}
+
 	// Asked now that the worktree is there: of a path that does not exist, git
 	// cannot tell whether a pattern for directories alone matches it.
 	err = l.ensureIgnored(ctx, g, o.Name, messages)
@@ -222,6 +238,21 @@ func (l layout) named(name string) (entry, error) {
 		return entry{}, fmt.Errorf("there is no worktree '%s': git lists none at %s", name, path)
 	}
 	return l.linked[i], nil
+}
+
+// created reports whether git lists a worktree called name that is not among
+// the linked ones of l.
+func (l layout) created(ctx context.Context, g git.Git, name string) bool {
+	if _, err := l.named(name); err == nil {
+		return false
+	}
+	entries, err := worktreesOf(ctx, g)
+	if err != nil {
+		return false
+	}
+	l.linked = entries[1:]
+	_, err = l.named(name)
+	return err == nil
 }
 
 // worktreesOf lists the worktrees of the repository that g runs in. The first

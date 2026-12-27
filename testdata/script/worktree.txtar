@@ -89,6 +89,18 @@ exec git strand worktree remove tagged
 ! stderr .
 ! exists .worktrees/tagged
 
+# A worktree that cannot be finished, as while a submodule cannot be cloned,
+# is kept. Exit status 4 says so: after status 1, the command made nothing.
+exec sh -c 'git strand worktree add unfinished; test $? -eq 4'
+! stdout .
+stderr '^To go on: git -C .*/app/\.worktrees/unfinished submodule update --init --recursive$'
+exists .worktrees/unfinished
+exec sh -c 'git strand worktree add unfinished; test $? -eq 1'
+! stdout .
+stderr '/app/\.worktrees/unfinished already exists$'
+exec git strand worktree remove --force unfinished
+! exists .worktrees/unfinished
+
 # The repository of a submodule goes with its worktree. Commits that it alone
 # has keep the worktree, until they have a branch in the submodule of the main
 # working tree. That can go on from them, all while the remote is out of reach.
