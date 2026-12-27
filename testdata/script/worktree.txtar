@@ -193,6 +193,19 @@ exec git strand worktree remove first
 exec git -C vendor/lib log -1 --format=%s first-work
 stdout '^first work$'
 
+# A submodule of a worktree can have worktrees of its own, which lose their
+# repository with it. They are removed first, where they were made.
+exec git strand worktree add outer
+cd .worktrees/outer/vendor/lib
+exec git strand worktree add inner
+cd $WORK/app
+exec sh -c 'git strand worktree remove outer; test $? -eq 3'
+stderr '^  worktree .*/app/\.worktrees/outer/vendor/lib/\.worktrees/inner of vendor/lib, whose repository goes with this worktree$'
+exists .worktrees/outer/vendor/lib/.worktrees/inner
+exec git -C .worktrees/outer/vendor/lib strand worktree remove inner
+exec git strand worktree remove outer
+! exists .worktrees/outer
+
 # A worktree whose directory was deleted by hand goes as with git.
 exec git strand worktree add deleted
 rm .worktrees/deleted

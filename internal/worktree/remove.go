@@ -137,17 +137,45 @@ func unsavedWork(ctx context.Context, g git.Git, path string) ([]string, error) 
 		}
 	}
 	for _, gitDir := range repos {
+		repo, where := top.InGitDir(gitDir), cmp.Or(checkedOut[gitDir], gitDir)
+		linked, err := linkedWorktrees(ctx, repo, where)
+		if err != nil {
+			return nil, err
+		}
+		work = append(work, linked...)
 		ids, err := unsavedCommits(ctx, top, dirs, gitDir)
 		if err != nil {
 			return nil, err
 		}
-		lines, err := describeCommits(ctx, top.InGitDir(gitDir), ids, cmp.Or(checkedOut[gitDir], gitDir))
+		lines, err := describeCommits(ctx, repo, ids, where)
 		if err != nil {
 			return nil, err
 		}
 		work = append(work, lines...)
 	}
 	return work, nil
+}
+
+// linkedWorktrees returns a line of an UnsavedError for each worktree of the
+// repository of a submodule, which g runs in. where is as for describeCommits.
+//
+// Such a worktree loses its repository, with its index and its HEAD, wherever
+// its directory is, and its files as well if that is inside the worktree that
+// goes. What is in it is not looked at: "git strand worktree remove", run in
+// the submodule, looks there, and removes it. One that git finds nothing of
+// has nothing to lose.
+func linkedWorktrees(ctx context.Context, g git.Git, where string) ([]string, error) {
+	entries, err := worktreesOf(ctx, g)
+	if err != nil {
+		return nil, err
+	}
+	var lines []string
+	for _, linked := range entries[1:] {
+		if !linked.prunable {
+			lines = append(lines, fmt.Sprintf("worktree %s of %s, whose repository goes with this worktree", linked.path, where))
+		}
+	}
+	return lines, nil
 }
 
 // unreachedCommits returns the line of an UnsavedError for the commits of the

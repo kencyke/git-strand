@@ -339,6 +339,50 @@ func TestRemoveGoesOnOnceTheCommitsOfASubmoduleArePushed(t *testing.T) {
 }
 
 // Whatever is in the worktree, one command removes it.
+// A submodule of the worktree can have worktrees of its own. Their repository
+// is the one of the submodule, which goes with the worktree.
+func TestRemoveLeavesAWorktreeWhoseSubmoduleHasAWorktree(t *testing.T) {
+	repo, path := withSubmodules(t)
+	middle := filepath.Join(path, "vendor", "middle")
+	// One where "add" puts it, inside the worktree that goes, and one outside.
+	inside, _ := add(t, middle, worktree.AddOptions{Name: "fix"})
+	write(t, filepath.Join(inside, "note.txt"), "not committed")
+	outside := filepath.Join(t.TempDir(), "outside")
+	run(t, middle, "worktree", "add", "--quiet", "--detach", outside)
+	// git finds nothing of this one any more.
+	gone := filepath.Join(t.TempDir(), "gone")
+	run(t, middle, "worktree", "add", "--quiet", "--detach", gone)
+	if err := os.RemoveAll(gone); err != nil {
+		t.Fatal(err)
+	}
+
+	unsaved := checkUnsaved(t, remove(t, repo.Dir, worktree.RemoveOptions{Name: "topic"}), path)
+
+	want := []string{
+		"worktree " + inside + " of vendor/middle, whose repository goes with this worktree",
+		"worktree " + outside + " of vendor/middle, whose repository goes with this worktree",
+	}
+	if !slices.Equal(unsaved.Work, want) {
+		t.Errorf("work = %q, want %q", unsaved.Work, want)
+	}
+	if got := readFile(t, filepath.Join(inside, "note.txt")); got != "not committed" {
+		t.Errorf("the file in the worktree of the submodule = %q, want it untouched", got)
+	}
+
+	// Removed where it was made, each is looked at as any other worktree.
+	if err := remove(t, middle, worktree.RemoveOptions{Name: "fix"}); err == nil {
+		t.Error("Remove of the worktree of the submodule succeeded, want its untracked file to keep it")
+	}
+	if err := remove(t, middle, worktree.RemoveOptions{Name: "fix", Force: true}); err != nil {
+		t.Fatalf("Remove of the worktree of the submodule, with Force: %v", err)
+	}
+	run(t, middle, "worktree", "remove", outside)
+	if err := remove(t, repo.Dir, worktree.RemoveOptions{Name: "topic"}); err != nil {
+		t.Fatalf("Remove once the submodule has no worktree: %v", err)
+	}
+	checkRemoved(t, path)
+}
+
 func TestRemoveWithForceDoesNotLook(t *testing.T) {
 	repo, path := withSubmodules(t)
 	middle := filepath.Join(path, "vendor", "middle")

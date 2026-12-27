@@ -163,6 +163,8 @@ func Add(ctx context.Context, g git.Git, o AddOptions, messages io.Writer) (stri
 type entry struct {
 	path string
 	bare bool
+	// prunable says that git finds nothing of the worktree where it was.
+	prunable bool
 }
 
 // layout is where the worktrees of the repository are.
@@ -192,10 +194,12 @@ func (l layout) find(path string) (entry, bool) {
 	return entry{}, false
 }
 
-func readLayout(ctx context.Context, g git.Git) (layout, error) {
+// worktreesOf lists the worktrees of the repository that g runs in. The first
+// is the main one, or the repository itself if it is bare.
+func worktreesOf(ctx context.Context, g git.Git) ([]entry, error) {
 	records, err := g.OutputZ(ctx, "worktree", "list", "--porcelain", "-z")
 	if err != nil {
-		return layout{}, err
+		return nil, err
 	}
 	var entries []entry
 	for _, record := range records {
@@ -205,10 +209,20 @@ func readLayout(ctx context.Context, g git.Git) (layout, error) {
 			entries = append(entries, entry{path: value})
 		case label == "bare" && len(entries) > 0:
 			entries[len(entries)-1].bare = true
+		case label == "prunable" && len(entries) > 0:
+			entries[len(entries)-1].prunable = true
 		}
 	}
 	if len(entries) == 0 {
-		return layout{}, errors.New("git lists no worktree of this repository")
+		return nil, errors.New("git lists no worktree of this repository")
+	}
+	return entries, nil
+}
+
+func readLayout(ctx context.Context, g git.Git) (layout, error) {
+	entries, err := worktreesOf(ctx, g)
+	if err != nil {
+		return layout{}, err
 	}
 	main := entries[0]
 	// Only a relative directory needs the answer.
