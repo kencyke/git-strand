@@ -56,6 +56,8 @@ The files copied are those that match a pattern in the .worktreeinclude file at 
 
 A file is left out, with a warning, if git does not ignore it in the new worktree as well: the commit that is checked out there can have another .gitignore, and "git add --all" would then commit the copy. What a .gitignore among the copies says counts as well. So is a file whose place the new worktree has taken: by a file of that name, or by a file, a symbolic link or a submodule where a directory of it would be. A directory that is made for the copies gets the permission bits of the original for the group and for others, so that one which keeps them out still does.
 
+All of this is for a commit that is trusted. The submodules are fetched from the URLs that the .gitmodules of the commit names, and the URL of one that is initialised for the first time is recorded for the repository: every working tree uses it from then on, until "git submodule sync" is run in one whose .gitmodules has the right URL. And the ignored files are put next to the code of the commit. For the commit of someone else, as the branch of a pull request, "git worktree add" makes a worktree without either, and "git strand worktree remove" removes it as any other, if it is in the directory of the worktrees.
+
 The path of the new worktree is printed on standard output and everything else on standard error. Nothing is printed on standard output if the command fails, and a shell takes cd "" for a success that stays where it is, so go there only after a success:
 
     dir=$(git strand worktree add fix-login) && cd "$dir"

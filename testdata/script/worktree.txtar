@@ -241,6 +241,14 @@ exec git -C .worktrees/ignores-less status --porcelain
 exec git strand worktree remove ignores-less
 ! exists .worktrees/ignores-less
 
+# A worktree that git made, as for a commit that is not trusted, has no
+# submodules and no copies. It is removed as any other.
+exec git worktree add --quiet --detach .worktrees/untrusted
+! exists .worktrees/untrusted/.env
+! exists .worktrees/untrusted/vendor/lib/lib.txt
+exec git strand worktree remove untrusted
+! exists .worktrees/untrusted
+
 # What git does not take, git refuses: "$base" that a command failed to set
 # does not start a worktree from HEAD.
 ! exec git strand worktree add nowhere ''

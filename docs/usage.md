@@ -37,6 +37,14 @@ A file is copied only if git ignores it, in this working tree and in the new wor
 dir=$(git strand worktree add review origin/main --detach) && cd "$dir"
 ```
 
+That is for a commit you trust. `add` fetches the submodules from the URLs that the `.gitmodules` of the commit names, and puts the files that `.worktreeinclude` names next to its code. For the commit of someone else, such as the branch of a pull request, `git worktree add` does neither, and `git strand worktree remove` removes the worktree as any other:
+
+```sh
+git fetch origin pull/123/head
+git worktree add --detach .worktrees/pr-123 FETCH_HEAD   # in the main working tree
+git strand worktree remove pr-123
+```
+
 ## A worktree that is done with
 
 ```sh
