@@ -129,16 +129,75 @@ func TestErrorAndTraceQuoteWhatIsNotACharacterToShow(t *testing.T) {
 	trace.Reset()
 	exited := run()
 
-	messages := map[string]string{"error of a directory that is not there": missing.Error(), "error of an exit": exited.Error(), "trace": strings.TrimSuffix(trace.String(), "\n")}
-	for name, message := range messages {
-		if strings.ContainsAny(message, "\n\x1b") {
-			t.Errorf("%s = %q, want the directory and the argument quoted", name, message)
+	tests := []struct{ name, message, dir string }{
+		{name: "error of a directory that is not there", message: missing.Error(), dir: `v\x1b[1A\x1b[2Kx"`},
+		{name: "error of an exit", message: exited.Error(), dir: `v\x1b[1A\x1b[2Kx"`},
+		// Some shells take a comment for more arguments, so it is quoted for them.
+		{name: "trace", message: strings.TrimSuffix(trace.String(), "\n"), dir: `v\033[1A\033[2Kx'`},
+	}
+	for _, tt := range tests {
+		if strings.ContainsAny(tt.message, "\n\x1b") {
+			t.Errorf("%s = %q, want the directory and the argument quoted", tt.name, tt.message)
 		}
-		for _, want := range []string{`v\x1b[1A\x1b[2Kx"`, `"'a\nb'"`} {
-			if !strings.Contains(message, want) {
-				t.Errorf("%s = %q, want %s in it", name, message, want)
+		for _, want := range []string{tt.dir, `$'a\nb'`} {
+			if !strings.Contains(tt.message, want) {
+				t.Errorf("%s = %q, want %s in it", tt.name, tt.message, want)
 			}
 		}
+	}
+}
+
+// quoted are words and what Quote makes of them.
+var quoted = []struct{ word, want string }{
+	{"plain/word-1.txt", `plain/word-1.txt`},
+	{"", `''`},
+	{"two words", `'two words'`},
+	{"it's", `'it'\''s'`},
+	{`$(echo run) \n`, `'$(echo run) \n'`},
+	{"日本語", `'日本語'`},
+	{"a\nb\tc", `$'a\nb\tc'`},
+	{"v\x1b[2Kx", `$'v\033[2Kx'`},
+	// The digit is not a part of the escape.
+	{"\x011", `$'\0011'`},
+	{"gpj.\u202eexe", `$'gpj.\342\200\256exe'`},
+	{"日本\n", `$'日本\n'`},
+	{"\xff", `$'\377'`},
+	{"\ufffd\n", "$'\ufffd\\n'"},
+	{"'$(echo run)`echo run`\\\x1b", "$'\\047$(echo run)`echo run`\\\\\\033'"},
+}
+
+func TestQuote(t *testing.T) {
+	for _, tt := range quoted {
+		if got := Quote(tt.word); got != tt.want {
+			t.Errorf("Quote(%q) = %s, want %s", tt.word, got, tt.want)
+		}
+	}
+}
+
+// A shell that does not know $'...', as dash, gets another word from it. No
+// shell may run what is in the word.
+func TestAShellTakesWhatQuoteReturnsForTheWord(t *testing.T) {
+	for _, shell := range []string{"sh", "bash", "zsh"} {
+		t.Run(shell, func(t *testing.T) {
+			knows, err := Runner{}.Output(t.Context(), Command{Name: shell, Args: []string{"-c", `printf %s $'\047'`}})
+			if err != nil {
+				t.Skipf("no %s: %v", shell, err)
+			}
+			for _, tt := range quoted {
+				out, err := Runner{}.Output(t.Context(), Command{Name: shell, Args: []string{"-c", "printf %s " + Quote(tt.word)}})
+				if err != nil {
+					t.Errorf("%q: %v", tt.word, err)
+					continue
+				}
+				got := string(out)
+				if string(knows) == "'" && got != tt.word {
+					t.Errorf("the shell takes %s for %q, want %q", Quote(tt.word), got, tt.word)
+				}
+				if strings.Count(got, "echo run") != strings.Count(tt.word, "echo run") {
+					t.Errorf("the shell takes %s for %q: it ran what is in the word", Quote(tt.word), got)
+				}
+			}
+		})
 	}
 }
 

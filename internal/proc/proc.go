@@ -152,20 +152,22 @@ func traceLine(c Command) string {
 	b.WriteString("+ ")
 	for _, entry := range c.Env {
 		name, value, _ := strings.Cut(entry, "=")
-		b.WriteString(name + "=" + Printable(Quote(value)) + " ")
+		b.WriteString(name + "=" + Quote(value) + " ")
 	}
 	b.WriteString(commandLine(c.Name, c.Args))
 	if c.Dir != "" {
-		b.WriteString("  # in " + Printable(c.Dir))
+		// Quoted for a shell too: an interactive zsh knows no comments, unless
+		// told to, and takes this for more arguments.
+		b.WriteString("  # in " + Quote(c.Dir))
 	}
 	return b.String()
 }
 
 func commandLine(name string, args []string) string {
 	words := make([]string, 0, 1+len(args))
-	words = append(words, Printable(Quote(name)))
+	words = append(words, Quote(name))
 	for _, arg := range args {
-		words = append(words, Printable(Quote(arg)))
+		words = append(words, Quote(arg))
 	}
 	return strings.Join(words, " ")
 }
@@ -175,20 +177,63 @@ func commandLine(name string, args []string) string {
 // argument can have a newline in it, or the codes that make a terminal move
 // its cursor and erase a line, and the message would show a line that nobody
 // wrote, or hide one.
+//
+// The result is not for a shell, which runs what is in such quotes. A word of
+// a command goes through Quote instead.
 func Printable(s string) string {
-	if utf8.ValidString(s) && !strings.ContainsFunc(s, func(r rune) bool { return !unicode.IsPrint(r) }) {
+	if isPrintable(s) {
 		return s
 	}
 	return strconv.Quote(s)
 }
 
+// isPrintable reports whether s has nothing but characters to show.
+func isPrintable(s string) bool {
+	return utf8.ValidString(s) && !strings.ContainsFunc(s, func(r rune) bool { return !unicode.IsPrint(r) })
+}
+
 // Quote renders a word so that pasting it into a POSIX shell gives the same
-// word. It leaves in what is not a character to show; a message for the user
-// has the result as Printable returns it.
+// word, and so that a message can have it: like that of Printable, the result
+// has nothing but characters to show.
 func Quote(word string) string {
+	if !isPrintable(word) {
+		return quoteEscaped(word)
+	}
 	const safe = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789%+,-./:=@_^"
 	if word != "" && strings.Trim(word, safe) == "" {
 		return word
 	}
 	return "'" + strings.ReplaceAll(word, "'", `'\''`) + "'"
+}
+
+// quoteEscaped is Quote for a word that has something that is not a character
+// to show. The escapes of $'...' are in POSIX since 2024, and bash and zsh
+// have long had them. An older shell, as dash, takes them for what they look
+// like. It gets another word then, but runs nothing in it: there is no single
+// quote before the last one, as that of the word is an escape by its number.
+func quoteEscaped(word string) string {
+	var b strings.Builder
+	b.WriteString("$'")
+	for len(word) > 0 {
+		r, size := utf8.DecodeRuneInString(word)
+		char := word[:size]
+		word = word[size:]
+		switch {
+		case r == '\n':
+			b.WriteString(`\n`)
+		case r == '\t':
+			b.WriteString(`\t`)
+		case r == '\\':
+			b.WriteString(`\\`)
+		case r != '\'' && isPrintable(char):
+			b.WriteString(char)
+		default:
+			// Three digits each, so that no digit after them is taken for one more.
+			for _, c := range []byte(char) {
+				fmt.Fprintf(&b, `\%03o`, c)
+			}
+		}
+	}
+	b.WriteString("'")
+	return b.String()
 }
