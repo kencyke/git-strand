@@ -14,12 +14,20 @@ permissions:
 #
 # What this keeps apart is the signing, not the release itself: build can write
 # to the repository, so the archives are only as trustworthy as what runs there.
+#
+# publish takes the files from the draft, which everyone who can write to the
+# repository can change. So build hands it the checksum of checksums.txt, and
+# publish attests nothing else: files that were put in the draft later, or in
+# the release once it is public, get no attestation from a job that is run
+# again.
 jobs:
   build:
     runs-on: ubuntu-latest
     permissions:
       # Creates the draft release and uploads the archives to it.
       contents: write
+    outputs:
+      checksums: ${{ steps.checksums.outputs.sha256 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -50,6 +58,14 @@ jobs:
           # git puts v1.2.3-rc.1 before v1.2.3: a release tagged on the commit
           # of its release candidate would be built as the candidate.
           GORELEASER_CURRENT_TAG: ${{ github.ref_name }}
+      # checksums.txt lists the archives, so its checksum stands for them all.
+      # A job that is run again alone gets the outputs of the jobs before it
+      # as they were, so publish has this one however often it is repeated.
+      - name: Note the checksum of checksums.txt
+        id: checksums
+        run: |
+          sum=$(sha256sum dist/checksums.txt)
+          echo "sha256=${sum%% *}" >> "$GITHUB_OUTPUT"
 
   publish:
     needs: build
@@ -69,6 +85,12 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
+      # Only the checksums.txt that build of this run made is attested.
+      - name: Check checksums.txt against the one that build made
+        working-directory: dist
+        run: echo "$BUILT  checksums.txt" | sha256sum --check --strict -
+        env:
+          BUILT: ${{ needs.build.outputs.checksums }}
       # The attestation is made for the checksums that checksums.txt lists:
       # make sure they are those of the files.
       - name: Check the files against checksums.txt
