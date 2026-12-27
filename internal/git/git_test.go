@@ -110,6 +110,27 @@ func TestWithEnvAppliesToOneGitOnly(t *testing.T) {
 	}
 }
 
+// With such a variable, git refuses a command that takes a path and no
+// pattern, as ls-tree, and takes a path for more than it is.
+func TestOutputTakesAPathspecWithoutTheVariablesOfTheUser(t *testing.T) {
+	repo := gittest.NewRepo(t)
+	repo.WriteFile("a.txt", "a")
+	repo.Commit("first")
+	t.Setenv("GIT_ICASE_PATHSPECS", "1")
+	g := git.New(proc.Runner{}).In(repo.Dir)
+
+	if out, err := g.Output(t.Context(), "ls-tree", "--name-only", "HEAD", "--", "a.txt"); err != nil || out != "a.txt" {
+		t.Errorf("ls-tree = %q, %v; want a.txt", out, err)
+	}
+	if out, err := g.OutputZ(t.Context(), "ls-files", "-z", "--", "A.TXT"); err != nil || len(out) != 0 {
+		t.Errorf("ls-files A.TXT = %q, %v; want nothing: the path is in another case", out, err)
+	}
+	// What a command is to have, it is given.
+	if out, err := g.WithEnv("GIT_ICASE_PATHSPECS=1").Output(t.Context(), "ls-files", "--", "A.TXT"); err != nil || out != "a.txt" {
+		t.Errorf("ls-files A.TXT with the variable = %q, %v; want a.txt", out, err)
+	}
+}
+
 func TestWithStdin(t *testing.T) {
 	repo := gittest.NewRepo(t)
 	g := git.New(proc.Runner{}).In(repo.Dir).WithStdin(strings.NewReader("content"))

@@ -29,6 +29,13 @@ var WorktreeRefs = []string{"bisect", "worktree", "rewritten"}
 // commit of another repository.
 const GitlinkMode = "160000"
 
+// pathspecVariables change what a pathspec means to every git command: with
+// one of them set, a path is a pattern, or matches in any case. git-strand
+// writes the pathspecs of the commands whose output it reads, so those run
+// without the variables. git also refuses some of the commands with one set,
+// as check-ignore, and some of the variables together.
+var pathspecVariables = []string{"GIT_LITERAL_PATHSPECS", "GIT_GLOB_PATHSPECS", "GIT_NOGLOB_PATHSPECS", "GIT_ICASE_PATHSPECS"}
+
 // Git runs git commands with a fixed working directory, environment and input.
 // The zero value is not usable; create one with New. Methods that return a Git
 // leave the receiver unchanged.
@@ -132,8 +139,11 @@ func (g Git) StdoutToStderr() Git {
 
 // Output runs git and returns what it printed, without the final newline.
 // git's stderr is not shown; it becomes part of the error if git fails.
+//
+// A pathspec means what it means without the variables of the user that
+// change it, as GIT_ICASE_PATHSPECS. Set one with WithEnv to have it.
 func (g Git) Output(ctx context.Context, args ...string) (string, error) {
-	out, err := g.runner.Output(ctx, g.command(args))
+	out, err := g.runner.Output(ctx, g.read(args))
 	if err != nil {
 		return "", err
 	}
@@ -143,7 +153,7 @@ func (g Git) Output(ctx context.Context, args ...string) (string, error) {
 // OutputZ runs git with arguments that make it print NUL-terminated records,
 // such as -z, and returns the records.
 func (g Git) OutputZ(ctx context.Context, args ...string) ([]string, error) {
-	out, err := g.runner.Output(ctx, g.command(args))
+	out, err := g.runner.Output(ctx, g.read(args))
 	if err != nil {
 		return nil, err
 	}
@@ -174,4 +184,11 @@ func ExitedWith(err error, code int) bool {
 
 func (g Git) command(args []string) proc.Command {
 	return proc.Command{Name: "git", Args: args, Dir: g.dir, Env: g.env, Unset: g.unset, Stdin: g.stdin}
+}
+
+// read is the command of args whose output is read here.
+func (g Git) read(args []string) proc.Command {
+	c := g.command(args)
+	c.Unset = slices.Concat(c.Unset, pathspecVariables)
+	return c
 }
