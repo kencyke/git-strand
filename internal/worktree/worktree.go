@@ -107,7 +107,7 @@ func Add(ctx context.Context, g git.Git, o AddOptions, messages io.Writer) (stri
 	}
 	// Chosen before the worktree exists, so that a .worktreeinclude git cannot
 	// read stops the command while there is nothing to clean up.
-	files, err := selectIgnored(ctx, g, source)
+	files, err := selectIgnored(ctx, g, source, l.dir)
 	if err != nil {
 		return "", err
 	}

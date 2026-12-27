@@ -3,6 +3,7 @@ package worktree_test
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"os"
@@ -133,6 +134,211 @@ func TestAddCopiesTheIgnoredFilesThatTheIncludeFileNames(t *testing.T) {
 	if status, err := gitIn(path).Output(t.Context(), "status", "--porcelain"); err != nil || status != "" {
 		t.Errorf("status of the worktree = %q, error = %v; want it clean", status, err)
 	}
+}
+
+// git lists a directory that a pattern ignores as one thing, and does not look
+// into it. A pattern without a slash, which matches at any level, is tried on
+// what git lists; a pattern with a path leads wherever the path does.
+func TestAddLooksIntoAnIgnoredDirectoryOnlyForAPath(t *testing.T) {
+	repo := gittest.NewRepo(t)
+	repo.WriteFile(".gitignore", ".env\nnode_modules/\nconfig/\nvendor/\n.worktreeinclude\n")
+	repo.WriteFile("src/main.go", "package main\n")
+	repo.Commit("first")
+	repo.WriteFile(".env", "top")
+	repo.WriteFile("src/.env", "next to a tracked file")
+	// No pattern ignores the directory, only what is in it.
+	repo.WriteFile("local/.env", "alone in its directory")
+	repo.WriteFile("node_modules/pkg/.env", "of a package")
+	repo.WriteFile("node_modules/pkg/index.js", "code")
+	repo.WriteFile("config/secrets.json", "{}")
+	repo.WriteFile("config/other.json", "{}")
+	repo.WriteFile("vendor/a/config.json", "{}")
+	repo.WriteFile("vendor/a/b.key", "key")
+
+	for i, test := range []struct {
+		include string
+		want    []string
+	}{
+		{".env\n", []string{".env", "local/.env", "src/.env"}},
+		{"config/secrets.json\n", []string{"config/secrets.json"}},
+		{"/config/secrets.json", []string{"config/secrets.json"}},
+		{"node_modules/\n", []string{"node_modules/pkg/.env", "node_modules/pkg/index.js"}},
+		{"node_modules\n", []string{"node_modules/pkg/.env", "node_modules/pkg/index.js"}},
+		// "**/name" means what "name" means.
+		{"config.json\n", nil},
+		{"**/config.json\n", nil},
+		{"/**/config.json\n", nil},
+		// A path after "**/" matches at any level as well, so it is tried on
+		// what git lists: src/.env is a file there, vendor is a directory.
+		{"**/a/config.json\n", nil},
+		{"**/vendor/a/config.json\n", nil},
+		{"!**/a/config.json\n**/a/config.json\n", nil},
+		{"**/src/.env\n", []string{"src/.env"}},
+		// So is a path that starts with any other wildcard: it names no
+		// directory to look into.
+		{"*/a/config.json\n", nil},
+		{"*/**/config.json\n", nil},
+		{"ven*/a/config.json\n", nil},
+		{"v[e]ndor/a/config.json\n", nil},
+		{"vendo?/a/config.json\n", nil},
+		{"*/.env\n", []string{"local/.env", "src/.env"}},
+		// A path that starts with a name leads into the directory.
+		{"vendor/a/config.json\n", []string{"vendor/a/config.json"}},
+		{"vendor/**/config.json\n", []string{"vendor/a/config.json"}},
+		{"vendor/*/config.json\n", []string{"vendor/a/config.json"}},
+		{"/vendor/a/*.json\n", []string{"vendor/a/config.json"}},
+		{"*.json\n*.key\n", nil},
+		// A pattern that takes a file back does so at any depth, as long as
+		// no pattern matches a directory above the file.
+		{"vendor/a/*\n!*.json\n", []string{"vendor/a/b.key"}},
+		{"vendor/**\n!*.json\n", []string{"vendor/a/b.key", "vendor/a/config.json"}},
+		{".env\n!local/.env\n", []string{".env", "src/.env"}},
+		{"# config/\n\n.env \r\n", []string{".env", "local/.env", "src/.env"}},
+	} {
+		repo.WriteFile(".worktreeinclude", test.include)
+		name := fmt.Sprintf("case-%d", i)
+
+		path, messages := add(t, repo.Dir, worktree.AddOptions{Name: name})
+
+		got := slices.DeleteFunc(filesIn(t, path), func(file string) bool {
+			return file == ".gitignore" || file == "src/main.go"
+		})
+		if !slices.Equal(got, test.want) {
+			t.Errorf("%q: copied %q, want %q", test.include, got, test.want)
+		}
+		if strings.Contains(messages, "arning") {
+			t.Errorf("%q: messages = %q, want no warning", test.include, messages)
+		}
+	}
+}
+
+// The directory of the worktrees is none of the files that a worktree needs,
+// whatever is in it.
+func TestAddCopiesNothingOfTheDirectoryOfTheWorktrees(t *testing.T) {
+	for _, dir := range []string{".worktrees", "tools/worktrees"} {
+		t.Run(dir, func(t *testing.T) {
+			repo := gittest.NewRepo(t)
+			repo.WriteFile(".gitignore", ".env\ntools/\n")
+			repo.WriteFile(".worktreeinclude", "*\n")
+			repo.Commit("first")
+			repo.Git("config", "strand.worktreeDir", dir)
+			repo.WriteFile(".env", "top")
+			repo.WriteFile("tools/bin/run", "ignored with its directory")
+			add(t, repo.Dir, worktree.AddOptions{Name: "one"})
+			// What a removal that failed half way leaves.
+			repo.WriteFile(dir+"/leftover/.env", "not a worktree")
+
+			path, messages := add(t, repo.Dir, worktree.AddOptions{Name: "two"})
+
+			want := []string{".env", ".gitignore", ".worktreeinclude", "tools/bin/run"}
+			if got := filesIn(t, path); !slices.Equal(got, want) {
+				t.Errorf("files of the worktree = %q, want %q", got, want)
+			}
+			if strings.Contains(messages, "arning") {
+				t.Errorf("messages = %q, want no warning", messages)
+			}
+		})
+	}
+}
+
+// A user can have git take every pathspec as a pattern, or in any case. git
+// refuses some commands then, and two of the variables together. The paths
+// that are asked about here are taken as they are all the same.
+func TestAddTakesPathsAsTheyAreWhateverTheEnvironmentSaysOfPathspecs(t *testing.T) {
+	for _, variable := range []string{"GIT_LITERAL_PATHSPECS", "GIT_GLOB_PATHSPECS", "GIT_NOGLOB_PATHSPECS", "GIT_ICASE_PATHSPECS"} {
+		t.Run(variable, func(t *testing.T) {
+			repo := gittest.NewRepo(t)
+			repo.WriteFile(".gitignore", "cache/\nCache/\n.env\n")
+			repo.WriteFile(".worktreeinclude", "cache\n.env\n")
+			repo.WriteFile("src/main.go", "package main\n")
+			repo.Commit("first")
+			repo.WriteFile("cache/data", "data")
+			repo.WriteFile(".env", "SECRET=1")
+			repo.WriteFile("src/.env", "SECRET=2")
+			t.Setenv(variable, "1")
+
+			path, _ := add(t, repo.Dir, worktree.AddOptions{Name: "topic"})
+
+			want := []string{".env", ".gitignore", ".worktreeinclude", "cache/data", "src/.env", "src/main.go"}
+			if got := filesIn(t, path); !slices.Equal(got, want) {
+				t.Errorf("files of the worktree = %q, want %q", got, want)
+			}
+		})
+	}
+}
+
+// A commit can have a link for its .worktreeinclude. One to a file is read
+// as git reads it. One to what is no file, as a device without an end, is
+// refused before anything is made.
+func TestAddReadsOnlyAFileAsTheIncludeFile(t *testing.T) {
+	t.Run("a link to a file", func(t *testing.T) {
+		repo := gittest.NewRepo(t)
+		repo.WriteFile(".gitignore", ".env\n")
+		repo.WriteFile("include", ".env\n")
+		if err := os.Symlink("include", filepath.Join(repo.Dir, ".worktreeinclude")); err != nil {
+			t.Fatal(err)
+		}
+		repo.Commit("first")
+		repo.WriteFile(".env", "SECRET=1")
+
+		path, _ := add(t, repo.Dir, worktree.AddOptions{Name: "topic"})
+
+		if got := readFile(t, filepath.Join(path, ".env")); got != "SECRET=1" {
+			t.Errorf(".env of the worktree = %q, want the copy", got)
+		}
+	})
+
+	t.Run("a link to a device", func(t *testing.T) {
+		if _, err := os.Stat("/dev/zero"); err != nil {
+			t.Skip("no /dev/zero")
+		}
+		repo := gittest.NewRepo(t)
+		if err := os.Symlink("/dev/zero", filepath.Join(repo.Dir, ".worktreeinclude")); err != nil {
+			t.Fatal(err)
+		}
+		repo.Commit("first")
+
+		_, err := worktree.Add(t.Context(), gitIn(repo.Dir), worktree.AddOptions{Name: "topic"}, io.Discard)
+
+		if err == nil || !strings.Contains(err.Error(), ".worktreeinclude is not a regular file") {
+			t.Errorf("error = %v, want that .worktreeinclude is not a regular file", err)
+		}
+		if branches := repo.Git("branch", "--list", "topic"); branches != "" {
+			t.Errorf("branches = %q, want nothing made", branches)
+		}
+	})
+
+	// git takes no file of patterns of this size either. A file can be this
+	// large and take no room, here as in a commit, which is compressed.
+	t.Run("a file that is too large", func(t *testing.T) {
+		repo := gittest.NewRepo(t)
+		repo.WriteFile(".gitignore", ".env\n.worktreeinclude\n")
+		repo.Commit("first")
+		repo.WriteFile(".env", "SECRET=1")
+		include := filepath.Join(repo.Dir, ".worktreeinclude")
+		write(t, include, ".env\n")
+		if err := os.Truncate(include, 100<<20); err != nil {
+			t.Fatal(err)
+		}
+
+		_, err := worktree.Add(t.Context(), gitIn(repo.Dir), worktree.AddOptions{Name: "topic"}, io.Discard)
+
+		if err == nil || !strings.Contains(err.Error(), ".worktreeinclude is too large") {
+			t.Errorf("error = %v, want that .worktreeinclude is too large", err)
+		}
+		if branches := repo.Git("branch", "--list", "topic"); branches != "" {
+			t.Errorf("branches = %q, want nothing made", branches)
+		}
+
+		// One byte less is read, and git takes it.
+		if err := os.Truncate(include, 100<<20-1); err != nil {
+			t.Fatal(err)
+		}
+		path, _ := add(t, repo.Dir, worktree.AddOptions{Name: "topic"})
+		if got := readFile(t, filepath.Join(path, ".env")); got != "SECRET=1" {
+			t.Errorf(".env of the worktree = %q, want the copy", got)
+		}
+	})
 }
 
 func TestAddCopiesNothingWithoutAnIncludeFile(t *testing.T) {

@@ -16,8 +16,19 @@ import (
 )
 
 // includeFile lists, in the syntax of .gitignore, the ignored files that a
-// new worktree gets. Other tools that create worktrees read the same file.
+// new worktree gets. Claude Code reads the same file for the worktrees that
+// it makes.
 const includeFile = ".worktreeinclude"
+
+// maxIncludeBytes is the size from which a .worktreeinclude is refused. git
+// takes no file of patterns of that size either, so no file that git does the
+// matching with is refused here, and what is read of one has a bound: a commit
+// can have a file of any size at little cost, or a link to one.
+const maxIncludeBytes = 100 << 20
+
+// maxPathspecBytes bounds the paths that one git command gets as arguments.
+// Systems allow at least four times as much for a command line.
+const maxPathspecBytes = 64 << 10
 
 // ignoredFiles are the files of one working tree to copy into a new worktree.
 type ignoredFiles struct {
@@ -29,20 +40,38 @@ type ignoredFiles struct {
 	paths []string
 }
 
-// selectIgnored returns the files of the working tree at source that match a
-// pattern of its .worktreeinclude and that git ignores.
+// selectIgnored returns the files of the working tree at source that git
+// ignores and that a pattern of its .worktreeinclude matches. Nothing in
+// worktrees, the directory of the worktrees, is one of them.
 //
-// git does all the matching: the patterns mean what they mean in a .gitignore,
-// and tracked files are left out because git lists them in neither step.
-func selectIgnored(ctx context.Context, g git.Git, source string) (ignoredFiles, error) {
+// What git ignores is taken as git lists it: a file, or a directory that a
+// pattern ignores as a whole, as node_modules. git does not look into such a
+// directory, and a pattern is tried on the directory alone: if it matches,
+// all of the directory is copied. Only a pattern with a path that starts
+// with a name, as vendor/**/config.json, leads into it as into any other:
+// it says which directory at the top of the working tree to look into.
+//
+// git does all the matching, so the patterns mean what they mean in a
+// .gitignore, and a tracked file is never listed.
+func selectIgnored(ctx context.Context, g git.Git, source, worktrees string) (ignoredFiles, error) {
 	files := ignoredFiles{source: source}
 	if source == "" {
 		return files, nil
 	}
 	include := filepath.Join(source, includeFile)
-	if _, err := os.Stat(include); errors.Is(err, fs.ErrNotExist) {
+	// A link is followed, as git follows it. What it leads to can be without
+	// an end, as /dev/zero, or never answer, as a pipe: only a file is read.
+	info, err := os.Stat(include)
+	if errors.Is(err, fs.ErrNotExist) {
 		return files, nil
 	} else if err != nil {
+		return files, err
+	}
+	if !info.Mode().IsRegular() {
+		return files, fmt.Errorf("%s is not a regular file", include)
+	}
+	patterns, err := readIncludeFile(include)
+	if err != nil {
 		return files, err
 	}
 	files.listed = true
@@ -51,16 +80,186 @@ func selectIgnored(ctx context.Context, g git.Git, source string) (ignoredFiles,
 	if err != nil {
 		return files, err
 	}
-	// The untracked files that the patterns match. git does not descend into
-	// the worktrees and the submodules inside the working tree: they are
-	// repositories of their own.
-	matched, err := top.OutputZ(ctx, "ls-files", "--others", "--ignored", "--exclude-from="+include, "-z")
-	if err != nil || len(matched) == 0 {
+	kept := func(path string) bool { return true }
+	if rel, err := filepath.Rel(source, worktrees); err == nil && filepath.IsLocal(rel) {
+		inside := filepath.ToSlash(rel) + "/"
+		kept = func(path string) bool { return !strings.HasPrefix(path, inside) }
+	}
+	// Without renames, every record is one path: "!! <path>" for what git
+	// ignores, and a directory has a slash at its end. git looks into no
+	// submodule, and into no worktree: they are repositories of their own.
+	records, err := top.WithEnv("GIT_OPTIONAL_LOCKS=0").OutputZ(ctx, "status", "--porcelain=v1", "-z", "--no-renames", "--ignored=matching", "--untracked-files=all", "--ignore-submodules=all")
+	if err != nil {
 		return files, err
 	}
-	// Of those, the ones that git ignores.
-	files.paths, err = ignoredOf(ctx, top, matched)
-	return files, err
+	ignored := make(map[string]bool)
+	var dirs []string
+	for _, record := range records {
+		path, ok := strings.CutPrefix(record, "!! ")
+		switch {
+		case !ok || !kept(path):
+		case strings.HasSuffix(path, "/"):
+			dirs = append(dirs, path)
+		default:
+			ignored[path] = true
+		}
+	}
+
+	if len(ignored) > 0 {
+		// The untracked files that the patterns match, which git lists as
+		// ignored when the patterns are taken for those of a .gitignore.
+		matched, err := top.OutputZ(ctx, slices.Concat([]string{"ls-files", "--others", "--ignored", "--exclude-from=" + include, "-z"}, outside(dirs))...)
+		if err != nil {
+			return files, err
+		}
+		for _, path := range matched {
+			if ignored[path] {
+				files.paths = append(files.paths, path)
+			}
+		}
+	}
+
+	// Of an untracked directory that the patterns do not match, git lists the
+	// name, or what is in it if something there is tracked.
+	unmatched, err := listIn(ctx, top, []string{"ls-files", "--others", "--directory", "--exclude-from=" + include, "-z"}, dirs)
+	if err != nil {
+		return files, err
+	}
+	closed := make(map[string]bool)
+	for _, path := range unmatched {
+		for _, dir := range dirs {
+			if strings.HasPrefix(path, dir) {
+				closed[dir] = true
+			}
+		}
+	}
+	whole := slices.DeleteFunc(slices.Clone(dirs), func(dir string) bool { return closed[dir] })
+	contents, err := listIn(ctx, top, []string{"ls-files", "--others", "-z"}, whole)
+	if err != nil {
+		return files, err
+	}
+	files.paths = append(files.paths, contents...)
+
+	rest := slices.DeleteFunc(dirs, func(dir string) bool { return !closed[dir] })
+	if paths, any := pathPatterns(string(patterns)); any && len(rest) > 0 {
+		reached, err := listMatches(ctx, top, paths, rest)
+		if err != nil {
+			return files, err
+		}
+		files.paths = append(files.paths, reached...)
+	}
+
+	files.paths = slices.DeleteFunc(files.paths, func(path string) bool { return !kept(path) })
+	slices.Sort(files.paths)
+	return files, nil
+}
+
+// readIncludeFile returns what the .worktreeinclude at path has. The size
+// that the system gives for a file is not relied on: the read itself ends.
+func readIncludeFile(path string) ([]byte, error) {
+	f, err := os.Open(path) //nolint:gosec // G304: the .worktreeinclude of the working tree
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close() //nolint:errcheck // opened for reading
+	patterns, err := io.ReadAll(io.LimitReader(f, maxIncludeBytes))
+	if err != nil {
+		return nil, err
+	}
+	if len(patterns) >= maxIncludeBytes {
+		return nil, fmt.Errorf("%s is too large: git takes no file of patterns of %d MiB or more", path, maxIncludeBytes>>20)
+	}
+	return patterns, nil
+}
+
+// outside returns the pathspecs that keep git out of dirs, which have a slash
+// at their end. There are none if they are too many for a command line: git
+// then lists what is in them as well.
+func outside(dirs []string) []string {
+	specs := []string{"--", "."}
+	size := 0
+	for _, dir := range dirs {
+		spec := ":(exclude,literal)" + strings.TrimSuffix(dir, "/")
+		if size += len(spec) + 1; size > maxPathspecBytes {
+			return nil
+		}
+		specs = append(specs, spec)
+	}
+	return specs
+}
+
+// listIn runs git, which top runs at the top of a working tree, with args,
+// and returns the records that it prints for paths, which are taken as they
+// are. It runs git more than once if the paths are too many for a command
+// line, and not at all without paths.
+func listIn(ctx context.Context, top git.Git, args, paths []string) ([]string, error) {
+	// git.Git leaves out the other variables for pathspecs, which git refuses
+	// together with this one.
+	top = top.WithEnv("GIT_LITERAL_PATHSPECS=1")
+	var listed []string
+	for len(paths) > 0 {
+		n, size := 0, 0
+		for n < len(paths) && (n == 0 || size+len(paths[n]) < maxPathspecBytes) {
+			size += len(paths[n]) + 1
+			n++
+		}
+		records, err := top.OutputZ(ctx, slices.Concat(args, []string{"--"}, paths[:n])...)
+		if err != nil {
+			return nil, err
+		}
+		listed = append(listed, records...)
+		paths = paths[n:]
+	}
+	return listed, nil
+}
+
+// listMatches returns the untracked files in dirs that patterns, the lines of
+// a file in the syntax of .gitignore, match. git reads the lines from a file.
+func listMatches(ctx context.Context, top git.Git, patterns string, dirs []string) (matched []string, err error) {
+	file, err := os.CreateTemp("", "git-strand-include-")
+	if err != nil {
+		return nil, err
+	}
+	defer func() { err = errors.Join(err, os.Remove(file.Name())) }()
+	if _, err := file.WriteString(patterns); err != nil {
+		_ = file.Close() // the write error is the one to report
+		return nil, err
+	}
+	if err := file.Close(); err != nil {
+		return nil, err
+	}
+	return listIn(ctx, top, []string{"ls-files", "--others", "--ignored", "--exclude-from=" + file.Name(), "-z"}, dirs)
+}
+
+// pathPatterns returns the lines of a .worktreeinclude without the patterns
+// that name no directory at the top of the working tree, and whether a
+// pattern that names one is left. The lines are as they were, for git to
+// read.
+//
+// A pattern names one if something follows its first slash and nothing
+// before that slash is a wildcard: neither "name" nor "name/" does, and
+// neither does "*/name" nor "**/name", which means what "name" means. A slash
+// at the very start is not counted. A backslash is taken for a wildcard, as
+// it stands before one that is meant as it is. A pattern that takes files
+// back, with "!", stays in any case: it copies nothing.
+func pathPatterns(content string) (lines string, any bool) {
+	var kept strings.Builder
+	for line := range strings.Lines(content) {
+		// git leaves these out of a pattern as well.
+		pattern := strings.TrimRight(strings.TrimRight(line, "\r\n"), " ")
+		if pattern == "" || strings.HasPrefix(pattern, "#") {
+			continue
+		}
+		pattern, negated := strings.CutPrefix(pattern, "!")
+		first, rest, _ := strings.Cut(strings.TrimPrefix(pattern, "/"), "/")
+		named := rest != "" && !strings.ContainsAny(first, `*?[\`)
+		if !named && !negated {
+			continue
+		}
+		any = any || !negated
+		kept.WriteString(strings.TrimRight(line, "\r\n") + "\n")
+	}
+	return kept.String(), any
 }
 
 // ignoredOf returns those of paths that git ignores in the working tree that

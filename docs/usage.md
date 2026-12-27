@@ -29,7 +29,11 @@ A new worktree has none of the files that git ignores, such as `.env`. `git stra
 config/secrets.json
 ```
 
-A file is copied only if git ignores it, in this working tree and in the new worktree, so `.worktreeinclude` can be committed. Other tools that create worktrees read the same file.
+A file is copied only if git ignores it, in this working tree and in the new worktree, so `.worktreeinclude` can be committed.
+
+A directory that git ignores as a whole, such as `node_modules`, is one thing to git: `git status --ignored` lists its name and not what is in it. A pattern is tried on the directory and not on its files. So `.env` above does not copy `node_modules/some-package/.env`, and the pattern `node_modules` would copy all of the directory. Only a pattern with a path that starts with a name, such as `config/secrets.json` or `vendor/**/config.json`, leads into an ignored directory as into any other: it says where to look. A path that starts with a wildcard, such as `*/.env` or `**/some-package/.env`, does not. For any depth, name the directory at the top: `packages/**/.env`.
+
+Claude Code reads the same file for the worktrees that it makes itself, and copies the same files, or more: as of Claude Code 2.1.358, it also follows two kinds of pattern into an ignored directory that git-strand does not. One is `**/vendor/config.json`, where the path after `**/` has the name of the directory. The other is `ven*/config.json`, where the first name has a wildcard in it. Write the name out from the top, `vendor/config.json`, for both tools.
 
 ## A look at a commit, without a branch
 
