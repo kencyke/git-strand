@@ -40,10 +40,12 @@ dir=$(git strand worktree add review origin/main --detach) && cd "$dir"
 That is for a commit you trust. `add` fetches the submodules from the URLs that the `.gitmodules` of the commit names, and puts the files that `.worktreeinclude` names next to its code. For the commit of someone else, such as the branch of a pull request, `git worktree add` does neither, and `git strand worktree remove` removes the worktree as any other:
 
 ```sh
-git fetch origin pull/123/head
-git worktree add --detach .worktrees/pr-123 FETCH_HEAD   # in the main working tree
-git strand worktree remove pr-123
+git fetch origin pull/123/head:pr-123           # a branch, so that a ref reaches the commits
+git worktree add .worktrees/pr-123 pr-123       # in the main working tree
+git strand worktree remove pr-123               # the branch stays, until git branch -D pr-123
 ```
+
+Without the branch, no ref reaches the commit of the worktree, and `remove` lists it as work that would be lost.
 
 ## A worktree that is done with
 

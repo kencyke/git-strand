@@ -242,10 +242,16 @@ exec git strand worktree remove ignores-less
 ! exists .worktrees/ignores-less
 
 # A worktree that git made, as for a commit that is not trusted, has no
-# submodules and no copies. It is removed as any other.
-exec git worktree add --quiet --detach .worktrees/untrusted
+# submodules and no copies. It is removed as any other: not while no ref
+# reaches its commit, as one that was fetched without a branch for it.
+exec git commit-tree -m 'from someone else' HEAD^{tree}
+cp stdout $WORK/fetched
+exec sh -c 'git worktree add --quiet --detach .worktrees/untrusted "$(cat "$WORK/fetched")"'
 ! exists .worktrees/untrusted/.env
 ! exists .worktrees/untrusted/vendor/lib/lib.txt
+exec sh -c 'git strand worktree remove untrusted; test $? -eq 3'
+stderr '^  commit [0-9a-f]+, which no ref reaches: from someone else$'
+exec sh -c 'git branch pr-123 "$(cat "$WORK/fetched")"'
 exec git strand worktree remove untrusted
 ! exists .worktrees/untrusted
 
