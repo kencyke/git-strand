@@ -1,10 +1,30 @@
+<div align="center">
+
 # git-strand
 
-git commands for running multiple sessions of a coding agent in one repository at once. `git strand worktree` gives each session a worktree that is ready to work in, and `git strand snapshot` records what it made as a commit while its branch stays as it is.
+*git commands for coding agent sessions that work in parallel*
 
-git-strand is a single binary. Once it is on `PATH`, git runs it as `git strand`. [docs/usage.md](docs/usage.md) shows the situations the commands are made for. The manual page has every option, as does `-h` after a command, such as `git strand worktree add -h`.
+[![CI](https://img.shields.io/github/actions/workflow/status/kencyke/git-strand/ci.yml?branch=main&style=flat-square&label=CI)](https://github.com/kencyke/git-strand/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/kencyke/git-strand?style=flat-square)](https://github.com/kencyke/git-strand/releases)
+[![Go version](https://img.shields.io/github/go-mod/go-version/kencyke/git-strand?style=flat-square)](go.mod)
+[![License](https://img.shields.io/badge/License-MIT-blue?style=flat-square)](LICENSE)
 
-## Install
+[Features](#features) • [Installation](#installation) • [Usage](#usage) • [Configuration](#configuration) • [Resources](#resources)
+
+</div>
+
+git-strand is for running multiple sessions of a coding agent in one repository at once, each in a worktree of its own. `git strand worktree` gives a session a worktree that is ready to work in, and `git strand snapshot` records what it made as a commit while its branch stays as it is. Comparing the results and putting the good ones together is left to git.
+
+## Features
+
+- **Worktrees that are ready to work in.** `git worktree add` leaves the submodules of a new worktree unpopulated and gives it none of the files that git ignores, such as `.env`. `git strand worktree add` checks out the submodules, recursively, and copies the ignored files that `.worktreeinclude` lists.
+- **Removal that does not lose work.** `git strand worktree remove` lists the changes, untracked files and commits that would go with the worktree, and removes nothing. `--force` removes it all the same.
+- **Snapshots that leave the branch alone.** `git strand snapshot create` records the working tree, with the changes that are not committed and the files that are not tracked, as a commit under `refs/strand/snapshots/`. The branch, `HEAD` and the index stay as they are, and no hook runs.
+- **git for everything else.** A snapshot is a commit with a ref, so `git push`, `git merge`, `git cherry-pick` and `git notes` work on it as on any other.
+- **Made to be scripted.** A command prints its result, a path or a commit id, on standard output and everything else on standard error. `--verbose` prints each git command before it runs.
+- **A single binary.** It comes with a manual page and completions for bash, zsh and fish.
+
+## Installation
 
 ```sh
 curl --proto '=https' --tlsv1.2 -fsSL https://raw.githubusercontent.com/kencyke/git-strand/main/scripts/install.sh | sh
@@ -17,7 +37,12 @@ This installs the binary, the manual page and the shell completions under `~/.lo
 | `GIT_STRAND_PREFIX` | directory to install under | `~/.local` |
 | `GIT_STRAND_VERSION` | release to install, such as `v1.2.3` | the latest release |
 
-The same files are in the `git-strand_<os>_<arch>.tar.gz` archives on the [releases page](https://github.com/kencyke/git-strand/releases), to place by hand:
+Once `git-strand` is on `PATH`, git runs it as `git strand`.
+
+<details>
+<summary>Install from a release archive by hand</summary>
+
+The same files are in the `git-strand_<os>_<arch>.tar.gz` archives on the [releases page](https://github.com/kencyke/git-strand/releases):
 
 | In the archive | Goes to |
 |---|---|
@@ -27,7 +52,12 @@ The same files are in the `git-strand_<os>_<arch>.tar.gz` archives on the [relea
 | `completions/git-strand.zsh` | a directory in `$fpath`, as `_git-strand` |
 | `completions/git-strand.fish` | `<prefix>/share/fish/vendor_completions.d/git-strand.fish` |
 
-With Go, `go install github.com/kencyke/git-strand@latest` installs the binary alone. It can print the other files itself:
+</details>
+
+<details>
+<summary>Install with Go</summary>
+
+`go install github.com/kencyke/git-strand@latest` installs the binary alone. It can print the other files itself:
 
 ```sh
 mkdir -p ~/.local/share/man/man1
@@ -35,12 +65,38 @@ git strand man > ~/.local/share/man/man1/git-strand.1
 git strand completion bash   # or zsh, fish; `git strand completion -h` says where each goes
 ```
 
-`git strand --help` is answered by git itself, which runs `man git-strand`, so it reports `No manual entry for git-strand` until the manual page is installed. Completion of `git strand <TAB>` builds on git's own completion for the shell, so that has to be set up as well.
+</details>
 
-## Contributing
+> [!NOTE]
+> `git strand --help` is answered by git itself, which runs `man git-strand`, so it reports `No manual entry for git-strand` until the manual page is installed. Completion of `git strand <TAB>` builds on git's own completion for the shell, so that has to be set up as well.
 
-[CONTRIBUTING.md](CONTRIBUTING.md) describes how to build and test git-strand, how the code is laid out and how a release is made. To report a vulnerability, see [SECURITY.md](SECURITY.md).
+## Usage
 
-## License
+| Command | Does |
+|---|---|
+| `git strand worktree add <name> [<commit-ish>]` | creates a worktree with its submodules and the ignored files it needs |
+| `git strand worktree remove <name>` | removes a worktree unless work would be lost with it |
+| `git strand snapshot create <name>` | makes a commit of the working tree and a ref for it |
+| `git strand snapshot remove <name>...` | removes the refs of snapshots |
+| `git strand completion bash\|zsh\|fish` | prints a shell completion script |
+| `git strand man` | prints the manual page |
 
-[MIT](LICENSE)
+`-h` after a command, such as `git strand worktree add -h`, prints its options.
+
+[docs/usage.md](docs/usage.md) shows the situations the commands are made for, with examples: a worktree for a session, a snapshot of work that is not committed, and multiple sessions that try something at once.
+
+## Configuration
+
+| Name | Meaning | Default |
+|---|---|---|
+| `strand.worktreeDir` | git configuration variable: the directory that holds the worktrees. A relative value is relative to the main working tree. | `.worktrees` |
+| `strand.snapshotPrefix` | git configuration variable: the place of the refs of the snapshots | `refs/strand/snapshots` |
+| `.worktreeinclude` | file at the top of the working tree, in the syntax of `.gitignore`: the ignored files that `git strand worktree add` copies into a new worktree | nothing is copied |
+
+[docs/usage.md](docs/usage.md) says why to move the worktrees out of the main working tree and shows a `.worktreeinclude`. The manual page has the rules for all three.
+
+## Resources
+
+- The manual page has every option and the exact rules. `git strand --help` opens it, and `git strand man` prints it.
+- [CONTRIBUTING.md](CONTRIBUTING.md) describes how to build and test git-strand, how the code is laid out and how a release is made.
+- [SECURITY.md](SECURITY.md) says how to report a vulnerability and how to check a download.
