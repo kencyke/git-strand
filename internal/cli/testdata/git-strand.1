@@ -98,6 +98,7 @@ changes and untracked files, in the worktree and in its submodules
 commits that the HEAD of the worktree reaches and no ref does, as those made on a detached HEAD
 commits of a submodule that only the worktree has, and the entries of its stash
 worktrees of a submodule, as the repository of the submodule is theirs too
+other worktrees inside this one, also where git ignores them
 .fi
 .RE
 .PP
@@ -111,7 +112,7 @@ git \-C <submodule> fetch <worktree>/<submodule> <commit>:refs/heads/<branch>
 .fi
 .RE
 .PP
-A worktree of a submodule is not looked into. Remove it first, with "git strand worktree remove" run in the submodule, which looks there in the same way.
+A worktree of a submodule is not looked into. Remove it first, with "git strand worktree remove" run in the submodule, which looks there in the same way. Nor is a worktree inside this one: remove it first with "git worktree remove".
 .PP
 Everything else goes with the worktree without a word: ignored files, commits that only the reflog of its HEAD or a ref of its own has, as one of refs/bisect, what only a reflog or a tag of a submodule has, and what "git status" does not show, such as changes to a file that is marked skip\-worktree. So does what git still has of a worktree whose directory is gone.
 .PP

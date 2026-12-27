@@ -62,7 +62,7 @@ func Remove(ctx context.Context, g git.Git, o RemoveOptions) error {
 		return fmt.Errorf("there is no worktree '%s': git lists none at %s", o.Name, l.path(o.Name))
 	}
 	if !o.Force {
-		work, err := unsavedWork(ctx, g, target.path)
+		work, err := unsavedWork(ctx, g, target.path, l.linked)
 		if err != nil {
 			return err
 		}
@@ -80,11 +80,12 @@ func Remove(ctx context.Context, g git.Git, o RemoveOptions) error {
 }
 
 // unsavedWork lists what exists only in the worktree at path and in the
-// repositories of its submodules, which are removed with it.
+// repositories of its submodules, which are removed with it. linked are the
+// worktrees of the repository, of which others can be inside this one.
 //
 // Ignored files are not listed: git does not count them as work either. Nor
 // does it look at a worktree whose directory is gone.
-func unsavedWork(ctx context.Context, g git.Git, path string) ([]string, error) {
+func unsavedWork(ctx context.Context, g git.Git, path string, linked []entry) ([]string, error) {
 	if _, err := os.Lstat(path); errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
 	}
@@ -103,6 +104,7 @@ func unsavedWork(ctx context.Context, g git.Git, path string) ([]string, error) 
 		return nil, err
 	}
 	work = append(work, unreached...)
+	work = append(work, worktreesInside(path, linked)...)
 
 	dirs, err := gitDirsOf(ctx, top)
 	if err != nil {
@@ -154,6 +156,23 @@ func unsavedWork(ctx context.Context, g git.Git, path string) ([]string, error) 
 		work = append(work, lines...)
 	}
 	return work, nil
+}
+
+// worktreesInside returns a line of an UnsavedError for each of the worktrees
+// linked that is inside the one at path, and whose files go with it.
+//
+// "git status" does not show one that is in a directory that git ignores, as
+// .worktrees is by what ensureIgnored writes, which holds for every worktree.
+// What is in it is not looked at: git does that when it removes it. One that
+// git finds nothing of has nothing to lose.
+func worktreesInside(path string, linked []entry) []string {
+	var lines []string
+	for _, other := range linked {
+		if strings.HasPrefix(other.path, path+"/") && !other.prunable {
+			lines = append(lines, fmt.Sprintf("worktree %s, which is inside this one", git.Printable(other.path)))
+		}
+	}
+	return lines
 }
 
 // linkedWorktrees returns a line of an UnsavedError for each worktree of the

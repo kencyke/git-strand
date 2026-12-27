@@ -668,6 +668,44 @@ func TestRemoveLeavesALockedWorktreeToGit(t *testing.T) {
 	}
 }
 
+// Another worktree of the repository can be inside the one that goes. Where the
+// path is .worktrees there too, as with "git worktree add .worktrees/inner",
+// git ignores it by the line that Add has written to info/exclude.
+func TestRemoveLeavesAWorktreeThatHasAnotherOneInside(t *testing.T) {
+	repo := gittest.NewRepo(t)
+	repo.Commit("first")
+	path, _ := add(t, repo.Dir, worktree.AddOptions{Name: "topic"})
+	inside := filepath.Join(path, ".worktrees", "inner")
+	run(t, path, "worktree", "add", "--quiet", "--detach", inside)
+	write(t, filepath.Join(inside, "note.txt"), "not committed")
+	// git finds nothing of this one any more.
+	gone := filepath.Join(path, ".worktrees", "gone")
+	run(t, path, "worktree", "add", "--quiet", "--detach", gone)
+	if err := os.RemoveAll(gone); err != nil {
+		t.Fatal(err)
+	}
+	// This one is next to the worktree, and its path starts with the same characters.
+	beside, _ := add(t, repo.Dir, worktree.AddOptions{Name: "topic-2"})
+
+	unsaved := checkUnsaved(t, remove(t, repo.Dir, worktree.RemoveOptions{Name: "topic"}), path)
+
+	if want := []string{"worktree " + inside + ", which is inside this one"}; !slices.Equal(unsaved.Work, want) {
+		t.Errorf("work = %q, want %q", unsaved.Work, want)
+	}
+	if got := readFile(t, filepath.Join(inside, "note.txt")); got != "not committed" {
+		t.Errorf("the file in the worktree inside = %q, want it untouched", got)
+	}
+
+	run(t, path, "worktree", "remove", "--force", inside)
+	if err := remove(t, repo.Dir, worktree.RemoveOptions{Name: "topic"}); err != nil {
+		t.Fatalf("Remove once there is no worktree inside: %v", err)
+	}
+	checkRemoved(t, path)
+	if _, err := os.Stat(beside); err != nil {
+		t.Errorf("the worktree beside it is gone: %v", err)
+	}
+}
+
 // git does not look at such a worktree either.
 func TestRemoveOfAWorktreeWhoseDirectoryIsGone(t *testing.T) {
 	repo, path := withSubmodules(t)

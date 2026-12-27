@@ -206,6 +206,19 @@ exec git -C .worktrees/outer/vendor/lib strand worktree remove inner
 exec git strand worktree remove outer
 ! exists .worktrees/outer
 
+# A worktree can be made inside another one, where git ignores .worktrees as
+# well. It does not go with the one around it.
+exec git strand worktree add around
+exec git -C .worktrees/around worktree add --quiet .worktrees/inner
+exec git -C .worktrees/around status --porcelain
+! stdout .
+exec sh -c 'git strand worktree remove around; test $? -eq 3'
+stderr '^  worktree .*/app/\.worktrees/around/\.worktrees/inner, which is inside this one$'
+exists .worktrees/around/.worktrees/inner
+exec git worktree remove --force .worktrees/around/.worktrees/inner
+exec git strand worktree remove around
+! exists .worktrees/around
+
 # A worktree whose directory was deleted by hand goes as with git.
 exec git strand worktree add deleted
 rm .worktrees/deleted
