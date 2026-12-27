@@ -515,6 +515,54 @@ func TestAddClosesACopyToThoseWhomADirectoryOfTheOriginalKeepsOut(t *testing.T) 
 	}
 }
 
+// A copy is in the group of whoever makes it, or of its directory. The
+// original can be open to another group.
+func TestAddClosesACopyToAGroupThatIsNotThatOfTheOriginal(t *testing.T) {
+	groups, err := os.Getgroups()
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := slices.IndexFunc(groups, func(group int) bool { return group != os.Getegid() })
+	if other < 0 {
+		t.Skip("the user is in one group alone")
+	}
+	repo := gittest.NewRepo(t)
+	repo.WriteFile(".gitignore", "/shared/\n/own/\n")
+	repo.WriteFile(".worktreeinclude", "shared/\nown/\n")
+	repo.Commit("first")
+	// Each in a directory at 0750.
+	repo.WriteFile("shared/key", "content")
+	repo.WriteFile("own/key", "content")
+	for _, name := range []string{"shared/key", "own/key"} {
+		if err := os.Chmod(filepath.Join(repo.Dir, name), 0o640); err != nil { //nolint:gosec // G302: open to the group, which the test is about
+			t.Fatal(err)
+		}
+	}
+	for _, name := range []string{"shared", "shared/key"} {
+		if err := os.Chown(filepath.Join(repo.Dir, name), -1, groups[other]); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	path, _ := add(t, repo.Dir, worktree.AddOptions{Name: "topic"})
+
+	// The directories above the files let the group through only if the umask
+	// leaves that to the top of the working tree.
+	file, dir := modeOfNew(t, 0o640), modeOfNew(t, 0o750)
+	if modeOf(t, repo.Dir)&0o010 == 0 {
+		file, dir = 0o600, 0o700
+	}
+	want := map[string]fs.FileMode{"shared": 0o700, "shared/key": 0o600, "own": dir, "own/key": file}
+	for name, mode := range want {
+		if got := modeOf(t, filepath.Join(path, name)); got != mode {
+			t.Errorf("mode of %s = %v, want %v", name, got, mode)
+		}
+	}
+	if got := readFile(t, filepath.Join(path, "shared", "key")); got != "content" {
+		t.Errorf("shared/key = %q, want the content of the original", got)
+	}
+}
+
 func TestAddChecksOutSubmodulesRecursively(t *testing.T) {
 	repo := gittest.NewRepo(t)
 	leaf := gittest.InitRepo(t)

@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 
 	"github.com/kencyke/git-strand/internal/git"
 )
@@ -296,7 +297,9 @@ func obstacle(from, to *os.Root, submodules []string, path string) (string, erro
 // A copy is open to nobody whom the original is closed to. A file that the
 // group or others may read can be in a directory that does not let them
 // through, and the worktree has another directory there: one that the
-// checkout made, as open as the umask has it.
+// checkout made, as open as the umask has it. And a copy is in the group of
+// whoever makes it, or in that of its directory, which need not be the group
+// that the original is open to.
 type copier struct {
 	from, to *os.Root
 	// reach has what within has found.
@@ -362,18 +365,56 @@ func (c *copier) copyFile(name string) error {
 	if err != nil {
 		return err
 	}
-	if _, err := io.Copy(out, in); err != nil {
-		_ = out.Close() // the copy error is the one to report
+	// While the file has nothing in it.
+	err = closeToAnotherGroup(info, out.Stat, out.Chmod)
+	if err == nil {
+		_, err = io.Copy(out, in)
+	}
+	if err != nil {
+		_ = out.Close() // the error so far is the one to report
 		return err
 	}
 	return out.Close()
 }
 
+// closeToAnotherGroup takes the permission bits for the group from a copy
+// whose group is not that of original. stat and chmod are those of the copy.
+//
+// The group is not changed: its members are the ones the original is open
+// to, and the user need not be one of them.
+func closeToAnotherGroup(original fs.FileInfo, stat func() (fs.FileInfo, error), chmod func(fs.FileMode) error) error {
+	made, err := stat()
+	if err != nil {
+		return err
+	}
+	if made.Mode()&0o070 == 0 {
+		return nil
+	}
+	was, ok := groupOf(original)
+	if is, also := groupOf(made); ok && also && was == is {
+		return nil
+	}
+	// With the bits that are not permissions, as the one that has a directory
+	// hand its group to what is made in it.
+	return chmod(made.Mode() &^ 0o070)
+}
+
+// groupOf returns the group of the file that info is of, if the system has
+// one for it.
+func groupOf(info fs.FileInfo) (uint32, bool) {
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	if !ok {
+		return 0, false
+	}
+	return stat.Gid, true
+}
+
 // makeDirs creates the directory dir of the worktree, and those above it,
 // where the worktree lacks them. Each one has the mode of the directory that
 // it is a copy of, as far as those above that one let anybody through, so
-// that it lets in nobody whom the original keeps out. The umask takes away
-// more. The owner can always write, as the files are still to come.
+// that it lets in nobody whom the original keeps out, and none of them to a
+// group that is not the one of the original. The umask takes away more. The
+// owner can always write, as the files are still to come.
 //
 // A directory that the worktree has is left as it is: git made it.
 func (c *copier) makeDirs(dir string) error {
@@ -399,5 +440,10 @@ func (c *copier) makeDirs(dir string) error {
 	if err != nil {
 		return err
 	}
-	return c.to.Mkdir(dir, (info.Mode().Perm()|0o700)&bits)
+	if err := c.to.Mkdir(dir, (info.Mode().Perm()|0o700)&bits); err != nil {
+		return err
+	}
+	return closeToAnotherGroup(info,
+		func() (fs.FileInfo, error) { return c.to.Lstat(dir) },
+		func(mode fs.FileMode) error { return c.to.Chmod(dir, mode) })
 }
