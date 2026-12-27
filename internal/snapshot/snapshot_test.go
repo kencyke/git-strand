@@ -3,6 +3,7 @@ package snapshot_test
 import (
 	"bytes"
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -168,6 +169,126 @@ func TestCreateAgainGivesTheSameCommitLater(t *testing.T) {
 	}
 }
 
+// The snapshot is the same if the working tree, HEAD and the message are. Who
+// asks is not looked at.
+func TestCreateAgainByAnotherUserGivesTheSameCommit(t *testing.T) {
+	repo := repoWithChanges(t)
+	first, _ := create(t, repo.Dir, snapshot.CreateOptions{Name: "exp"})
+	t.Setenv("GIT_AUTHOR_NAME", "Somebody Else")
+	t.Setenv("GIT_COMMITTER_EMAIL", "else@example.com")
+
+	again, _ := create(t, repo.Dir, snapshot.CreateOptions{Name: "exp"})
+
+	if again != first {
+		t.Errorf("commit = %s, want the commit the snapshot is, %s", again, first)
+	}
+}
+
+// git ends a message with a newline if it has none.
+func TestCreateAgainComparesTheMessageAsGitRecordsIt(t *testing.T) {
+	repo := repoWithChanges(t)
+	first, _ := create(t, repo.Dir, snapshot.CreateOptions{Name: "exp", Message: "Try it\n"})
+
+	again, _ := create(t, repo.Dir, snapshot.CreateOptions{Name: "exp", Message: "Try it"})
+
+	if again != first {
+		t.Errorf("commit = %s, want the commit the snapshot is, %s", again, first)
+	}
+	var out bytes.Buffer
+	_, err := snapshot.Create(t.Context(), gitIn(repo.Dir), snapshot.CreateOptions{Name: "exp", Message: "Try it\n\n"}, &out)
+	if _, ok := errors.AsType[*snapshot.ExistsError](err); !ok {
+		t.Errorf("with one more newline: error = %v, want an ExistsError", err)
+	}
+}
+
+// signWith makes git in repo sign with a program that stands in for gpg, and
+// returns a function that says how often the program has run. Each signature
+// is another one, as those of gpg are, which have the time in them.
+func signWith(t *testing.T, repo gittest.Repo) (runs func() int) {
+	t.Helper()
+	program := filepath.Join(t.TempDir(), "sign")
+	// git runs "<program> --status-fd=2 -bsau <key>" with what to sign on
+	// standard input, and looks for the status line.
+	const script = `#!/bin/sh
+echo run >>"$0.log"
+cat >/dev/null
+printf '%s\n' '-----BEGIN PGP SIGNATURE-----' '' "$(wc -l <"$0.log")" '-----END PGP SIGNATURE-----'
+printf '\n[GNUPG:] SIG_CREATED \n' >&2
+`
+	if err := os.WriteFile(program, []byte(script), 0o700); err != nil { //nolint:gosec // G306: a program has to be executable
+		t.Fatal(err)
+	}
+	repo.Git("config", "gpg.program", program)
+	return func() int {
+		t.Helper()
+		log, err := os.ReadFile(program + ".log")
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			t.Fatal(err)
+		}
+		return bytes.Count(log, []byte("\n"))
+	}
+}
+
+// "git commit-tree" leaves commit.gpgSign to its caller.
+func TestCreateSignsTheCommitIfTheConfigurationSaysSo(t *testing.T) {
+	tests := []struct {
+		name string
+		// gpgSign is the value of commit.gpgSign, which is not set if this is empty.
+		gpgSign    string
+		wantSigned bool
+	}{
+		{name: "true", gpgSign: "true", wantSigned: true},
+		{name: "false", gpgSign: "false"},
+		{name: "not set"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			repo := repoWithChanges(t)
+			runs := signWith(t, repo)
+			if tt.gpgSign != "" {
+				repo.Git("config", "commit.gpgSign", tt.gpgSign)
+			}
+
+			commit, _ := create(t, repo.Dir, snapshot.CreateOptions{Name: "exp"})
+
+			signed := strings.Contains(repo.Git("cat-file", "commit", commit), "\ngpgsig -----BEGIN PGP SIGNATURE-----\n")
+			wantRuns := 0
+			if tt.wantSigned {
+				wantRuns = 1
+			}
+			if signed != tt.wantSigned || runs() != wantRuns {
+				t.Errorf("signed = %t after %d runs of the program, want %t after %d", signed, runs(), tt.wantSigned, wantRuns)
+			}
+		})
+	}
+}
+
+// A commit made again to be compared would have another signature, and so
+// another id.
+func TestCreateAgainGivesTheSameSignedCommit(t *testing.T) {
+	repo := repoWithChanges(t)
+	runs := signWith(t, repo)
+	repo.Git("config", "commit.gpgSign", "true")
+	first, _ := create(t, repo.Dir, snapshot.CreateOptions{Name: "exp"})
+
+	again, messages := create(t, repo.Dir, snapshot.CreateOptions{Name: "exp"})
+
+	if again != first || runs() != 1 {
+		t.Errorf("commit = %s after %d runs of the program, want the commit the snapshot is, %s, signed once", again, runs(), first)
+	}
+	if !strings.HasPrefix(messages, "refs/strand/snapshots/exp is already ") {
+		t.Errorf("messages = %q, want them to say that the snapshot exists", messages)
+	}
+
+	// Nor is one made to find that the snapshot is another commit.
+	repo.WriteFile("changed.txt", "newer\n")
+	var out bytes.Buffer
+	_, err := snapshot.Create(t.Context(), gitIn(repo.Dir), snapshot.CreateOptions{Name: "exp"}, &out)
+	if _, ok := errors.AsType[*snapshot.ExistsError](err); !ok || runs() != 1 {
+		t.Errorf("after a change: error = %v after %d runs of the program, want an ExistsError and no further run", err, runs())
+	}
+}
+
 func TestCreateDoesNotMoveASnapshot(t *testing.T) {
 	tests := []struct {
 		name   string
@@ -182,6 +303,11 @@ func TestCreateDoesNotMoveASnapshot(t *testing.T) {
 		}},
 		{name: "HEAD moved", change: func(repo gittest.Repo) snapshot.CreateOptions {
 			repo.Git("commit", "--quiet", "-m", "staged", "--", "staged.txt")
+			return snapshot.CreateOptions{Name: "exp"}
+		}},
+		// The files are the same, on top of another commit.
+		{name: "HEAD was amended", change: func(repo gittest.Repo) snapshot.CreateOptions {
+			repo.Git("commit", "--quiet", "--amend", "--only", "-m", "reworded")
 			return snapshot.CreateOptions{Name: "exp"}
 		}},
 		{name: "everything was committed", change: func(repo gittest.Repo) snapshot.CreateOptions {

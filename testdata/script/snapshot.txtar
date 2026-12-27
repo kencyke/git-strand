@@ -47,6 +47,16 @@ cp $WORK/newer.txt app.txt
 stderr '^git-strand: the snapshot ''topic'' exists and is another commit, [0-9a-f]+; a snapshot is not moved$'
 stderr '^To take the name again, first: git strand snapshot remove topic$'
 
+# git signs the commit if commit.gpgSign says so, as it signs one of "git
+# commit". Here that is said for one command, and a program stands in for gpg.
+chmod 755 $WORK/sign
+exec git -c commit.gpgSign=true -c gpg.program=$WORK/sign strand snapshot create signed
+exec git cat-file commit refs/strand/snapshots/signed
+stdout '^gpgsig -----BEGIN PGP SIGNATURE-----$'
+exec git cat-file commit refs/strand/snapshots/topic
+! stdout gpgsig
+exec git strand snapshot remove signed
+
 # git publishes it: an experiment that runs elsewhere fetches the commit from there.
 exec git push --quiet origin refs/strand/snapshots/topic
 exec git -C $WORK/remote.git rev-parse refs/strand/snapshots/topic
@@ -125,3 +135,10 @@ newer
 -- include.txt --
 /docs/local.txt
 /.worktrees/
+-- sign --
+#!/bin/sh
+# git runs this as it runs gpg: what to sign is on standard input, and the
+# line on standard error says that it was signed.
+cat >/dev/null
+printf '%s\n' '-----BEGIN PGP SIGNATURE-----' '' 'not a signature' '-----END PGP SIGNATURE-----'
+printf '\n[GNUPG:] SIG_CREATED \n' >&2

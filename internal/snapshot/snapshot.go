@@ -126,8 +126,9 @@ func (e *ExistsError) Error() string {
 // the ref of the snapshot for it. It returns the id of the commit, which is
 // HEAD itself if the working tree has nothing that HEAD lacks.
 //
-// The commit has what "git add --all" would add. The branch, HEAD and the
-// index are left as they are, and no hook runs.
+// The commit has what "git add --all" would add, and is signed if
+// commit.gpgSign says so. The branch, HEAD and the index are left as they
+// are, and no hook runs.
 //
 // It tells messages what the snapshot has, and warns of each submodule that it
 // moves to a commit that no remote is known to have.
@@ -179,24 +180,22 @@ func Create(ctx context.Context, g git.Git, o CreateOptions, messages io.Writer)
 
 	commit := head
 	if tree != headTree {
-		committer := g
-		if existing != "" {
-			// With the dates of the commit the snapshot is, git makes that
-			// very commit again if everything else is the same too, and
-			// another one if anything differs.
-			dates, err := g.Output(ctx, "show", "--no-patch", "--no-show-signature", "--format=%ad%n%cd", "--date=raw", existing, "--")
+		message := cmp.Or(o.Message, "Snapshot "+o.Name)
+		if existing == "" {
+			if commit, err = commitTree(ctx, g, tree, head, message); err != nil {
+				return "", err
+			}
+		} else {
+			// The commit is not made again to be compared: its date would be
+			// another one, and so would its signature.
+			same, err := isCommitOf(ctx, g, existing, tree, head, message)
 			if err != nil {
 				return "", err
 			}
-			authored, committed, _ := strings.Cut(dates, "\n")
-			// "@" marks seconds since the epoch, which git otherwise takes
-			// for something else when they are few.
-			committer = g.WithEnv("GIT_AUTHOR_DATE=@"+authored, "GIT_COMMITTER_DATE=@"+committed)
-		}
-		message := cmp.Or(o.Message, "Snapshot "+o.Name)
-		commit, err = committer.Output(ctx, "commit-tree", tree, "-p", head, "-m", message)
-		if err != nil {
-			return "", err
+			if !same {
+				return "", &ExistsError{Name: o.Name, Commit: existing}
+			}
+			commit = existing
 		}
 	}
 	switch existing {
@@ -219,6 +218,50 @@ func Create(ctx context.Context, g git.Git, o CreateOptions, messages io.Writer)
 		}
 	}
 	return commit, nil
+}
+
+// commitTree makes the commit of tree on top of head and returns its id.
+//
+// The commit is signed if commit.gpgSign says so, as one of "git commit" is:
+// "git commit-tree" leaves that variable to its caller.
+func commitTree(ctx context.Context, g git.Git, tree, head, message string) (string, error) {
+	sign, err := g.Output(ctx, "config", "--type=bool", "--default", "false", "--get", "commit.gpgSign")
+	if err != nil {
+		return "", err
+	}
+	args := []string{"commit-tree", tree, "-p", head, "-m", message}
+	if sign == "true" {
+		// Without a key, git takes user.signingKey, or else the committer.
+		args = append(args, "-S")
+	}
+	return g.Output(ctx, args...)
+}
+
+// isCommitOf reports whether commit is one that commitTree makes of tree,
+// head and message: its tree is tree, its only parent is head, and its
+// message is message.
+func isCommitOf(ctx context.Context, g git.Git, commit, tree, head, message string) (bool, error) {
+	object, err := g.Output(ctx, "cat-file", "commit", commit)
+	if err != nil {
+		return false, err
+	}
+	// The first empty line ends the header.
+	header, recorded, _ := strings.Cut(object, "\n\n")
+	var trees, parents []string
+	for line := range strings.SplitSeq(header, "\n") {
+		// A line that continues the one before it, as those of a signature
+		// do, starts with a space and so has no key.
+		switch key, value, _ := strings.Cut(line, " "); key {
+		case "tree":
+			trees = append(trees, value)
+		case "parent":
+			parents = append(parents, value)
+		}
+	}
+	// git ends a message with a newline if it has none, and Output leaves out
+	// the last one of what git printed.
+	return slices.Equal(trees, []string{tree}) && slices.Equal(parents, []string{head}) &&
+		recorded == strings.TrimSuffix(message, "\n"), nil
 }
 
 // writeTree returns the tree that "git add --all" followed by "git

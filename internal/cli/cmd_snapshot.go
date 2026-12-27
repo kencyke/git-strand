@@ -45,7 +45,7 @@ func snapshotCreateCommand() *cli.Command {
 		Name:      "create",
 		Usage:     "make a commit of the working tree and a ref for it",
 		ArgsUsage: "<name>",
-		Description: `Makes a commit of the working tree on top of HEAD, and the ref refs/strand/snapshots/<name> for it. The commit has what "git add --all" would add: the changes, staged or not, and the untracked files, but no file that git ignores and no change to one that is marked skip-worktree or assume-unchanged. It is made in the user's name, as "git commit" makes one, and no hook runs. If the working tree has nothing that HEAD lacks, the snapshot is HEAD itself.
+		Description: `Makes a commit of the working tree on top of HEAD, and the ref refs/strand/snapshots/<name> for it. The commit has what "git add --all" would add: the changes, staged or not, and the untracked files, but no file that git ignores and no change to one that is marked skip-worktree or assume-unchanged. It is made in the user's name and signed if commit.gpgSign says so, as "git commit" makes one, and no hook runs. If the working tree has nothing that HEAD lacks, the snapshot is HEAD itself.
 
 The id of the commit is printed on standard output and everything else on standard error, which lists what the commit has that HEAD lacks:
 
