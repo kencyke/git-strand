@@ -1056,6 +1056,94 @@ func TestAddLeavesExcludeAloneIfTheDirectoryIsIgnored(t *testing.T) {
 	}
 }
 
+// A .gitignore that is a list of what is allowed ignores every file, and no
+// directory. git cannot tell which of the two a path is before it exists. And
+// what a .gitignore shows, info/exclude does not hide.
+func TestAddWarnsOfWorktreesThatAnAllowListShows(t *testing.T) {
+	repo := gittest.NewRepo(t)
+	repo.WriteFile(".gitignore", "*\n!*/\n!.gitignore\n!*.go\n")
+	repo.WriteFile("main.go", "package main\n")
+	repo.Commit("first")
+	exclude := filepath.Join(repo.Dir, ".git", "info", "exclude")
+	before := readFile(t, exclude)
+
+	_, messages := add(t, repo.Dir, worktree.AddOptions{Name: "one"})
+
+	if status := repo.Git("status", "--porcelain"); status != "?? .worktrees/" {
+		t.Fatalf("status of the main working tree = %q, want the case that the warning is for", status)
+	}
+	want := "Warning: git does not ignore " + filepath.Join(repo.Dir, ".worktrees") + ": the pattern !*/ in .gitignore shows it."
+	if !strings.Contains(messages, want) {
+		t.Errorf("messages = %q, want them to contain %q", messages, want)
+	}
+	if after := readFile(t, exclude); after != before {
+		t.Errorf("info/exclude = %q, want it unchanged, as a line there has no effect: %q", after, before)
+	}
+
+	repo.WriteFile(".gitignore", "*\n!*/\n!.gitignore\n!*.go\n/.worktrees/\n")
+	repo.Commit("ignore the worktrees")
+	_, again := add(t, repo.Dir, worktree.AddOptions{Name: "two"})
+
+	if again != "" {
+		t.Errorf("messages = %q, want none once the .gitignore hides the worktrees", again)
+	}
+	if status := repo.Git("status", "--porcelain"); status != "" {
+		t.Errorf("status of the main working tree = %q, want the worktrees ignored", status)
+	}
+}
+
+// A pattern that shows the worktrees can also be in info/exclude or in the
+// file that core.excludesFile names. A line in info/exclude comes after the
+// one and before the other, and hides them.
+func TestAddHidesWorktreesThatAnAllowListOutsideTheWorkingTreeShows(t *testing.T) {
+	const allowed = "*\n!*/\n!*.go\n"
+	tests := []struct {
+		name string
+		// list puts the list where git reads it for repo.
+		list func(t *testing.T, repo gittest.Repo)
+		// before is what info/exclude has before the line for the worktrees.
+		before string
+	}{
+		{
+			name: "in info/exclude",
+			list: func(t *testing.T, repo gittest.Repo) {
+				write(t, filepath.Join(repo.Dir, ".git", "info", "exclude"), allowed)
+			},
+			before: allowed,
+		},
+		{
+			name: "in core.excludesFile",
+			list: func(t *testing.T, repo gittest.Repo) {
+				// A name that says nothing: only where the file is does.
+				file := filepath.Join(t.TempDir(), ".gitignore")
+				write(t, file, allowed)
+				write(t, filepath.Join(repo.Dir, ".git", "info", "exclude"), "")
+				repo.Git("config", "core.excludesFile", file)
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			repo := gittest.NewRepo(t)
+			repo.WriteFile("main.go", "package main\n")
+			repo.Commit("first")
+			tt.list(t, repo)
+
+			_, messages := add(t, repo.Dir, worktree.AddOptions{Name: "one"})
+
+			if got, want := readFile(t, filepath.Join(repo.Dir, ".git", "info", "exclude")), tt.before+"/.worktrees/\n"; got != want {
+				t.Errorf("info/exclude = %q, want %q", got, want)
+			}
+			if !strings.Contains(messages, "Added /.worktrees/ to ") || strings.Contains(messages, "Warning") {
+				t.Errorf("messages = %q, want the line added and no warning", messages)
+			}
+			if status := repo.Git("status", "--porcelain"); status != "" {
+				t.Errorf("status of the main working tree = %q, want the worktrees ignored", status)
+			}
+		})
+	}
+}
+
 func TestAddKeepsTheWorktreesWhereTheConfigurationSays(t *testing.T) {
 	repo := gittest.NewRepo(t)
 	repo.Commit("first")

@@ -112,9 +112,6 @@ func Add(ctx context.Context, g git.Git, o AddOptions, messages io.Writer) (stri
 	if err != nil {
 		return "", err
 	}
-	if err := l.ensureIgnored(ctx, g, o.Name, messages); err != nil {
-		return "", err
-	}
 
 	args := []string{"worktree", "add"}
 	if o.NewBranch != nil {
@@ -142,7 +139,13 @@ func Add(ctx context.Context, g git.Git, o AddOptions, messages io.Writer) (stri
 	}
 
 	incomplete := &IncompleteError{Name: o.Name, Path: path, Locked: o.Lock}
-	created, err := g.InOtherRepo(ctx, path)
+	// Asked now that the worktree is there: of a path that does not exist, git
+	// cannot tell whether a pattern for directories alone matches it.
+	err = l.ensureIgnored(ctx, g, o.Name, messages)
+	var created git.Git
+	if err == nil {
+		created, err = g.InOtherRepo(ctx, path)
+	}
 	if err == nil {
 		err = files.copyTo(ctx, created, path, messages)
 	}
@@ -298,9 +301,10 @@ func (e *entry) findTop(ctx context.Context, g git.Git) error {
 }
 
 // ensureIgnored makes git ignore the directory of the worktrees if it is
-// inside the main working tree. A worktree there that git does not ignore
-// shows up as untracked, and "git add --all" would record it as a repository
-// embedded in this one.
+// inside the main working tree and git does not ignore the worktree name
+// there, which exists. A worktree that git does not ignore shows up as
+// untracked, and "git add --all" would record it as a repository embedded in
+// this one.
 //
 // Where git does not tell where the main working tree is, nothing tells
 // whether the directory is inside it, and ensureIgnored only says so.
@@ -321,12 +325,21 @@ func (l layout) ensureIgnored(ctx context.Context, g git.Git, name string, messa
 	if err != nil {
 		return err
 	}
-	// The final slash says that the path, which does not exist yet, is a directory.
-	_, err = main.Output(ctx, "check-ignore", "--quiet", "--", rel+"/"+name+"/")
-	if err == nil {
+	// With --verbose, git also answers with a pattern that shows the path.
+	// The records are the file of the pattern, its line, the pattern and the
+	// path.
+	asked := "./" + rel + "/" + name + "\x00"
+	match, err := main.WithStdin(strings.NewReader(asked)).OutputZ(ctx, "check-ignore", "--verbose", "--stdin", "-z")
+	switch {
+	case err != nil && !git.ExitedWith(err, 1):
+		return err
+	case err == nil && (len(match) < 3 || !strings.HasPrefix(match[2], "!")):
 		return nil
-	}
-	if !git.ExitedWith(err, 1) {
+	case err == nil && inWorkingTree(match[0]):
+		// A line in info/exclude does not undo a pattern of a .gitignore,
+		// which is where a list of what is allowed has such a pattern. It does
+		// undo one of info/exclude itself and of core.excludesFile.
+		_, err := fmt.Fprintf(messages, "Warning: git does not ignore %s: the pattern %s in %s shows it. It is not listed in info/exclude; have git ignore it.\n", l.dir, git.Printable(match[2]), git.Printable(match[0]))
 		return err
 	}
 
@@ -340,6 +353,14 @@ func (l layout) ensureIgnored(ctx context.Context, g git.Git, name string, messa
 	}
 	_, err = fmt.Fprintf(messages, "Added %s to %s, so that git ignores the worktrees.\n", pattern, exclude)
 	return err
+}
+
+// inWorkingTree reports whether source, the file of a pattern as "git
+// check-ignore" names it, is a .gitignore of the working tree. git names such
+// a file by its path from the top of the working tree, and info/exclude and
+// core.excludesFile by where they are.
+func inWorkingTree(source string) bool {
+	return !filepath.IsAbs(source) && filepath.Base(source) == ".gitignore"
 }
 
 // escapePattern makes path match only itself as a gitignore pattern.
