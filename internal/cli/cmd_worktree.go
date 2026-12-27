@@ -52,7 +52,9 @@ The submodules are checked out with "git submodule update --init", which initial
 
 git clones each submodule from its remote. A commit that it does not get from there, as one that was made here and is not pushed, is taken from the submodule of the working tree the command is run in, or else of the main working tree, if it is checked out there and has the commit. The command says so on standard error. Nothing but the commit is taken, and no ref is made for it: the new worktree has repositories of its own for its submodules, as before.
 
-The files copied are those that match a pattern in the .worktreeinclude file at the top of that working tree and that git ignores. The file has the syntax of .gitignore and git does the matching, so a tracked file is never copied. A file that the new worktree already has is left as it is. Without a .worktreeinclude nothing is copied.
+The files copied are those that match a pattern in the .worktreeinclude file at the top of that working tree and that git ignores. The file has the syntax of .gitignore and git does the matching, so a tracked file is never copied. Without a .worktreeinclude nothing is copied.
+
+A file is left out, with a warning, if the new worktree has taken its place: by a file of that name, or by a file or a symbolic link where a directory of it would be.
 
 The path of the new worktree is printed on standard output and everything else on standard error. Nothing is printed on standard output if the command fails, and a shell takes cd "" for a success that stays where it is, so go there only after a success:
 

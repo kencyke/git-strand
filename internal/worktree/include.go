@@ -9,7 +9,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"syscall"
 
 	"github.com/kencyke/git-strand/internal/git"
 )
@@ -75,8 +74,7 @@ func (f ignoredFiles) copyTo(dest string, messages io.Writer) error {
 	copied := 0
 	if len(f.paths) > 0 {
 		// Roots keep every read inside the working tree and every write
-		// inside the worktree: a directory on the way can be a symbolic link
-		// that the checked-out commit tracks.
+		// inside the worktree, whatever the checked-out commit has there.
 		from, err := os.OpenRoot(f.source)
 		if err != nil {
 			return err
@@ -88,12 +86,15 @@ func (f ignoredFiles) copyTo(dest string, messages io.Writer) error {
 		}
 		defer to.Close() //nolint:errcheck // a directory handle; the files are closed where they are written
 		for _, path := range f.paths {
-			skipped, err := copyFile(from, to, filepath.FromSlash(path))
+			why, err := obstacle(from, to, path)
+			if err == nil && why == "" {
+				err = copyFile(from, to, filepath.FromSlash(path))
+			}
 			if err != nil {
 				return fmt.Errorf("copying %s: %w", path, err)
 			}
-			if skipped != "" {
-				if _, err := fmt.Fprintf(messages, "warning: not copying %s: %s\n", path, skipped); err != nil {
+			if why != "" {
+				if _, err := fmt.Fprintf(messages, "warning: not copying %s: %s\n", path, why); err != nil {
 					return err
 				}
 				continue
@@ -109,9 +110,11 @@ func (f ignoredFiles) copyTo(dest string, messages io.Writer) error {
 	return err
 }
 
-// copyFile copies one regular file or symbolic link. If it leaves the file
-// out, it returns why.
-func copyFile(from, to *os.Root, name string) (skipped string, err error) {
+// obstacle returns why the file at path, with slashes, cannot go to the same
+// path in the worktree: what the file is, or what the worktree has there. It
+// is empty if nothing is in the way.
+func obstacle(from, to *os.Root, path string) (string, error) {
+	name := filepath.FromSlash(path)
 	info, err := from.Lstat(name)
 	if err != nil {
 		return "", err
@@ -120,40 +123,64 @@ func copyFile(from, to *os.Root, name string) (skipped string, err error) {
 	if !info.Mode().IsRegular() && info.Mode()&fs.ModeSymlink == 0 {
 		return "it is not a file or a symbolic link", nil
 	}
-	switch _, err := to.Lstat(name); {
-	case err == nil:
+	// From the top down, so that each directory is looked at where it is and
+	// not where a symbolic link above it leads: a file written through a link
+	// lands at a path that nothing has git ignore.
+	for i, c := range name {
+		if c != filepath.Separator {
+			continue
+		}
+		switch info, err := to.Lstat(name[:i]); {
+		case errors.Is(err, fs.ErrNotExist):
+			return "", nil // and nothing below it
+		case err != nil:
+			return "", err
+		case info.Mode()&fs.ModeSymlink != 0:
+			return "the worktree has a symbolic link where its directory would be", nil
+		case !info.IsDir():
+			return "the worktree has a file where its directory would be", nil
+		}
+	}
+	if _, err := to.Lstat(name); err == nil {
 		return "the worktree has a file of that name", nil
-	case errors.Is(err, syscall.ENOTDIR):
-		return "the worktree has a file where its directory would be", nil
-	case !errors.Is(err, fs.ErrNotExist):
+	} else if !errors.Is(err, fs.ErrNotExist) {
 		return "", err
+	}
+	return "", nil
+}
+
+// copyFile copies one regular file or symbolic link to where the worktree
+// has nothing in its way.
+func copyFile(from, to *os.Root, name string) error {
+	info, err := from.Lstat(name)
+	if err != nil {
+		return err
 	}
 	if dir := filepath.Dir(name); dir != "." {
 		// As git creates the directories of a checkout: the umask decides.
 		if err := to.MkdirAll(dir, 0o777); err != nil {
-			return "", err
+			return err
 		}
 	}
-
 	if info.Mode()&fs.ModeSymlink != 0 {
 		target, err := from.Readlink(name)
 		if err != nil {
-			return "", err
+			return err
 		}
-		return "", to.Symlink(target, name)
+		return to.Symlink(target, name)
 	}
 	in, err := from.Open(name)
 	if err != nil {
-		return "", err
+		return err
 	}
 	defer in.Close() //nolint:errcheck // opened for reading
 	out, err := to.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, info.Mode().Perm())
 	if err != nil {
-		return "", err
+		return err
 	}
 	if _, err := io.Copy(out, in); err != nil {
 		_ = out.Close() // the copy error is the one to report
-		return "", err
+		return err
 	}
-	return "", out.Close()
+	return out.Close()
 }

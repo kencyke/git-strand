@@ -177,31 +177,68 @@ func TestAddLeavesAFileOfTheCheckoutAlone(t *testing.T) {
 	}
 }
 
-// A copy must not leave the worktree through a symbolic link that the
-// checked-out commit tracks.
-func TestAddDoesNotWriteThroughASymlinkOutOfTheWorktree(t *testing.T) {
-	repo := gittest.NewRepo(t)
-	outside := t.TempDir()
-	repo.WriteFile(".gitignore", "/local/\n")
-	repo.WriteFile(".worktreeinclude", "local/\n")
-	repo.Commit("first")
-	repo.Git("switch", "--quiet", "-c", "links-out")
-	if err := os.Symlink(outside, filepath.Join(repo.Dir, "local")); err != nil {
-		t.Fatal(err)
+// A copy must not go through a symbolic link that the checked-out commit
+// tracks: not out of the worktree, and not to another directory of it, where
+// git does not ignore the file.
+func TestAddDoesNotWriteThroughASymlinkOfTheWorktree(t *testing.T) {
+	tests := []struct {
+		name string
+		// target makes the directory that the link leads to, and returns what
+		// the link has for it.
+		target func(t *testing.T, repo gittest.Repo) (link, dir string)
+	}{
+		{
+			name: "out of the worktree",
+			target: func(t *testing.T, _ gittest.Repo) (string, string) {
+				outside := t.TempDir()
+				return outside, outside
+			},
+		},
+		{
+			name: "to a directory of the worktree",
+			target: func(_ *testing.T, repo gittest.Repo) (string, string) {
+				repo.WriteFile("docs/readme", "tracked")
+				return "docs", filepath.Join(repo.Dir, ".worktrees", "topic", "docs")
+			},
+		},
 	}
-	repo.Git("add", "--force", "local")
-	repo.Commit("track a link out of the repository")
-	repo.Git("switch", "--quiet", "main")
-	repo.WriteFile("local/secret", "content")
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			repo := gittest.NewRepo(t)
+			repo.WriteFile(".gitignore", "/local/\n")
+			repo.WriteFile(".worktreeinclude", "local/\n")
+			repo.Commit("first")
+			repo.Git("switch", "--quiet", "-c", "links")
+			link, dir := tt.target(t, repo)
+			if err := os.Symlink(link, filepath.Join(repo.Dir, "local")); err != nil {
+				t.Fatal(err)
+			}
+			repo.Git("add", "--force", "--all")
+			repo.Commit("track a link")
+			repo.Git("switch", "--quiet", "main")
+			repo.WriteFile("local/secret", "content")
+			repo.WriteFile("local/deep/secret", "content")
 
-	var messages bytes.Buffer
-	_, err := worktree.Add(t.Context(), gitIn(repo.Dir), worktree.AddOptions{Name: "topic", CommitIsh: new("links-out")}, &messages)
+			path, messages := add(t, repo.Dir, worktree.AddOptions{Name: "topic", CommitIsh: new("links")})
 
-	if _, ok := errors.AsType[*worktree.IncompleteError](err); !ok {
-		t.Errorf("error = %v, want an IncompleteError", err)
-	}
-	if entries, err := os.ReadDir(outside); err != nil || len(entries) != 0 {
-		t.Errorf("the directory outside the worktree has %v, error = %v; want it untouched", entries, err)
+			for _, name := range []string{"secret", "deep"} {
+				if _, err := os.Lstat(filepath.Join(dir, name)); !errors.Is(err, fs.ErrNotExist) {
+					t.Errorf("%s where the link leads: error = %v, want nothing there", name, err)
+				}
+			}
+			for _, want := range []string{
+				"warning: not copying local/secret: the worktree has a symbolic link where its directory would be\n",
+				"warning: not copying local/deep/secret: the worktree has a symbolic link where its directory would be\n",
+				"Copied 0 ignored files",
+			} {
+				if !strings.Contains(messages, want) {
+					t.Errorf("messages = %q, want them to contain %q", messages, want)
+				}
+			}
+			if status := run(t, path, "status", "--porcelain"); status != "" {
+				t.Errorf("status of the worktree = %q, want it clean", status)
+			}
+		})
 	}
 }
 
