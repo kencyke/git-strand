@@ -115,7 +115,7 @@ func (f ignoredFiles) copyTo(ctx context.Context, created git.Git, dest string, 
 				copied++
 				continue
 			}
-			if _, err := fmt.Fprintf(messages, "warning: not copying %s: %s\n", path, why); err != nil {
+			if _, err := fmt.Fprintf(messages, "warning: not copying %s: %s\n", git.Printable(path), why); err != nil {
 				return err
 			}
 		}
@@ -151,7 +151,7 @@ func (f ignoredFiles) copyAll(ctx context.Context, created git.Git, from, to *os
 		why, err := obstacle(from, to, submodules, path)
 		switch {
 		case err != nil:
-			return nil, fmt.Errorf("copying %s: %w", path, err)
+			return nil, fmt.Errorf("copying %s: %w", git.Printable(path), err)
 		case why != "":
 			leftOut[path] = why
 		// A file system that folds case hands git the file under any spelling.
@@ -167,7 +167,7 @@ func (f ignoredFiles) copyAll(ctx context.Context, created git.Git, from, to *os
 	// more, as the answers were given with it.
 	for _, path := range rules {
 		if err := copyFile(from, to, filepath.FromSlash(path)); err != nil {
-			return nil, fmt.Errorf("copying %s: %w", path, err)
+			return nil, fmt.Errorf("copying %s: %w", git.Printable(path), err)
 		}
 	}
 	for {
@@ -203,7 +203,7 @@ func (f ignoredFiles) copyAll(ctx context.Context, created git.Git, from, to *os
 				continue
 			}
 			if err := copyFile(from, to, filepath.FromSlash(path)); err != nil {
-				return nil, fmt.Errorf("copying %s: %w", path, err)
+				return nil, fmt.Errorf("copying %s: %w", git.Printable(path), err)
 			}
 		}
 		return leftOut, nil

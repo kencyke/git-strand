@@ -282,7 +282,7 @@ func writeTree(ctx context.Context, g git.Git, top string) (string, error) {
 	if len(unmerged) > 0 {
 		// "<mode> <object> <stage>\t<path>"
 		_, path, _ := strings.Cut(unmerged[0], "\t")
-		return "", fmt.Errorf("%s is unmerged, and a snapshot would record its conflict markers; resolve the conflicts first", path)
+		return "", fmt.Errorf("%s is unmerged, and a snapshot would record its conflict markers; resolve the conflicts first", git.Printable(path))
 	}
 	index, err := g.Output(ctx, "rev-parse", "--path-format=absolute", "--git-path", "index")
 	if err != nil {

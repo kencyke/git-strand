@@ -252,7 +252,7 @@ func takeFrom(ctx context.Context, top git.Git, path string, dirs gitDirs, other
 			if _, err := sub.Output(ctx, "checkout", "--quiet", "--detach", commit, "--"); err != nil {
 				return taken, err
 			}
-			if _, err := fmt.Fprintf(messages, "Took commit %s of %s from %s: git did not get it from the remote.\n", commit, submodule, other.name); err != nil {
+			if _, err := fmt.Fprintf(messages, "Took commit %s of %s from %s: git did not get it from the remote.\n", commit, git.Printable(submodule), other.name); err != nil {
 				return taken, err
 			}
 			taken = true

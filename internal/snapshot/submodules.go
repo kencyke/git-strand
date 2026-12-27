@@ -91,7 +91,7 @@ func checkSubmodules(ctx context.Context, g git.Git, top, tree, head string) (wa
 	}
 	for _, link := range gitlinks {
 		if !slices.Contains(declared, link.path) {
-			return nil, fmt.Errorf("%s is a git repository that .gitmodules does not declare, so nothing says where to fetch it from. Remove it, have git ignore it, or add it as a submodule", link.path)
+			return nil, fmt.Errorf("%s is a git repository that .gitmodules does not declare, so nothing says where to fetch it from. Remove it, have git ignore it, or add it as a submodule", git.Printable(link.path))
 		}
 		dir := submoduleDir(top, link.path)
 		if is, err := isCheckedOut(dir); err != nil {
@@ -106,7 +106,7 @@ func checkSubmodules(ctx context.Context, g git.Git, top, tree, head string) (wa
 			return nil, err
 		}
 		if changes != "" {
-			return nil, fmt.Errorf("the submodule %s has changes, which a snapshot cannot carry:\n  %s", link.path, strings.ReplaceAll(changes, "\n", "\n  "))
+			return nil, fmt.Errorf("the submodule %s has changes, which a snapshot cannot carry:\n  %s", git.Printable(link.path), strings.ReplaceAll(changes, "\n", "\n  "))
 		}
 		if slices.Contains(recorded, link) {
 			continue
@@ -116,7 +116,7 @@ func checkSubmodules(ctx context.Context, g git.Git, top, tree, head string) (wa
 			return nil, err
 		}
 		if len(unpublished) > 0 {
-			warnings = append(warnings, fmt.Sprintf("the submodule %s is at %s, which none of its remote-tracking branches reaches", link.path, link.commit))
+			warnings = append(warnings, fmt.Sprintf("the submodule %s is at %s, which none of its remote-tracking branches reaches", git.Printable(link.path), link.commit))
 		}
 	}
 	return warnings, nil

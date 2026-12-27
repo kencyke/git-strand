@@ -238,3 +238,27 @@ func TestWorktreeRefsAreTheOnesThatAWorktreeHasForItself(t *testing.T) {
 		}
 	}
 }
+
+func TestPrintableQuotesWhatIsNotACharacterToShow(t *testing.T) {
+	tests := []struct{ in, want string }{
+		{"vendor/lib/note.txt", "vendor/lib/note.txt"},
+		{"", ""},
+		// As they are: nothing in them moves the cursor.
+		{`Revert "Fix the parser"`, `Revert "Fix the parser"`},
+		{`back\slash and space`, `back\slash and space`},
+		{"日本語.txt", "日本語.txt"},
+		{"a\nb", `"a\nb"`},
+		{"a\tb", `"a\tb"`},
+		{"x\x1b[1A\x1b[2Kclean", `"x\x1b[1A\x1b[2Kclean"`},
+		{"del\x7f", `"del\x7f"`},
+		// Shown from right to left.
+		{"gpj.\u202eexe", `"gpj.\u202eexe"`},
+		{"not UTF-8: \xff", `"not UTF-8: \xff"`},
+		{`quoted "too" \ with a` + "\n", `"quoted \"too\" \\ with a\n"`},
+	}
+	for _, tt := range tests {
+		if got := git.Printable(tt.in); got != tt.want {
+			t.Errorf("Printable(%q) = %s, want %s", tt.in, got, tt.want)
+		}
+	}
+}

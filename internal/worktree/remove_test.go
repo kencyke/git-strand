@@ -339,6 +339,36 @@ func TestRemoveGoesOnOnceTheCommitsOfASubmoduleArePushed(t *testing.T) {
 }
 
 // Whatever is in the worktree, one command removes it.
+// A name can have what makes a terminal show a line that nobody wrote, or
+// erase one. The list has each path on a line of its own all the same.
+func TestRemoveQuotesAPathThatHasMoreThanCharactersToShow(t *testing.T) {
+	repo, path := withSubmodules(t)
+	name := "x\n  (nothing else)\x1b[1A\x1b[2Kclean"
+	write(t, filepath.Join(path, name), "not committed")
+	write(t, filepath.Join(path, "vendor", "middle", name), "not committed")
+	run(t, path, "commit", "--quiet", "--allow-empty", "-m", "subject\x1b[2K", "--cleanup=verbatim")
+	run(t, path, "switch", "--quiet", "--detach")
+	run(t, path, "branch", "--quiet", "--delete", "--force", "topic")
+
+	unsaved := checkUnsaved(t, remove(t, repo.Dir, worktree.RemoveOptions{Name: "topic"}), path)
+
+	want := []string{
+		`?? "x\n  (nothing else)\x1b[1A\x1b[2Kclean"`,
+		`commit <id>, which no ref reaches: "subject\x1b[2K"`,
+		`?? "vendor/middle/x\n  (nothing else)\x1b[1A\x1b[2Kclean"`,
+	}
+	got := slices.Clone(unsaved.Work)
+	for i, line := range got {
+		if rest, ok := strings.CutPrefix(line, "commit "); ok {
+			_, rest, _ = strings.Cut(rest, ",")
+			got[i] = "commit <id>," + rest
+		}
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("work = %q, want %q", got, want)
+	}
+}
+
 // A submodule of the worktree can have worktrees of its own. Their repository
 // is the one of the submodule, which goes with the worktree.
 func TestRemoveLeavesAWorktreeWhoseSubmoduleHasAWorktree(t *testing.T) {

@@ -172,7 +172,7 @@ func linkedWorktrees(ctx context.Context, g git.Git, where string) ([]string, er
 	var lines []string
 	for _, linked := range entries[1:] {
 		if !linked.prunable {
-			lines = append(lines, fmt.Sprintf("worktree %s of %s, whose repository goes with this worktree", linked.path, where))
+			lines = append(lines, fmt.Sprintf("worktree %s of %s, whose repository goes with this worktree", git.Printable(linked.path), git.Printable(where)))
 		}
 	}
 	return lines, nil
@@ -206,13 +206,16 @@ func unreachedCommits(ctx context.Context, top git.Git) ([]string, error) {
 	if n := strings.Count(out, "\n"); n > 0 {
 		before = fmt.Sprintf(" and %d before it", n)
 	}
-	return []string{fmt.Sprintf("commit %s%s, which no ref reaches: %s", id, before, subject)}, nil
+	return []string{fmt.Sprintf("commit %s%s, which no ref reaches: %s", id, before, git.Printable(subject))}, nil
 }
 
 // changes lists the uncommitted changes and untracked files of one repository
 // as "git status --short" shows them. The repository is that of the worktree,
 // or that of the submodule at the path submodule, which then comes before
 // each path. Past maxChangesListed the paths are counted.
+//
+// git is asked for the paths as they are, and a path that has more than
+// characters to show is quoted here.
 func changes(ctx context.Context, g git.Git, submodule string) ([]string, error) {
 	// The options fix what the user's configuration could change. Without
 	// renames, every record is one path. "dirty" leaves out a submodule whose
@@ -223,13 +226,13 @@ func changes(ctx context.Context, g git.Git, submodule string) ([]string, error)
 	}
 	prefix, where := "", ""
 	if submodule != "" {
-		prefix, where = submodule+"/", " in "+submodule
+		prefix, where = submodule+"/", " in "+git.Printable(submodule)
 	}
 	lines := make([]string, 0, len(records))
 	for _, record := range records {
 		// "XY <path>": two status letters and a space.
 		if len(record) > 3 {
-			lines = append(lines, record[:3]+prefix+record[3:])
+			lines = append(lines, record[:3]+git.Printable(prefix+record[3:]))
 		}
 	}
 	// A line that counts a single path would only take the place of that path's own.
@@ -248,6 +251,7 @@ func describeCommits(ctx context.Context, g git.Git, ids []string, where string)
 	if len(ids) == 0 {
 		return nil, nil
 	}
+	where = git.Printable(where)
 	listed := ids[:min(len(ids), maxCommitsListed)]
 	args := append([]string{"rev-list", "--no-walk=unsorted", "--no-commit-header", "--format=%H %s"}, listed...)
 	out, err := g.Output(ctx, append(args, "--")...)
@@ -257,7 +261,7 @@ func describeCommits(ctx context.Context, g git.Git, ids []string, where string)
 	lines := make([]string, 0, len(listed)+1)
 	for commit := range strings.SplitSeq(out, "\n") {
 		id, subject, _ := strings.Cut(commit, " ")
-		lines = append(lines, fmt.Sprintf("commit %s in %s, which only this worktree has: %s", id, where, subject))
+		lines = append(lines, fmt.Sprintf("commit %s in %s, which only this worktree has: %s", id, where, git.Printable(subject)))
 	}
 	if more := len(ids) - len(listed); more > 0 {
 		lines = append(lines, fmt.Sprintf("%d more commits in %s, which only this worktree has", more, where))

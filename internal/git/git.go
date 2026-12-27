@@ -15,7 +15,10 @@ import (
 	"io"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/kencyke/git-strand/internal/proc"
 )
@@ -151,6 +154,19 @@ func (g Git) OutputZ(ctx context.Context, args ...string) ([]string, error) {
 		return nil, nil
 	}
 	return strings.Split(strings.TrimSuffix(string(out), "\x00"), "\x00"), nil
+}
+
+// Printable returns s as a message for the user has it. git prints a path or
+// the subject of a commit as it is where it is asked for NUL-terminated
+// records, and a name can have a newline in it, or the codes that make a
+// terminal move its cursor and erase a line: a list would show a line that
+// nobody wrote, or hide one. So s is quoted, as a string of Go is, if it has
+// anything that is not a character to show.
+func Printable(s string) string {
+	if utf8.ValidString(s) && !strings.ContainsFunc(s, func(r rune) bool { return !unicode.IsPrint(r) }) {
+		return s
+	}
+	return strconv.Quote(s)
 }
 
 // Run runs git connected to the user's terminal. Use it for commands whose
