@@ -384,6 +384,42 @@ func TestAddLeavesOutAFileWhereTheWorktreeHasASubmodule(t *testing.T) {
 	}
 }
 
+// A file that others may read can be in a directory that keeps them out.
+func TestAddCopiesADirectoryAsOpenAsTheOriginalAndNoMore(t *testing.T) {
+	repo := gittest.NewRepo(t)
+	repo.WriteFile(".gitignore", "/secrets/\n")
+	repo.WriteFile(".worktreeinclude", "secrets/\n")
+	repo.Commit("first")
+	repo.WriteFile("secrets/keys/id", "content")
+	// The owner still has to write the files into the copy of a directory
+	// that is read-only.
+	modes := map[string]fs.FileMode{"secrets/keys/id": 0o644, "secrets/keys": 0o500, "secrets": 0o700}
+	for name, mode := range modes {
+		if err := os.Chmod(filepath.Join(repo.Dir, name), mode); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The temporary directory of the test is removed with what is in it.
+	t.Cleanup(func() {
+		_ = os.Chmod(filepath.Join(repo.Dir, "secrets", "keys"), 0o700) //nolint:gosec // G302: a directory, which its owner has to enter
+	})
+
+	path, _ := add(t, repo.Dir, worktree.AddOptions{Name: "topic"})
+
+	if got := readFile(t, filepath.Join(path, "secrets", "keys", "id")); got != "content" {
+		t.Errorf("secrets/keys/id = %q, want the content of the original", got)
+	}
+	for _, name := range []string{"secrets", "secrets/keys"} {
+		info, err := os.Lstat(filepath.Join(path, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := info.Mode().Perm(); got != 0o700 {
+			t.Errorf("mode of %s = %v, want it open to the owner alone, as the original is", name, got)
+		}
+	}
+}
+
 func TestAddChecksOutSubmodulesRecursively(t *testing.T) {
 	repo := gittest.NewRepo(t)
 	leaf := gittest.InitRepo(t)

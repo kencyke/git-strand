@@ -289,11 +289,8 @@ func copyFile(from, to *os.Root, name string) error {
 	if err != nil {
 		return err
 	}
-	if dir := filepath.Dir(name); dir != "." {
-		// As git creates the directories of a checkout: the umask decides.
-		if err := to.MkdirAll(dir, 0o777); err != nil {
-			return err
-		}
+	if err := makeDirs(from, to, filepath.Dir(name)); err != nil {
+		return err
 	}
 	if info.Mode()&fs.ModeSymlink != 0 {
 		target, err := from.Readlink(name)
@@ -316,4 +313,31 @@ func copyFile(from, to *os.Root, name string) error {
 		return err
 	}
 	return out.Close()
+}
+
+// makeDirs creates the directory dir of the worktree, and those above it,
+// where the worktree lacks them. Each one is a copy of the directory that the
+// files are from, and lets in nobody whom that one keeps out: a file that
+// others may read can have nothing else between it and them. The umask takes
+// away more. The owner can always write, as the files are still to come.
+func makeDirs(from, to *os.Root, dir string) error {
+	if dir == "." {
+		return nil
+	}
+	switch info, err := to.Lstat(dir); {
+	case err == nil && info.IsDir():
+		return nil
+	case err == nil:
+		return fmt.Errorf("%s is not a directory", dir)
+	case !errors.Is(err, fs.ErrNotExist):
+		return err
+	}
+	if err := makeDirs(from, to, filepath.Dir(dir)); err != nil {
+		return err
+	}
+	info, err := from.Lstat(dir)
+	if err != nil {
+		return err
+	}
+	return to.Mkdir(dir, info.Mode().Perm()|0o700)
 }
