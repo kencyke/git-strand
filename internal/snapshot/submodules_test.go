@@ -1,9 +1,11 @@
 package snapshot_test
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/kencyke/git-strand/internal/snapshot"
@@ -244,5 +246,25 @@ func TestCreateRefusesWhatASubmoduleWouldLose(t *testing.T) {
 				t.Errorf("error = %q, want %q", err, want)
 			}
 		})
+	}
+}
+
+// The path of a submodule is the commit's to choose. The system names it in
+// its error.
+func TestCreateQuotesThePathOfASubmoduleThatItCannotLookAt(t *testing.T) {
+	repo, upstream := repoWithSubmodule(t)
+	path := "v\x1b[1A\x1b[2Kx"
+	repo.Git("update-index", "--add", "--cacheinfo", "160000,"+upstream.Git("rev-parse", "main")+","+path)
+	// A file where the submodule would be, which git is told not to look at.
+	repo.Git("update-index", "--skip-worktree", path)
+	repo.WriteFile(path, "")
+
+	err := createError(t, repo, "exp")
+
+	if !errors.Is(err, syscall.ENOTDIR) {
+		t.Fatalf("error = %v, want %v", err, syscall.ENOTDIR)
+	}
+	if message := err.Error(); !strings.Contains(message, `v\x1b[1A\x1b[2Kx`) || strings.Contains(message, "\x1b") {
+		t.Errorf("error = %q, want the path in it quoted, and nowhere as it is", message)
 	}
 }

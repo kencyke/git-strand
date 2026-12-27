@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/kencyke/git-strand/internal/git"
+	"github.com/kencyke/git-strand/internal/proc"
 )
 
 // gitlink is a submodule as a tree records it.
@@ -55,11 +56,13 @@ func submoduleDir(top, path string) string { return filepath.Join(top, filepath.
 // isCheckedOut reports whether the submodule at dir has a .git of its own.
 // Without one, git there would answer for the repository around it.
 func isCheckedOut(dir string) (bool, error) {
-	_, err := os.Lstat(filepath.Join(dir, ".git"))
-	if errors.Is(err, fs.ErrNotExist) {
+	path := filepath.Join(dir, ".git")
+	if _, err := os.Lstat(path); errors.Is(err, fs.ErrNotExist) {
 		return false, nil
+	} else if err != nil {
+		return false, fmt.Errorf("%s: %w", git.Printable(path), proc.WithoutPath(err))
 	}
-	return err == nil, err
+	return true, nil
 }
 
 // checkSubmodules reports what of the working tree at top the tree cannot

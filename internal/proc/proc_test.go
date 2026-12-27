@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -198,6 +199,25 @@ func TestAShellTakesWhatQuoteReturnsForTheWord(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestWithoutPath(t *testing.T) {
+	other := errors.New("other")
+	tests := []struct {
+		name string
+		err  error
+		is   error
+		want string
+	}{
+		{name: "of a path", err: &fs.PathError{Op: "open", Path: "x\x1b", Err: fs.ErrPermission}, is: fs.ErrPermission, want: "open: permission denied"},
+		{name: "of two paths", err: &os.LinkError{Op: "symlink", Old: "x\x1b", New: "y\x1b", Err: fs.ErrExist}, is: fs.ErrExist, want: "symlink: file already exists"},
+		{name: "of no path", err: other, is: other, want: "other"},
+	}
+	for _, tt := range tests {
+		if got := WithoutPath(tt.err); got.Error() != tt.want || !errors.Is(got, tt.is) {
+			t.Errorf("%s: WithoutPath = %q, want %q, which is %v", tt.name, got, tt.want, tt.is)
+		}
 	}
 }
 

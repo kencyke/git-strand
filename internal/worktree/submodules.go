@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/kencyke/git-strand/internal/git"
+	"github.com/kencyke/git-strand/internal/proc"
 )
 
 // submoduleRevisions are the rev-list arguments for what a repository of a
@@ -53,11 +54,14 @@ func submoduleDir(top, path string) string { return filepath.Join(top, filepath.
 // isRepository reports whether git keeps a repository in dir. Every
 // repository has a HEAD.
 func isRepository(dir string) (bool, error) {
-	_, err := os.Stat(filepath.Join(dir, "HEAD"))
-	if errors.Is(err, fs.ErrNotExist) {
+	head := filepath.Join(dir, "HEAD")
+	if _, err := os.Stat(head); errors.Is(err, fs.ErrNotExist) {
 		return false, nil
+	} else if err != nil {
+		// The name of a submodule is in the path.
+		return false, fmt.Errorf("%s: %w", git.Printable(head), proc.WithoutPath(err))
 	}
-	return err == nil, err
+	return true, nil
 }
 
 // resolved returns path without symbolic links, so that two paths of one
@@ -309,7 +313,7 @@ func repositoriesIn(gitDir string) ([]string, error) {
 			return nil
 		}
 		if err != nil {
-			return err
+			return fmt.Errorf("%s: %w", git.Printable(dir), proc.WithoutPath(err))
 		}
 		for _, entry := range entries {
 			if !entry.IsDir() {

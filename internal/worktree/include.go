@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/kencyke/git-strand/internal/git"
+	"github.com/kencyke/git-strand/internal/proc"
 )
 
 // includeFile lists, in the syntax of .gitignore, the ignored files that a
@@ -214,12 +215,7 @@ func (f ignoredFiles) copyAll(ctx context.Context, created git.Git, c *copier) (
 // of the system has the name of the file as it is, so only what went wrong
 // is taken from it.
 func copyError(path string, err error) error {
-	if failed, ok := errors.AsType[*fs.PathError](err); ok {
-		err = fmt.Errorf("%s: %w", failed.Op, failed.Err)
-	} else if failed, ok := errors.AsType[*os.LinkError](err); ok {
-		err = fmt.Errorf("%s: %w", failed.Op, failed.Err)
-	}
-	return fmt.Errorf("copying %s: %w", git.Printable(path), err)
+	return fmt.Errorf("copying %s: %w", git.Printable(path), proc.WithoutPath(err))
 }
 
 // removeCopy removes the copy at name from the worktree, and the directories

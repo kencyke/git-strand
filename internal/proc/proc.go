@@ -70,12 +70,10 @@ func (e *Error) Error() string {
 	}
 	if _, exited := errors.AsType[*exec.ExitError](e.Err); exited && e.ExitCode >= 0 {
 		fmt.Fprintf(&b, " exited with %d", e.ExitCode)
-	} else if failed, ok := errors.AsType[*fs.PathError](e.Err); ok {
-		// As for a directory that is not there. The system names the path as
-		// it is, and the message has it already.
-		fmt.Fprintf(&b, " failed: %s: %v", failed.Op, failed.Err)
 	} else {
-		fmt.Fprintf(&b, " failed: %v", e.Err)
+		// The path is the directory, if that is not there, and the message
+		// has it already.
+		fmt.Fprintf(&b, " failed: %v", WithoutPath(e.Err))
 	}
 	if stderr := strings.TrimSpace(e.Stderr); stderr != "" {
 		fmt.Fprintf(&b, ": %s", stderr)
@@ -190,6 +188,19 @@ func Printable(s string) string {
 // isPrintable reports whether s has nothing but characters to show.
 func isPrintable(s string) bool {
 	return utf8.ValidString(s) && !strings.ContainsFunc(s, func(r rune) bool { return !unicode.IsPrint(r) })
+}
+
+// WithoutPath returns err without the paths in it, if it is an error of the
+// system. The system names a path as it is, so a message that is to say which
+// one it was has the path as Printable returns it, and this after it.
+func WithoutPath(err error) error {
+	if failed, ok := errors.AsType[*fs.PathError](err); ok {
+		return fmt.Errorf("%s: %w", failed.Op, failed.Err)
+	}
+	if failed, ok := errors.AsType[*os.LinkError](err); ok {
+		return fmt.Errorf("%s: %w", failed.Op, failed.Err)
+	}
+	return err
 }
 
 // Quote renders a word so that pasting it into a POSIX shell gives the same

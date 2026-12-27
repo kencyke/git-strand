@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/kencyke/git-strand/internal/git"
@@ -366,6 +367,50 @@ func TestRemoveQuotesAPathThatHasMoreThanCharactersToShow(t *testing.T) {
 	}
 	if !slices.Equal(got, want) {
 		t.Errorf("work = %q, want %q", got, want)
+	}
+}
+
+// The name of a submodule is the commit's to choose, and git has its
+// repository in a directory of that name. The system names it in its error.
+func TestRemoveQuotesTheNameOfASubmoduleThatItCannotLookAt(t *testing.T) {
+	tests := []struct {
+		name string
+		// spoil makes the repository of the submodule at gitDir one that
+		// cannot be looked at, for root as well.
+		spoil func(t *testing.T, gitDir string)
+		want  error
+	}{
+		{name: "whether it is a repository", want: syscall.ELOOP, spoil: func(t *testing.T, gitDir string) {
+			if err := os.Symlink("HEAD", filepath.Join(gitDir, "HEAD")); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{name: "what it has inside", want: syscall.ENOTDIR, spoil: func(t *testing.T, gitDir string) {
+			write(t, filepath.Join(gitDir, "HEAD"), "ref: refs/heads/main\n")
+			write(t, filepath.Join(gitDir, "modules"), "")
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			repo := gittest.NewRepo(t)
+			repo.WriteFile("tracked.txt", "tracked")
+			repo.Commit("first")
+			add(t, repo.Dir, worktree.AddOptions{Name: "topic"})
+			gitDir := filepath.Join(repo.Dir, ".git", "worktrees", "topic", "modules", "v\x1b[1A\x1b[2Kx")
+			if err := os.MkdirAll(gitDir, 0o750); err != nil {
+				t.Fatal(err)
+			}
+			tt.spoil(t, gitDir)
+
+			err := remove(t, repo.Dir, worktree.RemoveOptions{Name: "topic"})
+
+			if !errors.Is(err, tt.want) {
+				t.Fatalf("error = %v, want %v", err, tt.want)
+			}
+			if message := err.Error(); !strings.Contains(message, `v\x1b[1A\x1b[2Kx/`) || strings.Contains(message, "\x1b") {
+				t.Errorf("error = %q, want the name in it quoted, and nowhere as it is", message)
+			}
+		})
 	}
 }
 
