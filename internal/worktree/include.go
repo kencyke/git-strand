@@ -10,7 +10,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"syscall"
 
 	"github.com/kencyke/git-strand/internal/git"
 )
@@ -106,7 +105,7 @@ func (f ignoredFiles) copyTo(ctx context.Context, created git.Git, dest string, 
 			return err
 		}
 		defer to.Close() //nolint:errcheck // a directory handle; the files are closed where they are written
-		leftOut, err := f.copyAll(ctx, created, &copier{from: from, to: to, reach: make(map[string]fs.FileMode)})
+		leftOut, err := f.copyAll(ctx, created, &copier{from: from, to: to, reach: make(map[reached]fs.FileMode)})
 		if err != nil {
 			return err
 		}
@@ -299,25 +298,48 @@ func obstacle(from, to *os.Root, submodules []string, path string) (string, erro
 // through, and the worktree has another directory there: one that the
 // checkout made, as open as the umask has it. And a copy is in the group of
 // whoever makes it, or in that of its directory, which need not be the group
-// that the original is open to.
+// of the original, nor that of the directories above the original.
 type copier struct {
 	from, to *os.Root
+	// group is the group of the copy made last, which the next one is taken
+	// to get as well.
+	group group
 	// reach has what within has found.
-	reach map[string]fs.FileMode
+	reach map[reached]fs.FileMode
 }
 
-// within returns the permission bits that a file in the directory dir of the
-// working tree can have for those who get to it: none for the group, or for
+// group is the group of a file, if the system has one for it.
+type group struct {
+	id    uint32
+	known bool
+}
+
+// is reports whether g is known to be other.
+func (g group) is(other group) bool { return g.known && g == other }
+
+// reached is a directory of the working tree, for a copy in a group.
+type reached struct {
+	dir   string
+	group group
+}
+
+// within returns the permission bits that a copy in the group g, of a file in
+// the directory dir of the working tree, can have: none for the group, or for
 // others, if dir or a directory above it, up to the top of the working tree,
-// does not let them through.
-func (c *copier) within(dir string) (fs.FileMode, error) {
-	if bits, ok := c.reach[dir]; ok {
+// does not let them through to the original.
+//
+// A directory lets its own group through by one bit and all others by
+// another. Where its group is not g, both kinds of people are among those
+// that g has and among those that it lacks, so both bits have to be there.
+func (c *copier) within(dir string, g group) (fs.FileMode, error) {
+	key := reached{dir: dir, group: g}
+	if bits, ok := c.reach[key]; ok {
 		return bits, nil
 	}
 	bits := fs.ModePerm
 	if dir != "." {
 		var err error
-		if bits, err = c.within(filepath.Dir(dir)); err != nil {
+		if bits, err = c.within(filepath.Dir(dir), g); err != nil {
 			return 0, err
 		}
 	}
@@ -325,14 +347,68 @@ func (c *copier) within(dir string) (fs.FileMode, error) {
 	if err != nil {
 		return 0, err
 	}
-	if info.Mode()&0o010 == 0 {
+	forGroup, forOthers := info.Mode()&0o010 != 0, info.Mode()&0o001 != 0
+	if !g.is(groupOf(info)) {
+		forGroup = forGroup && forOthers
+		forOthers = forGroup
+	}
+	if !forGroup {
 		bits &^= 0o070
 	}
-	if info.Mode()&0o001 == 0 {
+	if !forOthers {
 		bits &^= 0o007
 	}
-	c.reach[dir] = bits
+	c.reach[key] = bits
 	return bits, nil
+}
+
+// mode returns the permission bits of a copy in the group g of what info is
+// of, a file or a directory in the directory dir of the working tree.
+func (c *copier) mode(info fs.FileInfo, dir string, g group) (fs.FileMode, error) {
+	perm := info.Mode().Perm()
+	if !g.is(groupOf(info)) {
+		// As for a directory in within: the group of the copy and the others
+		// each get what the original gives to its group and to others alike.
+		both := perm >> 3 & perm & 0o007
+		perm = perm&0o700 | both<<3 | both
+	}
+	bits, err := c.within(dir, g)
+	return perm & bits, err
+}
+
+// settle makes the copy of what info is of, in the directory dir of the
+// working tree, with create, which gets the mode and returns what it made.
+// owner are bits that the copy has in any case.
+//
+// The mode is up to the group of the copy, which the system chooses as it
+// makes the file: that of the user or that of the directory. So the copy is
+// made for the group of the one before. If it is in another one, and so has
+// a mode that is not right for it, undo removes it and it is made once more.
+// Its mode is not changed instead: who has opened a file while it was open to
+// them reads what is written to it later.
+func (c *copier) settle(info fs.FileInfo, dir string, owner fs.FileMode, create func(fs.FileMode) (fs.FileInfo, error), undo func() error) error {
+	for range 2 {
+		mode, err := c.mode(info, dir, c.group)
+		if err != nil {
+			return err
+		}
+		made, err := create(mode | owner)
+		if err != nil {
+			return err
+		}
+		c.group = groupOf(made)
+		right, err := c.mode(info, dir, c.group)
+		if err != nil {
+			return err
+		}
+		if right == mode {
+			return nil
+		}
+		if err := undo(); err != nil {
+			return err
+		}
+	}
+	return errors.New("the group of the copy is another one each time it is made")
 }
 
 // copyFile copies one regular file or symbolic link to where the worktree
@@ -342,7 +418,8 @@ func (c *copier) copyFile(name string) error {
 	if err != nil {
 		return err
 	}
-	if err := c.makeDirs(filepath.Dir(name)); err != nil {
+	dir := filepath.Dir(name)
+	if err := c.makeDirs(dir); err != nil {
 		return err
 	}
 	if info.Mode()&fs.ModeSymlink != 0 {
@@ -352,69 +429,42 @@ func (c *copier) copyFile(name string) error {
 		}
 		return c.to.Symlink(target, name)
 	}
-	bits, err := c.within(filepath.Dir(name))
-	if err != nil {
-		return err
-	}
 	in, err := c.from.Open(name)
 	if err != nil {
 		return err
 	}
 	defer in.Close() //nolint:errcheck // opened for reading
-	out, err := c.to.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, info.Mode().Perm()&bits)
+	var out *os.File
+	err = c.settle(info, dir, 0,
+		func(mode fs.FileMode) (fs.FileInfo, error) {
+			var err error
+			if out, err = c.to.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode); err != nil {
+				return nil, err
+			}
+			made, err := out.Stat()
+			if err != nil {
+				_ = out.Close() // the error of Stat is the one to report
+			}
+			return made, err
+		},
+		func() error {
+			_ = out.Close() // nothing was written
+			return c.to.Remove(name)
+		})
 	if err != nil {
 		return err
 	}
-	// While the file has nothing in it.
-	err = closeToAnotherGroup(info, out.Stat, out.Chmod)
-	if err == nil {
-		_, err = io.Copy(out, in)
-	}
-	if err != nil {
-		_ = out.Close() // the error so far is the one to report
+	if _, err := io.Copy(out, in); err != nil {
+		_ = out.Close() // the copy error is the one to report
 		return err
 	}
 	return out.Close()
 }
 
-// closeToAnotherGroup takes the permission bits for the group from a copy
-// whose group is not that of original. stat and chmod are those of the copy.
-//
-// The group is not changed: its members are the ones the original is open
-// to, and the user need not be one of them.
-func closeToAnotherGroup(original fs.FileInfo, stat func() (fs.FileInfo, error), chmod func(fs.FileMode) error) error {
-	made, err := stat()
-	if err != nil {
-		return err
-	}
-	if made.Mode()&0o070 == 0 {
-		return nil
-	}
-	was, ok := groupOf(original)
-	if is, also := groupOf(made); ok && also && was == is {
-		return nil
-	}
-	// With the bits that are not permissions, as the one that has a directory
-	// hand its group to what is made in it.
-	return chmod(made.Mode() &^ 0o070)
-}
-
-// groupOf returns the group of the file that info is of, if the system has
-// one for it.
-func groupOf(info fs.FileInfo) (uint32, bool) {
-	stat, ok := info.Sys().(*syscall.Stat_t)
-	if !ok {
-		return 0, false
-	}
-	return stat.Gid, true
-}
-
 // makeDirs creates the directory dir of the worktree, and those above it,
-// where the worktree lacks them. Each one has the mode of the directory that
-// it is a copy of, as far as those above that one let anybody through, so
-// that it lets in nobody whom the original keeps out, and none of them to a
-// group that is not the one of the original. The umask takes away more. The
-// owner can always write, as the files are still to come.
+// where the worktree lacks them. Each one is the copy of a directory, with
+// its mode as mode has it, less what the umask takes away. The owner can
+// always write, as the files are still to come.
 //
 // A directory that the worktree has is left as it is: git made it.
 func (c *copier) makeDirs(dir string) error {
@@ -425,7 +475,7 @@ func (c *copier) makeDirs(dir string) error {
 	case err == nil && info.IsDir():
 		return nil
 	case err == nil:
-		return fmt.Errorf("%s is not a directory", dir)
+		return errors.New("a directory above it is not one in the worktree")
 	case !errors.Is(err, fs.ErrNotExist):
 		return err
 	}
@@ -436,14 +486,12 @@ func (c *copier) makeDirs(dir string) error {
 	if err != nil {
 		return err
 	}
-	bits, err := c.within(filepath.Dir(dir))
-	if err != nil {
-		return err
-	}
-	if err := c.to.Mkdir(dir, (info.Mode().Perm()|0o700)&bits); err != nil {
-		return err
-	}
-	return closeToAnotherGroup(info,
-		func() (fs.FileInfo, error) { return c.to.Lstat(dir) },
-		func(mode fs.FileMode) error { return c.to.Chmod(dir, mode) })
+	return c.settle(info, filepath.Dir(dir), 0o700,
+		func(mode fs.FileMode) (fs.FileInfo, error) {
+			if err := c.to.Mkdir(dir, mode); err != nil {
+				return nil, err
+			}
+			return c.to.Lstat(dir)
+		},
+		func() error { return c.to.Remove(dir) })
 }

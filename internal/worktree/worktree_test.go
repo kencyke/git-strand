@@ -518,14 +518,7 @@ func TestAddClosesACopyToThoseWhomADirectoryOfTheOriginalKeepsOut(t *testing.T) 
 // A copy is in the group of whoever makes it, or of its directory. The
 // original can be open to another group.
 func TestAddClosesACopyToAGroupThatIsNotThatOfTheOriginal(t *testing.T) {
-	groups, err := os.Getgroups()
-	if err != nil {
-		t.Fatal(err)
-	}
-	other := slices.IndexFunc(groups, func(group int) bool { return group != os.Getegid() })
-	if other < 0 {
-		t.Skip("the user is in one group alone")
-	}
+	other := otherGroup(t)
 	repo := gittest.NewRepo(t)
 	repo.WriteFile(".gitignore", "/shared/\n/own/\n")
 	repo.WriteFile(".worktreeinclude", "shared/\nown/\n")
@@ -539,7 +532,7 @@ func TestAddClosesACopyToAGroupThatIsNotThatOfTheOriginal(t *testing.T) {
 		}
 	}
 	for _, name := range []string{"shared", "shared/key"} {
-		if err := os.Chown(filepath.Join(repo.Dir, name), -1, groups[other]); err != nil {
+		if err := os.Chown(filepath.Join(repo.Dir, name), -1, other); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -560,6 +553,114 @@ func TestAddClosesACopyToAGroupThatIsNotThatOfTheOriginal(t *testing.T) {
 	}
 	if got := readFile(t, filepath.Join(path, "shared", "key")); got != "content" {
 		t.Errorf("shared/key = %q, want the content of the original", got)
+	}
+}
+
+// otherGroup returns a group that the user is in and that files are not made
+// in, or skips the test if there is none.
+func otherGroup(t *testing.T) int {
+	t.Helper()
+	groups, err := os.Getgroups()
+	if err != nil {
+		t.Fatal(err)
+	}
+	i := slices.IndexFunc(groups, func(group int) bool { return group != os.Getegid() })
+	if i < 0 {
+		t.Skip("the user is in one group alone")
+	}
+	return groups[i]
+}
+
+// The members of the group of a copy are not those of the group of the
+// original, or of a directory above it. Who is let through there by the bit
+// for the group, and who by the one for others, is not known for them.
+func TestAddGivesACopyInAnotherGroupWhatTheOriginalGivesToAll(t *testing.T) {
+	other := otherGroup(t)
+	repo := gittest.NewRepo(t)
+	repo.WriteFile(".gitignore", "*.key\n")
+	repo.WriteFile(".worktreeinclude", "*.key\n")
+	// The checkout makes the directories, open to all.
+	for _, dir := range []string{"closed", "open", "less"} {
+		repo.WriteFile(dir+"/tracked.txt", "tracked")
+	}
+	repo.Commit("first")
+	originals := []struct {
+		name      string
+		mode      fs.FileMode
+		dir       fs.FileMode
+		dirGroup  int
+		fileGroup int
+		// want is the mode of the copy where the umask takes nothing away.
+		want fs.FileMode
+	}{
+		// Only who is in both groups gets to the original.
+		{name: "closed/own.key", mode: 0o640, dir: 0o750, dirGroup: other, fileGroup: os.Getegid(), want: 0o600},
+		// The other group gets through, as all do, and reads as all do.
+		{name: "open/all.key", mode: 0o644, dir: 0o755, dirGroup: other, fileGroup: other, want: 0o644},
+		// The other group is given less than the rest, who must not be given
+		// what the group lacks: its members are among them now.
+		{name: "less/group.key", mode: 0o604, dir: 0o755, dirGroup: os.Getegid(), fileGroup: other, want: 0o600},
+		{name: "less/dir.key", mode: 0o644, dir: 0o755, dirGroup: os.Getegid(), fileGroup: other, want: 0o644},
+	}
+	for _, o := range originals {
+		path, dir := filepath.Join(repo.Dir, o.name), filepath.Join(repo.Dir, filepath.Dir(o.name))
+		write(t, path, "content")
+		for _, err := range []error{os.Chown(path, -1, o.fileGroup), os.Chmod(path, o.mode), os.Chown(dir, -1, o.dirGroup), os.Chmod(dir, o.dir)} {
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if err := os.Chmod(repo.Dir, 0o755); err != nil { //nolint:gosec // G302: a directory that lets all through, which the test is about
+		t.Fatal(err)
+	}
+
+	path, _ := add(t, repo.Dir, worktree.AddOptions{Name: "topic"})
+
+	for _, o := range originals {
+		if got, want := modeOf(t, filepath.Join(path, o.name)), modeOfNew(t, o.want); got != want {
+			t.Errorf("mode of %s = %v, want %v", o.name, got, want)
+		}
+	}
+}
+
+// Where a directory hands its group on, a copy can be in the group of the
+// original although the user makes files in another one.
+func TestAddKeepsACopyOpenToTheGroupThatItSharesWithTheOriginal(t *testing.T) {
+	other := otherGroup(t)
+	repo := gittest.NewRepo(t)
+	repo.WriteFile(".gitignore", "/team/\n")
+	repo.WriteFile(".worktreeinclude", "team/\n")
+	repo.Commit("first")
+	repo.WriteFile("team/key", "content")
+	worktrees := filepath.Join(repo.Dir, ".worktrees")
+	if err := os.Mkdir(worktrees, 0o755); err != nil { //nolint:gosec // G301: as git would make it
+		t.Fatal(err)
+	}
+	team := filepath.Join(repo.Dir, "team")
+	for _, path := range []string{team, filepath.Join(team, "key"), worktrees} {
+		if err := os.Chown(path, -1, other); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// After the group: the system takes the bit from a directory whose group changes.
+	modes := map[string]fs.FileMode{filepath.Join(team, "key"): 0o640, repo.Dir: 0o755, worktrees: 0o755 | fs.ModeSetgid}
+	for path, mode := range modes {
+		if err := os.Chmod(path, mode); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	path, _ := add(t, repo.Dir, worktree.AddOptions{Name: "topic"})
+
+	if got, want := modeOf(t, filepath.Join(path, "team", "key")), modeOfNew(t, 0o640); got != want {
+		t.Errorf("mode of team/key = %v, want %v", got, want)
+	}
+	if got, want := modeOf(t, filepath.Join(path, "team")), modeOfNew(t, 0o750); got != want {
+		t.Errorf("mode of team = %v, want %v", got, want)
+	}
+	if got := readFile(t, filepath.Join(path, "team", "key")); got != "content" {
+		t.Errorf("team/key = %q, want the content of the original", got)
 	}
 }
 
