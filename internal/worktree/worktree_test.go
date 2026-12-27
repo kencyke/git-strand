@@ -439,6 +439,82 @@ func TestAddCopiesADirectoryAsOpenAsTheOriginalAndNoMore(t *testing.T) {
 	}
 }
 
+// modeOfNew returns the mode that a file made with mode gets: the umask of
+// the test takes bits away.
+func modeOfNew(t *testing.T, mode fs.FileMode) fs.FileMode {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "new")
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, mode)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close() //nolint:errcheck // nothing was written
+	info, err := f.Stat()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return info.Mode().Perm()
+}
+
+func modeOf(t *testing.T, path string) fs.FileMode {
+	t.Helper()
+	info, err := os.Lstat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return info.Mode().Perm()
+}
+
+// The directory that keeps others from a file can be one that the commit has
+// files in. The checkout makes it, as open as the umask has it.
+func TestAddClosesACopyToThoseWhomADirectoryOfTheOriginalKeepsOut(t *testing.T) {
+	tests := []struct {
+		name string
+		// closed is the directory of the working tree that lets only its
+		// owner through; "." is its top.
+		closed string
+	}{
+		{name: "directory that the commit has a file in", closed: "config"},
+		{name: "directory above that one", closed: "."},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			repo := gittest.NewRepo(t)
+			repo.WriteFile(".gitignore", "*.json\n")
+			repo.WriteFile(".worktreeinclude", "*.json\n")
+			repo.WriteFile("config/app.yml", "tracked")
+			repo.WriteFile("open/app.yml", "tracked")
+			repo.Commit("first")
+			repo.WriteFile("config/secrets.json", "{}")
+			repo.WriteFile("open/data.json", "{}")
+			modes := map[string]fs.FileMode{"config/secrets.json": 0o644, "open/data.json": 0o644, "config": 0o755, "open": 0o755, ".": 0o755}
+			modes[tt.closed] = 0o700
+			for name, mode := range modes {
+				if err := os.Chmod(filepath.Join(repo.Dir, name), mode); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			path, _ := add(t, repo.Dir, worktree.AddOptions{Name: "topic"})
+
+			if got := modeOf(t, filepath.Join(path, "config", "secrets.json")); got != 0o600 {
+				t.Errorf("mode of config/secrets.json = %v, want it open to the owner alone", got)
+			}
+			want := modeOfNew(t, 0o644)
+			if tt.closed == "." {
+				want = 0o600
+			}
+			if got := modeOf(t, filepath.Join(path, "open", "data.json")); got != want {
+				t.Errorf("mode of open/data.json = %v, want %v", got, want)
+			}
+			// What git made is as git made it.
+			if got, want := modeOf(t, filepath.Join(path, "config")), modeOf(t, filepath.Join(path, "open")); got != want {
+				t.Errorf("mode of config in the worktree = %v, want that of a directory of the checkout, %v", got, want)
+			}
+		})
+	}
+}
+
 func TestAddChecksOutSubmodulesRecursively(t *testing.T) {
 	repo := gittest.NewRepo(t)
 	leaf := gittest.InitRepo(t)

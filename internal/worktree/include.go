@@ -105,7 +105,7 @@ func (f ignoredFiles) copyTo(ctx context.Context, created git.Git, dest string, 
 			return err
 		}
 		defer to.Close() //nolint:errcheck // a directory handle; the files are closed where they are written
-		leftOut, err := f.copyAll(ctx, created, from, to)
+		leftOut, err := f.copyAll(ctx, created, &copier{from: from, to: to, reach: make(map[string]fs.FileMode)})
 		if err != nil {
 			return err
 		}
@@ -140,7 +140,7 @@ const notIgnored = "git does not ignore it in the worktree"
 // lack the .gitignore that hides the file: the copy would be untracked there,
 // and "git add --all" would commit a secret. So a file is copied only to
 // where git ignores it.
-func (f ignoredFiles) copyAll(ctx context.Context, created git.Git, from, to *os.Root) (map[string]string, error) {
+func (f ignoredFiles) copyAll(ctx context.Context, created git.Git, c *copier) (map[string]string, error) {
 	submodules, err := submodulePaths(ctx, created)
 	if err != nil {
 		return nil, err
@@ -148,7 +148,7 @@ func (f ignoredFiles) copyAll(ctx context.Context, created git.Git, from, to *os
 	leftOut := make(map[string]string)
 	var rules, others []string
 	for _, path := range f.paths {
-		why, err := obstacle(from, to, submodules, path)
+		why, err := obstacle(c.from, c.to, submodules, path)
 		switch {
 		case err != nil:
 			return nil, fmt.Errorf("copying %s: %w", git.Printable(path), err)
@@ -166,7 +166,7 @@ func (f ignoredFiles) copyAll(ctx context.Context, created git.Git, from, to *os
 	// first. One that git does not ignore goes again, and git is asked once
 	// more, as the answers were given with it.
 	for _, path := range rules {
-		if err := copyFile(from, to, filepath.FromSlash(path)); err != nil {
+		if err := c.copyFile(filepath.FromSlash(path)); err != nil {
 			return nil, fmt.Errorf("copying %s: %w", git.Printable(path), err)
 		}
 	}
@@ -188,7 +188,7 @@ func (f ignoredFiles) copyAll(ctx context.Context, created git.Git, from, to *os
 				kept = append(kept, path)
 				continue
 			}
-			if err := removeCopy(to, filepath.FromSlash(path)); err != nil {
+			if err := removeCopy(c.to, filepath.FromSlash(path)); err != nil {
 				return nil, err
 			}
 			leftOut[path] = notIgnored
@@ -202,7 +202,7 @@ func (f ignoredFiles) copyAll(ctx context.Context, created git.Git, from, to *os
 				leftOut[path] = notIgnored
 				continue
 			}
-			if err := copyFile(from, to, filepath.FromSlash(path)); err != nil {
+			if err := c.copyFile(filepath.FromSlash(path)); err != nil {
 				return nil, fmt.Errorf("copying %s: %w", git.Printable(path), err)
 			}
 		}
@@ -291,29 +291,74 @@ func obstacle(from, to *os.Root, submodules []string, path string) (string, erro
 	return "", nil
 }
 
+// copier copies files of a working tree to the same paths in a new worktree.
+//
+// A copy is open to nobody whom the original is closed to. A file that the
+// group or others may read can be in a directory that does not let them
+// through, and the worktree has another directory there: one that the
+// checkout made, as open as the umask has it.
+type copier struct {
+	from, to *os.Root
+	// reach has what within has found.
+	reach map[string]fs.FileMode
+}
+
+// within returns the permission bits that a file in the directory dir of the
+// working tree can have for those who get to it: none for the group, or for
+// others, if dir or a directory above it, up to the top of the working tree,
+// does not let them through.
+func (c *copier) within(dir string) (fs.FileMode, error) {
+	if bits, ok := c.reach[dir]; ok {
+		return bits, nil
+	}
+	bits := fs.ModePerm
+	if dir != "." {
+		var err error
+		if bits, err = c.within(filepath.Dir(dir)); err != nil {
+			return 0, err
+		}
+	}
+	info, err := c.from.Lstat(dir)
+	if err != nil {
+		return 0, err
+	}
+	if info.Mode()&0o010 == 0 {
+		bits &^= 0o070
+	}
+	if info.Mode()&0o001 == 0 {
+		bits &^= 0o007
+	}
+	c.reach[dir] = bits
+	return bits, nil
+}
+
 // copyFile copies one regular file or symbolic link to where the worktree
 // has nothing in its way.
-func copyFile(from, to *os.Root, name string) error {
-	info, err := from.Lstat(name)
+func (c *copier) copyFile(name string) error {
+	info, err := c.from.Lstat(name)
 	if err != nil {
 		return err
 	}
-	if err := makeDirs(from, to, filepath.Dir(name)); err != nil {
+	if err := c.makeDirs(filepath.Dir(name)); err != nil {
 		return err
 	}
 	if info.Mode()&fs.ModeSymlink != 0 {
-		target, err := from.Readlink(name)
+		target, err := c.from.Readlink(name)
 		if err != nil {
 			return err
 		}
-		return to.Symlink(target, name)
+		return c.to.Symlink(target, name)
 	}
-	in, err := from.Open(name)
+	bits, err := c.within(filepath.Dir(name))
+	if err != nil {
+		return err
+	}
+	in, err := c.from.Open(name)
 	if err != nil {
 		return err
 	}
 	defer in.Close() //nolint:errcheck // opened for reading
-	out, err := to.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, info.Mode().Perm())
+	out, err := c.to.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, info.Mode().Perm()&bits)
 	if err != nil {
 		return err
 	}
@@ -325,15 +370,17 @@ func copyFile(from, to *os.Root, name string) error {
 }
 
 // makeDirs creates the directory dir of the worktree, and those above it,
-// where the worktree lacks them. Each one is a copy of the directory that the
-// files are from, and lets in nobody whom that one keeps out: a file that
-// others may read can have nothing else between it and them. The umask takes
-// away more. The owner can always write, as the files are still to come.
-func makeDirs(from, to *os.Root, dir string) error {
+// where the worktree lacks them. Each one has the mode of the directory that
+// it is a copy of, as far as those above that one let anybody through, so
+// that it lets in nobody whom the original keeps out. The umask takes away
+// more. The owner can always write, as the files are still to come.
+//
+// A directory that the worktree has is left as it is: git made it.
+func (c *copier) makeDirs(dir string) error {
 	if dir == "." {
 		return nil
 	}
-	switch info, err := to.Lstat(dir); {
+	switch info, err := c.to.Lstat(dir); {
 	case err == nil && info.IsDir():
 		return nil
 	case err == nil:
@@ -341,12 +388,16 @@ func makeDirs(from, to *os.Root, dir string) error {
 	case !errors.Is(err, fs.ErrNotExist):
 		return err
 	}
-	if err := makeDirs(from, to, filepath.Dir(dir)); err != nil {
+	if err := c.makeDirs(filepath.Dir(dir)); err != nil {
 		return err
 	}
-	info, err := from.Lstat(dir)
+	info, err := c.from.Lstat(dir)
 	if err != nil {
 		return err
 	}
-	return to.Mkdir(dir, info.Mode().Perm()|0o700)
+	bits, err := c.within(filepath.Dir(dir))
+	if err != nil {
+		return err
+	}
+	return c.to.Mkdir(dir, (info.Mode().Perm()|0o700)&bits)
 }
