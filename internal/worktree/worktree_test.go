@@ -676,7 +676,7 @@ func TestAddInASubmodule(t *testing.T) {
 }
 
 // Nothing in a repository that was made with --separate-git-dir says where its
-// main working tree is.
+// main working tree is, nor whether the directory of the worktrees is inside it.
 func TestAddInARepositoryThatDoesNotNameItsWorkingTree(t *testing.T) {
 	upstream := gittest.NewRepo(t)
 	upstream.Commit("first")
@@ -697,9 +697,12 @@ func TestAddInARepositoryThatDoesNotNameItsWorkingTree(t *testing.T) {
 	}
 
 	run(t, main, "config", "strand.worktreeDir", filepath.Join(dir, "worktrees"))
-	path, _ := add(t, main, worktree.AddOptions{Name: "topic"})
+	path, messages := add(t, main, worktree.AddOptions{Name: "topic"})
 	if want := filepath.Join(dir, "worktrees", "topic"); path != want {
 		t.Errorf("path = %q, want %q", path, want)
+	}
+	if want := "Warning: git does not tell where the main working tree is, so " + filepath.Join(dir, "worktrees") + " is not listed in info/exclude"; !strings.Contains(messages, want) {
+		t.Errorf("messages = %q, want them to have %q", messages, want)
 	}
 	if err := remove(t, main, worktree.RemoveOptions{Name: "topic"}); err != nil {
 		t.Fatalf("Remove: %v", err)

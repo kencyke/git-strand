@@ -31,7 +31,7 @@ A directory inside the main working tree is within reach of what is run there: "
 
     git config strand.worktreeDir ../<directory>
 
-If that directory is inside the main working tree and git does not ignore it, "add" lists it in the info/exclude file of the repository. Otherwise "git add --all" in the main working tree would record the worktrees as embedded repositories.`,
+If that directory is inside the main working tree and git does not ignore it, "add" lists it in the info/exclude file of the repository. Otherwise "git add --all" in the main working tree would record the worktrees as embedded repositories. Where git does not tell where the main working tree is, "add" lists nothing and warns of it instead.`,
 		Commands: []*cli.Command{
 			worktreeAddCommand(),
 			worktreeRemoveCommand(),

@@ -172,6 +172,10 @@ type layout struct {
 	// dir is the directory the worktrees made here are kept in.
 	dir    string
 	linked []entry
+	// mainUnknown says that git does not tell where the main working tree is,
+	// as in a repository made with "git clone --separate-git-dir". The path of
+	// main is then that of the repository.
+	mainUnknown bool
 }
 
 func (l layout) path(name string) string { return filepath.Join(l.dir, name) }
@@ -224,7 +228,7 @@ func readLayout(ctx context.Context, g git.Git) (layout, error) {
 	if dir == main.path {
 		return layout{}, fmt.Errorf("%s is %s itself; it must name a directory for the worktrees alone", dirConfig, main.path)
 	}
-	return layout{main: main, dir: dir, linked: entries[1:]}, nil
+	return layout{main: main, dir: dir, linked: entries[1:], mainUnknown: mainErr != nil}, nil
 }
 
 // findTop sets the path of the main worktree to the top of its working tree.
@@ -254,9 +258,16 @@ func (e *entry) findTop(ctx context.Context, g git.Git) error {
 // inside the main working tree. A worktree there that git does not ignore
 // shows up as untracked, and "git add --all" would record it as a repository
 // embedded in this one.
+//
+// Where git does not tell where the main working tree is, nothing tells
+// whether the directory is inside it, and ensureIgnored only says so.
 func (l layout) ensureIgnored(ctx context.Context, g git.Git, name string, messages io.Writer) error {
 	if l.main.bare {
 		return nil
+	}
+	if l.mainUnknown {
+		_, err := fmt.Fprintf(messages, "Warning: git does not tell where the main working tree is, so %s is not listed in info/exclude; have git ignore it if it is inside a working tree.\n", l.dir)
+		return err
 	}
 	rel, err := filepath.Rel(l.main.path, l.dir)
 	if err != nil || !filepath.IsLocal(rel) {
