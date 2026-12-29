@@ -117,6 +117,17 @@ func Fetch(ctx context.Context, g git.Git, remote string, patterns []string, mes
 		if err := CheckPattern(pattern); err != nil {
 			return err
 		}
+		// What that lets through and git does not, as for a ref.
+		place, all := strings.CutSuffix(pattern, patternEnd)
+		if all {
+			place += "/x"
+		}
+		if err := checkRef(ctx, g, place); err != nil {
+			if invalid, ok := errors.AsType[*InvalidRefError](err); ok {
+				return &InvalidRefError{Ref: pattern, Why: invalid.Why}
+			}
+			return err
+		}
 	}
 	there, err := snapshotsOf(ctx, g, remote, patterns)
 	if err != nil {

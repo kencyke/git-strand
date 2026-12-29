@@ -86,14 +86,24 @@ func CheckRef(ref string) error {
 		if !belowRefs && validName.MatchString(ref) {
 			example = "refs/strand/snapshots/" + ref
 		}
-		return fmt.Errorf("invalid snapshot ref '%s': a snapshot is named by its ref, as %s, which has two or more parts below refs/, separated by '/', that start with a letter or a digit and have only letters, digits, '.', '_' and '-'", ref, example)
+		return &InvalidRefError{Ref: ref, Why: fmt.Sprintf("a snapshot is named by its ref, as %s, which has two or more parts below refs/, separated by '/', that start with a letter or a digit and have only letters, digits, '.', '_' and '-'", example)}
 	}
 	// Whatever the case of its letters: where the file system ignores it,
 	// refs/Heads/main is the file of the branch main.
 	if slices.ContainsFunc(takenRefs, func(of string) bool { return strings.EqualFold(first, of) }) {
-		return fmt.Errorf("invalid snapshot ref '%s': a snapshot is outside of refs/%s", ref, strings.Join(takenRefs, ", refs/"))
+		return &InvalidRefError{Ref: ref, Why: "a snapshot is outside of refs/" + strings.Join(takenRefs, ", refs/")}
 	}
 	return nil
+}
+
+// InvalidRefError reports a ref that cannot be the ref of a snapshot.
+type InvalidRefError struct {
+	Ref string
+	Why string
+}
+
+func (e *InvalidRefError) Error() string {
+	return fmt.Sprintf("invalid snapshot ref '%s': %s", e.Ref, e.Why)
 }
 
 // checkRef is CheckRef, and asks git as well.
@@ -103,7 +113,7 @@ func checkRef(ctx context.Context, g git.Git, ref string) error {
 	}
 	// What the pattern lets through and git does not, such as "a..b" and "a.lock".
 	if _, err := g.Output(ctx, "check-ref-format", ref); git.ExitedWith(err, 1) {
-		return fmt.Errorf("invalid snapshot ref '%s': git does not take it as the name of a ref", ref)
+		return &InvalidRefError{Ref: ref, Why: "git does not take it as the name of a ref"}
 	} else if err != nil {
 		return err
 	}

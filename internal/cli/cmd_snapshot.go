@@ -87,7 +87,7 @@ The command also warns if remote.<name>.fetch in the configuration writes the re
 			o := snapshot.CreateOptions{Ref: args[0], Message: cmd.String(flagMessage)}
 			commit, err := snapshot.Create(ctx, gitFrom(ctx), o, cmd.Root().ErrWriter)
 			if err != nil {
-				return err
+				return refUsage(cmd, err)
 			}
 			if _, err := fmt.Fprintln(cmd.Root().Writer, commit); err != nil {
 				return err
@@ -123,7 +123,7 @@ A snapshot that was pushed stays on the remote until it is removed there as well
 					return newUsageError(cmd, err)
 				}
 			}
-			return snapshot.Remove(ctx, gitFrom(ctx), args, cmd.Root().ErrWriter)
+			return refUsage(cmd, snapshot.Remove(ctx, gitFrom(ctx), args, cmd.Root().ErrWriter))
 		},
 	}
 }
@@ -147,7 +147,7 @@ The records of a snapshot are not pushed with it: "git strand record push" does 
 			if err != nil {
 				return err
 			}
-			return snapshot.Push(ctx, gitFrom(ctx), remote, refs)
+			return refUsage(cmd, snapshot.Push(ctx, gitFrom(ctx), remote, refs))
 		},
 	}
 }
@@ -173,9 +173,19 @@ Several sessions of a repository can fetch at once. The submodules that are chec
 			if err != nil {
 				return err
 			}
-			return snapshot.Fetch(ctx, gitFrom(ctx), remote, refs, cmd.Root().ErrWriter)
+			return refUsage(cmd, snapshot.Fetch(ctx, gitFrom(ctx), remote, refs, cmd.Root().ErrWriter))
 		},
 	}
+}
+
+// refUsage returns err as a mistake in the command line if it is a ref that
+// no snapshot has: git refuses some names that the check before it lets
+// through, as "a..b", and that is the same mistake.
+func refUsage(cmd *cli.Command, err error) error {
+	if _, invalid := errors.AsType[*snapshot.InvalidRefError](err); invalid {
+		return newUsageError(cmd, err)
+	}
+	return err
 }
 
 // remoteAndRefs returns the arguments <remote> <ref>... of cmd. check reports

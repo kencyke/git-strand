@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/kencyke/git-strand/internal/testutil/gittest"
@@ -72,6 +73,28 @@ func TestSnapshotRemoveSaysWhatTheSnapshotsWere(t *testing.T) {
 
 	if code != exitFailure || stdout != "" || stderr != "git-strand: there is no snapshot refs/strand/snapshots/one\n" {
 		t.Errorf("again: exit code = %d, stdout = %q, stderr = %q, want a failure that says there is none", code, stdout, stderr)
+	}
+}
+
+// A name that git alone refuses is the same mistake as one that is refused
+// before git is asked.
+func TestSnapshotRefThatGitDoesNotTakeIsAUsageError(t *testing.T) {
+	repo := gittest.NewRepo(t)
+	repo.Commit("first")
+	t.Chdir(repo.Dir)
+	// No remote is asked: there is none.
+	for _, command := range [][]string{{"create"}, {"remove"}, {"push", "origin"}, {"fetch", "origin"}} {
+		refs := []string{"refs/x/a..b", "refs/x/a.lock"}
+		if command[0] == "fetch" {
+			refs = append(refs, "refs/x/a..b/*")
+		}
+		for _, ref := range refs {
+			stdout, stderr, code := run(t, slices.Concat([]string{"snapshot"}, command, []string{ref})...)
+			want := "git-strand: invalid snapshot ref '" + ref + "': git does not take it as the name of a ref\nSee 'git-strand snapshot " + command[0] + " -h'.\n"
+			if code != exitUsage || stdout != "" || stderr != want {
+				t.Errorf("%s %s: exit code = %d, stdout = %q, stderr = %q, want usage error %q", command[0], ref, code, stdout, stderr, want)
+			}
+		}
 	}
 }
 
