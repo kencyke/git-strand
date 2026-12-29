@@ -285,7 +285,9 @@ func recordListCommand() *cli.Command {
 
 "commit" is the full id of the commit that the record is on, "refs" are the refs that are this commit, "schema" is the path of the schema that the record was added with, and "record" is the record as it was added. The lines are in the order of the commit ids, and those of one commit in the order of its note. Sorting and choosing are left to the reader:
 
-    git strand record list | jq -s 'sort_by(.record.metrics.loss)'
+    git strand record list | jq -s 'map(select(.record.metrics.loss? | numbers)) | sort_by(.record.metrics.loss)'
+
+The records of all kinds are in the list, and jq has one without a loss come before all others. So the line leaves those out first.
 
 The refs are all refs of the repository that are the commit, by their full names and in the order of these: a snapshot wherever its ref is, and a branch, a remote-tracking branch and a tag as well. An annotated tag is the commit that it names. So the lines are the same in every repository that has the same refs, and a ref goes to git, or to "git strand snapshot remove", as it is printed, as in "git merge refs/strand/snapshots/exp-a/1". A ref is not named if a part of its name is none that the ref of a snapshot can have, as one with a letter that is not of ASCII: git takes more in the name of a ref, and a fetch brings such a ref along.
 

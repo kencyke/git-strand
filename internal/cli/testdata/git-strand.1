@@ -352,9 +352,11 @@ Prints every record on standard output as JSON Lines: one JSON object on each li
 .PP
 .RS "4"
 .nf
-git strand record list | jq \-s 'sort_by(.record.metrics.loss)'
+git strand record list | jq \-s 'map(select(.record.metrics.loss? | numbers)) | sort_by(.record.metrics.loss)'
 .fi
 .RE
+.PP
+The records of all kinds are in the list, and jq has one without a loss come before all others. So the line leaves those out first.
 .PP
 The refs are all refs of the repository that are the commit, by their full names and in the order of these: a snapshot wherever its ref is, and a branch, a remote\-tracking branch and a tag as well. An annotated tag is the commit that it names. So the lines are the same in every repository that has the same refs, and a ref goes to git, or to "git strand snapshot remove", as it is printed, as in "git merge refs/strand/snapshots/exp\-a/1". A ref is not named if a part of its name is none that the ref of a snapshot can have, as one with a letter that is not of ASCII: git takes more in the name of a ref, and a fetch brings such a ref along.
 .PP

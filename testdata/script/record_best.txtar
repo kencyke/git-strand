@@ -1,0 +1,40 @@
+# The records of all kinds are in one list, as docs/usage.md has it, and the best
+# one is a record that has the metric: jq has null come before every number.
+
+[!exec:jq] skip 'jq is not installed'
+exec git init --quiet app
+cd app
+exec git add --all
+exec git commit --quiet -m app
+exec git strand record add --schema any.json main '{"metrics":{"loss":0.3}}'
+exec git strand record add --schema any.json main '{"metrics":{"loss":0}}'
+exec git strand record add --schema any.json main '{"metrics":{"loss":null}}'
+exec git strand record add --schema any.json main '{"metrics":"none"}'
+exec git strand record add --schema any.json main '{"review":"ok"}'
+exec sh $WORK/best.sh
+stdout '"loss": 0$'
+exec sh $WORK/all.sh
+cmp stdout $WORK/all.txt
+
+# A tag is an element of a list, and not a part of a text.
+exec git strand snapshot create refs/strand/snapshots/tried/1
+exec git strand record add --schema any.json main '{"tags":"no-warmup"}'
+exec git strand record add --schema any.json main '{"tags":3}'
+exec sh $WORK/tagged.sh
+! stdout .
+! stderr .
+exec git strand record add --schema any.json main '{"tags":["long","warmup"]}'
+exec sh $WORK/tagged.sh
+stdout '^refs/strand/snapshots/tried/1$'
+
+-- app/any.json --
+{"$schema": "https://json-schema.org/draft/2020-12/schema"}
+-- best.sh --
+git strand record list | jq -s 'map(select(.record.metrics.loss? | numbers)) | sort_by(.record.metrics.loss)[0]'
+-- all.sh --
+git strand record list | jq -c -s 'map(select(.record.metrics.loss? | numbers)) | sort_by(.record.metrics.loss) | .[] | [.record.metrics.loss, .refs]'
+-- tagged.sh --
+git strand record list | jq -r 'select(.record.tags | arrays | any(. == "warmup")) | .refs[] | select(startswith("refs/strand/snapshots/"))' | sort -u
+-- all.txt --
+[0,["refs/heads/main"]]
+[0.3,["refs/heads/main"]]

@@ -120,6 +120,16 @@ exec git strand record list
 stdout -count=4 '^\{"commit"'
 stdout '"refs":\["refs/erin/exp/1"\],"schema":"any\.json","record":\{"by":"erin","rate":0\.1\}\}$'
 ! stderr .
+# A partial clone is asked, and does not fetch what it is asked about.
+exec git -C $WORK/remote.git config uploadpack.allowFilter true
+exec git -C $WORK/remote.git config uploadpack.allowAnySHA1InWant true
+exec git clone --quiet --filter=blob:none file://$WORK/remote.git $WORK/partial
+cd $WORK/partial
+exec sh $WORK/missing.sh
+stdout '^refs/erin/exp/1$'
+stdout '^refs/strand/snapshots/alice/exp/1$'
+cd $WORK/dana
+
 # A remote that does not answer has not nothing missing. Where a session goes on
 # with the snapshots that it got, it does not go on without them.
 exec git remote set-url origin file://$WORK/gone.git
@@ -258,7 +268,7 @@ refs/strand/snapshots/alice/exp/1
 refs/strand/snapshots/bob/exp/local
 -- missing.sh --
 refs=$(git ls-remote origin) || exit
-printf '%s\n' "$refs" | while read -r commit ref; do git cat-file -e "$commit" 2>/dev/null || echo "$ref"; done
+printf '%s\n' "$refs" | while read -r commit ref; do GIT_NO_LAZY_FETCH=1 git cat-file -e "$commit" 2>/dev/null || echo "$ref"; done
 -- refs.txt --
 refs/notes/strand/records
 refs/strand/snapshots/alice/exp/1

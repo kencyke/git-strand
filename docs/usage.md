@@ -193,7 +193,7 @@ git strand worktree remove exp-a
 To compare them and take the best one, in the main working tree:
 
 ```sh
-git strand record list | jq -c -s 'sort_by(.record.metrics.loss) | .[] | [.record.metrics.loss, .refs]'
+git strand record list | jq -c -s 'map(select(.record.metrics.loss? | numbers)) | sort_by(.record.metrics.loss) | .[] | [.record.metrics.loss, .refs]'
 git merge --ff-only refs/strand/snapshots/exp-a/1              # a ref, as the list names it
 ```
 
@@ -261,9 +261,11 @@ The refs are all refs of the repository that are the commit, by their full names
 The command does not sort or choose: which metric counts, and whether more of it is better, is the project's to say. `jq` reads the lines, as does anything that loads JSON:
 
 ```sh
-git strand record list | jq -s 'sort_by(.record.metrics.loss)[0]'                                    # the record with the least loss
-git strand record list | jq -r 'select(.record.tags | index("warmup")) | .refs[] | select(startswith("refs/strand/snapshots/"))' | sort -u   # the snapshots with that tag
+git strand record list | jq -s 'map(select(.record.metrics.loss? | numbers)) | sort_by(.record.metrics.loss)[0]'   # the record with the least loss
+git strand record list | jq -r 'select(.record.tags | arrays | any(. == "warmup")) | .refs[] | select(startswith("refs/strand/snapshots/"))' | sort -u   # the snapshots with that tag
 ```
+
+The list has the records of all kinds, and `sort_by` puts one that has no loss before all others. So `select` leaves out first what has no number there, or no list of tags.
 
 One repository can have a schema for each kind of run. The path of the schema is in each line, which makes lines of one shape for a table:
 
@@ -326,8 +328,10 @@ Neither the message nor git tells the two cases apart. This does, for the first 
 
 ```sh
 refs=$(git ls-remote origin) || exit
-printf '%s\n' "$refs" | while read -r commit ref; do git cat-file -e "$commit" 2>/dev/null || echo "$ref"; done
+printf '%s\n' "$refs" | while read -r commit ref; do GIT_NO_LAZY_FETCH=1 git cat-file -e "$commit" 2>/dev/null || echo "$ref"; done
 ```
+
+Without `GIT_NO_LAZY_FETCH=1`, git fetches each commit that it is asked about in a partial clone, as one with `--filter=blob:none`, and nothing is missing.
 
 Leave `git notes prune` alone. It takes out the records of every commit that is not in the repository it runs in, also of a snapshot that somebody has not pushed yet, and the next push takes them from everybody.
 
@@ -392,7 +396,7 @@ With the records and the snapshots of everybody, every clone prints the same rec
 git strand record fetch origin || exit                           # the records of everybody
 git strand snapshot fetch origin 'refs/strand/snapshots/*' || [ $? -eq 5 ] || exit   # the snapshots of everybody: with status 5, all but those that it names
 git for-each-ref refs/strand/snapshots/alice                     # those of one person
-git strand record list | jq -c -s 'sort_by(.record.metrics.loss) | .[] | [.record.metrics.loss, .refs]'
+git strand record list | jq -c -s 'map(select(.record.metrics.loss? | numbers)) | sort_by(.record.metrics.loss) | .[] | [.record.metrics.loss, .refs]'
 # [0.11,["refs/strand/snapshots/bob/exp-a/2"]]
 # [0.12,["refs/strand/snapshots/alice/exp-a/1"]]
 git merge --ff-only refs/strand/snapshots/bob/exp-a/2
