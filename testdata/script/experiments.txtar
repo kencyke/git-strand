@@ -37,8 +37,8 @@ cmp stdout $WORK/refs.txt
 # repository, and one command prints them all, each with the snapshot that it
 # is of.
 exec git strand record list
-stdout '"snapshots":\["exp-a/2"\],"schema":"run\.schema\.yaml","record":\{"metrics":\{"rate":0\.2\}\}\}$'
-stdout '"snapshots":\["exp-b/1"\],"schema":"run\.schema\.yaml","record":\{"metrics":\{"rate":0\.3\}\}\}$'
+stdout '"refs":\["refs/strand/snapshots/exp-a/2"\],"schema":"run\.schema\.yaml","record":\{"metrics":\{"rate":0\.2\}\}\}$'
+stdout '"refs":\["refs/strand/snapshots/exp-b/1"\],"schema":"run\.schema\.yaml","record":\{"metrics":\{"rate":0\.3\}\}\}$'
 exec sh -c 'git strand record list | wc -l'
 stdout '^ *4$'
 

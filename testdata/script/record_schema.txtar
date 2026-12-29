@@ -195,19 +195,19 @@ sed -e "s/$(git rev-parse --verify --quiet strand/snapshots/exp-a/1 || echo none
 grep TRIED "$WORK/named"
 grep MAIN "$WORK/named"
 -- want.txt --
-{"commit":"MAIN","snapshots":[],"schema":"schemas/train.schema.yaml","record":{"metrics":{"loss":0.30},"seed":1}}
-{"commit":"MAIN","snapshots":[],"schema":"schemas/eval.schema.json","record":{"metrics":{"accuracy":0.9}}}
-{"commit":"MAIN","snapshots":[],"schema":"schemas/eval.schema.json","record":{"$schema":"https://example.com/report.json","metrics":{"accuracy":0.8}}}
+{"commit":"MAIN","refs":["refs/heads/main","refs/remotes/origin/main"],"schema":"schemas/train.schema.yaml","record":{"metrics":{"loss":0.30},"seed":1}}
+{"commit":"MAIN","refs":["refs/heads/main","refs/remotes/origin/main"],"schema":"schemas/eval.schema.json","record":{"metrics":{"accuracy":0.9}}}
+{"commit":"MAIN","refs":["refs/heads/main","refs/remotes/origin/main"],"schema":"schemas/eval.schema.json","record":{"$schema":"https://example.com/report.json","metrics":{"accuracy":0.8}}}
 -- both.txt --
-{"commit":"TRIED","snapshots":["exp-a/1"],"schema":"schemas/train.schema.yaml","record":{"metrics":{"loss":0.12,"accuracy":0.9},"seed":2}}
-{"commit":"MAIN","snapshots":[],"schema":"schemas/train.schema.yaml","record":{"metrics":{"loss":0.30},"seed":1}}
-{"commit":"MAIN","snapshots":[],"schema":"schemas/eval.schema.json","record":{"metrics":{"accuracy":0.9}}}
-{"commit":"MAIN","snapshots":[],"schema":"schemas/eval.schema.json","record":{"$schema":"https://example.com/report.json","metrics":{"accuracy":0.8}}}
-{"commit":"MAIN","snapshots":[],"schema":"schemas/train.schema.yaml","record":{"metrics":{"loss":0.25},"seed":3}}
+{"commit":"TRIED","refs":["refs/strand/snapshots/exp-a/1"],"schema":"schemas/train.schema.yaml","record":{"metrics":{"loss":0.12,"accuracy":0.9},"seed":2}}
+{"commit":"MAIN","refs":["refs/heads/main","refs/remotes/origin/main"],"schema":"schemas/train.schema.yaml","record":{"metrics":{"loss":0.30},"seed":1}}
+{"commit":"MAIN","refs":["refs/heads/main","refs/remotes/origin/main"],"schema":"schemas/eval.schema.json","record":{"metrics":{"accuracy":0.9}}}
+{"commit":"MAIN","refs":["refs/heads/main","refs/remotes/origin/main"],"schema":"schemas/eval.schema.json","record":{"$schema":"https://example.com/report.json","metrics":{"accuracy":0.8}}}
+{"commit":"MAIN","refs":["refs/heads/main","refs/remotes/origin/main"],"schema":"schemas/train.schema.yaml","record":{"metrics":{"loss":0.25},"seed":3}}
 -- all.txt --
-{"commit":"TRIED","snapshots":["exp-a/1"],"schema":"schemas/train.schema.yaml","record":{"metrics":{"loss":0.12,"accuracy":0.9},"seed":2}}
-{"commit":"TRIED","snapshots":["exp-a/1"],"schema":"schemas/eval.schema.json","record":{"metrics":{"accuracy":0.7},"runs":[1,2]}}
-{"commit":"MAIN","snapshots":[],"schema":"schemas/train.schema.yaml","record":{"metrics":{"loss":0.30},"seed":1}}
-{"commit":"MAIN","snapshots":[],"schema":"schemas/eval.schema.json","record":{"metrics":{"accuracy":0.9}}}
-{"commit":"MAIN","snapshots":[],"schema":"schemas/eval.schema.json","record":{"$schema":"https://example.com/report.json","metrics":{"accuracy":0.8}}}
-{"commit":"MAIN","snapshots":[],"schema":"schemas/train.schema.yaml","record":{"metrics":{"loss":0.25},"seed":3}}
+{"commit":"TRIED","refs":["refs/strand/snapshots/exp-a/1"],"schema":"schemas/train.schema.yaml","record":{"metrics":{"loss":0.12,"accuracy":0.9},"seed":2}}
+{"commit":"TRIED","refs":["refs/strand/snapshots/exp-a/1"],"schema":"schemas/eval.schema.json","record":{"metrics":{"accuracy":0.7},"runs":[1,2]}}
+{"commit":"MAIN","refs":["refs/heads/main","refs/remotes/origin/HEAD","refs/remotes/origin/main"],"schema":"schemas/train.schema.yaml","record":{"metrics":{"loss":0.30},"seed":1}}
+{"commit":"MAIN","refs":["refs/heads/main","refs/remotes/origin/HEAD","refs/remotes/origin/main"],"schema":"schemas/eval.schema.json","record":{"metrics":{"accuracy":0.9}}}
+{"commit":"MAIN","refs":["refs/heads/main","refs/remotes/origin/HEAD","refs/remotes/origin/main"],"schema":"schemas/eval.schema.json","record":{"$schema":"https://example.com/report.json","metrics":{"accuracy":0.8}}}
+{"commit":"MAIN","refs":["refs/heads/main","refs/remotes/origin/HEAD","refs/remotes/origin/main"],"schema":"schemas/train.schema.yaml","record":{"metrics":{"loss":0.25},"seed":3}}

@@ -512,16 +512,46 @@ func joined(texts []string) string {
 
 // listed is a line of what List prints.
 type listed struct {
-	Commit    string         `json:"commit"`
-	Snapshots []string       `json:"snapshots"`
-	Schema    string         `json:"schema"`
-	Record    jsontext.Value `json:"record"`
+	Commit string         `json:"commit"`
+	Refs   []string       `json:"refs"`
+	Schema string         `json:"schema"`
+	Record jsontext.Value `json:"record"`
 }
 
-// lineOf returns the line that List prints for a record of commit, without
-// its newline.
-func lineOf(commit string, snapshots []string, schemaPath, record string) ([]byte, error) {
-	return json.Marshal(listed{Commit: commit, Snapshots: snapshots, Schema: schemaPath, Record: jsontext.Value(record)}, jsontext.PreserveRawStrings(true))
+// lineOf returns the line that List prints for a record of commit, which
+// refs are, without its newline.
+func lineOf(commit string, refs []string, schemaPath, record string) ([]byte, error) {
+	return json.Marshal(listed{Commit: commit, Refs: refs, Schema: schemaPath, Record: jsontext.Value(record)}, jsontext.PreserveRawStrings(true))
+}
+
+// refsOf returns the names of the refs of the repository, sorted, by the
+// commit that each ref is. An annotated tag is the commit that it names.
+//
+// They are the full names, and all refs: where the snapshots of the user are
+// makes no difference, so the same refs give everybody the same lines.
+//
+// A ref is left out if its name has another part than the name of a snapshot
+// has. git takes more in the name of a ref, as bytes that are no UTF-8, which
+// JSON does not have, and a fetch brings such a ref along.
+func refsOf(ctx context.Context, g git.Git) (map[string][]string, error) {
+	// "<object> <ref>", or "<tag> <object> <ref>" for an annotated tag.
+	out, err := g.Output(ctx, "for-each-ref", "--format=%(objectname) %(*objectname) %(refname)")
+	if err != nil {
+		return nil, err
+	}
+	refs := make(map[string][]string)
+	for line := range strings.Lines(out) {
+		at, ref, _ := strings.CutLast(strings.TrimSuffix(line, "\n"), " ")
+		if snapshot.CheckName(ref) != nil {
+			continue
+		}
+		if _, named, tag := strings.Cut(at, " "); tag && named != "" {
+			at = named
+		}
+		commit := strings.TrimSpace(at)
+		refs[commit] = append(refs[commit], ref)
+	}
+	return refs, nil
 }
 
 // InvalidError reports that List found lines that are no records.
@@ -537,8 +567,8 @@ func (e *InvalidError) Error() string {
 }
 
 // List writes every record to out as a line of JSON: an object with the
-// commit that the record is on, the names of the snapshots that are this
-// commit, the path of the schema of the record, and the record itself.
+// commit that the record is on, the refs that are this commit, as refsOf
+// has them, the path of the schema of the record, and the record itself.
 //
 // "git notes" writes any text. A line that is none as Add writes them is
 // named in messages and left out, and List returns an InvalidError once all
@@ -559,7 +589,7 @@ func List(ctx context.Context, g git.Git, out, messages io.Writer) error {
 		return err
 	}
 	notes := files.notes
-	names, err := snapshot.Names(ctx, g)
+	refs, err := refsOf(ctx, g)
 	if err != nil {
 		return err
 	}
@@ -632,7 +662,7 @@ func List(ctx context.Context, g git.Git, out, messages io.Writer) error {
 			}
 			continue
 		}
-		entry, err := lineOf(l.commit, names[l.commit], l.schemaPath, l.record)
+		entry, err := lineOf(l.commit, refs[l.commit], l.schemaPath, l.record)
 		if err != nil {
 			return err
 		}

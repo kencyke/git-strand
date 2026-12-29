@@ -166,11 +166,13 @@ func recordListCommand() *cli.Command {
 		Usage: "print the records of all commits as JSON Lines",
 		Description: `Prints every record on standard output as JSON Lines: one JSON object on each line, and no array around them.
 
-    {"commit":"1a2b3c4...","snapshots":["exp-a/1"],"schema":"schemas/train.schema.yaml","record":{"metrics":{"loss":0.12},"seed":1}}
+    {"commit":"1a2b3c4...","refs":["refs/strand/snapshots/exp-a/1"],"schema":"schemas/train.schema.yaml","record":{"metrics":{"loss":0.12},"seed":1}}
 
-"commit" is the full id of the commit that the record is on, "snapshots" are the names of the snapshots that are this commit, "schema" is the path of the schema that the record was added with, and "record" is the record as it was added. A ref among those of the snapshots whose name "git strand snapshot create" does not take is no snapshot, and is not named. The lines are in the order of the commit ids, and those of one commit in the order of its note. Sorting and choosing are left to the reader:
+"commit" is the full id of the commit that the record is on, "refs" are the refs that are this commit, "schema" is the path of the schema that the record was added with, and "record" is the record as it was added. The lines are in the order of the commit ids, and those of one commit in the order of its note. Sorting and choosing are left to the reader:
 
     git strand record list | jq -s 'sort_by(.record.metrics.loss)'
+
+The refs are all refs of the repository that are the commit, by their full names and in the order of these: a snapshot wherever its ref is, as one that somebody else has made in a place of their own, and a branch, a remote-tracking branch and a tag as well. An annotated tag is the commit that it names. Where the snapshots of the user are, as strand.snapshotPrefix has it, makes no difference, so the lines are the same in every repository that has the same refs, and git takes a name as it is printed, as in "git merge refs/strand/snapshots/exp-a/1". A ref is not named if a part of its name is none that the name of a snapshot can have, as one with a letter that is not of ASCII: git takes more in the name of a ref, and a fetch brings such a ref along.
 
 "git notes" writes any text into a note. A line that is none as "git strand record add" writes them is named on standard error and left out, and so is a record that is not what its schema says, or whose schema cannot be read, as a file that is no schema. The other records are printed, and the exit status is 1.
 

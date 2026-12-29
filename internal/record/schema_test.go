@@ -113,7 +113,7 @@ func TestAddTakesARecordThatIsWhatItsSchemaSays(t *testing.T) {
 	for _, r := range records {
 		addWith(t, repo, commit, r.path, rec(r.rest))
 		lines = append(lines, stored(r.path, rec(r.rest)))
-		want.WriteString(printed(commit, stored(r.path, rec(r.rest))))
+		want.WriteString(printed(repo, commit, stored(r.path, rec(r.rest))))
 	}
 	if !strings.Contains(lines[6], `{"schema":"say \"s\"\\.json",`) {
 		t.Fatalf("the test has the line %s, want the path as JSON has it", lines[6])
@@ -157,7 +157,7 @@ func TestASchemaIsGivenTheRecordAndNothingElse(t *testing.T) {
 	if err != nil || messages != "" {
 		t.Fatalf("List: %v, and it told the user %q", err, messages)
 	}
-	want := printed(commit, stored("strict.json", rec(`"seed":1`))) + printed(commit, stored("sarif.json", document)) + printed(commit, stored("any.json", rec(`"schema":"s.json","record":{"schema":1}`)))
+	want := printed(repo, commit, stored("strict.json", rec(`"seed":1`))) + printed(repo, commit, stored("sarif.json", document)) + printed(repo, commit, stored("any.json", rec(`"schema":"s.json","record":{"schema":1}`)))
 	if out != want {
 		t.Errorf("List printed\n%swant\n%s", out, want)
 	}
@@ -477,7 +477,7 @@ func TestANumberThatCannotBeComparedIsInNoRecord(t *testing.T) {
 	if invalid, ok := errors.AsType[*record.InvalidError](err); !ok || invalid.Lines != len(lines) {
 		t.Fatalf("List: %v, want an InvalidError of %d lines", err, len(lines))
 	}
-	if want := printed(commit, stored("limit.json", rec(`"y":1`))) + printed(commit, stored("limit.json", rec(`"y":1e1000000`))); out != want {
+	if want := printed(repo, commit, stored("limit.json", rec(`"y":1`))) + printed(repo, commit, stored("limit.json", rec(`"y":1e1000000`))); out != want {
 		t.Errorf("List printed\n%swant\n%s", out, want)
 	}
 	if got := strings.Count(messages, "the number 1e1000001 cannot be compared with another"+why+"\n"); got != len(lines) {
@@ -517,7 +517,7 @@ func TestListFetchesNoCommitInAPartialClone(t *testing.T) {
 	if err != nil {
 		t.Fatalf("List: %v", err)
 	}
-	if want := printed(base, stored("s.yaml", rec(`"seed":1`))); out != want {
+	if want := printed(clone, base, stored("s.yaml", rec(`"seed":1`))); out != want {
 		t.Errorf("List printed\n%swant\n%s", out, want)
 	}
 	if want := "refs/notes/strand/records: 1 record is left out, as its commit is not in this repository\n"; messages != want {
@@ -559,7 +559,7 @@ func TestASchemaIsTheOneOfTheCommitOfTheRecord(t *testing.T) {
 		t.Fatalf("List: %v, and it told the user %q", err, messages)
 	}
 	for commit, text := range map[string]string{first: loss, second: accuracy} {
-		if line := printed(commit, stored("s.yaml", text)); !strings.Contains(out, line) {
+		if line := printed(repo, commit, stored("s.yaml", text)); !strings.Contains(out, line) {
 			t.Errorf("List printed\n%swithout\n%s", out, line)
 		}
 	}
@@ -586,7 +586,7 @@ func TestListLeavesOutTheRecordsThatAreNotWhatTheirSchemaSays(t *testing.T) {
 	if !ok || invalid.Lines != 4 {
 		t.Fatalf("List: %v, want an InvalidError of 4 lines", err)
 	}
-	wantOut := printed(commit, stored("s.yaml", good)) + printed(commit, stored("s.yaml", last))
+	wantOut := printed(repo, commit, stored("s.yaml", good)) + printed(repo, commit, stored("s.yaml", last))
 	if out != wantOut {
 		t.Errorf("List printed\n%swant\n%s", out, wantOut)
 	}
@@ -648,7 +648,7 @@ func TestListGoesOnOnceGitHasPrunedTheCommitOfARecord(t *testing.T) {
 	if invalid, ok := errors.AsType[*record.InvalidError](err); !ok || invalid.Lines != 1 {
 		t.Fatalf("List: %v, want an InvalidError of 1 line", err)
 	}
-	if want := printed(commit, stored("s.yaml", rec(`"seed":1`))); out != want {
+	if want := printed(repo, commit, stored("s.yaml", rec(`"seed":1`))); out != want {
 		t.Errorf("List printed\n%swant\n%s", out, want)
 	}
 	want := "refs/notes/strand/records: line 3 of the note of " + tried + ": not one JSON value: invalid character 'l' at start of value\n" +
@@ -703,7 +703,12 @@ func TestListReadsTheSchemasOfManyCommits(t *testing.T) {
 		commit := repo.Commit(fmt.Sprintf("commit %d", i))
 		text := rec(fmt.Sprintf(`"n":%d`, i))
 		addWith(t, repo, commit, "s.yaml", text)
-		want = append(want, strings.TrimSuffix(printed(commit, stored("s.yaml", text)), "\n"))
+		want = append(want, commit+" "+text)
+	}
+	// Once the branch is where it stays: a line has the refs of its commit.
+	for i, line := range want {
+		commit, text, _ := strings.Cut(line, " ")
+		want[i] = strings.TrimSuffix(printed(repo, commit, stored("s.yaml", text)), "\n")
 	}
 	out, messages, err := list(t, repo)
 	if err != nil || messages != "" {
@@ -756,7 +761,7 @@ func TestManyNumbersThatAreFarFromThePoint(t *testing.T) {
 	})
 	many := rec(`"y":[1e1000000` + strings.Repeat(",1e1000000", 20000) + `]`)
 	addWith(t, repo, commit, "any.json", many)
-	if out, messages, err := list(t, repo); err != nil || messages != "" || out != printed(commit, stored("any.json", many)) {
+	if out, messages, err := list(t, repo); err != nil || messages != "" || out != printed(repo, commit, stored("any.json", many)) {
 		t.Errorf("List: %v, it told the user %q and printed %d bytes", err, messages, len(out))
 	}
 

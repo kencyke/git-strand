@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -49,9 +50,13 @@ func kept(rest string) string {
 }
 
 // printed returns what List prints for line, a line of the note of commit,
-// which is no snapshot.
-func printed(commit, line string) string {
-	return fmt.Sprintf("{\"commit\":\"%s\",\"snapshots\":[],%s\n", commit, strings.TrimPrefix(line, "{"))
+// with the refs of repo that are this commit.
+func printed(repo gittest.Repo, commit, line string) string {
+	refs := "[]"
+	if names := repo.Git("for-each-ref", "--format=%(refname)", "--points-at="+commit); names != "" {
+		refs = `["` + strings.ReplaceAll(names, "\n", `","`) + `"]`
+	}
+	return fmt.Sprintf("{\"commit\":\"%s\",\"refs\":%s,%s\n", commit, refs, strings.TrimPrefix(line, "{"))
 }
 
 // add adds a record to the records of a commit of repo, with the schema
@@ -171,7 +176,7 @@ func TestABranchNamedAsTheRefHasNoRecords(t *testing.T) {
 	if got := repo.Git("ls-tree", "-r", "--name-only", "refs/notes/strand/records^{tree}"); got != base {
 		t.Errorf("the records have the files %q, want the note of %s alone", got, base)
 	}
-	if out, _, err := list(t, repo); out != printed(base, kept(`"seed":1`)) || err != nil {
+	if out, _, err := list(t, repo); out != printed(repo, base, kept(`"seed":1`)) || err != nil {
 		t.Errorf("List printed %q, %v, want the record", out, err)
 	}
 }
@@ -193,7 +198,7 @@ func TestAddGoesOnWhereGitNotesHasWritten(t *testing.T) {
 	}
 	var want strings.Builder
 	for _, by := range []string{"git", "git again", "add", "git at last"} {
-		want.WriteString(printed(commit, kept(fmt.Sprintf(`"by":"%s"`, by))))
+		want.WriteString(printed(repo, commit, kept(fmt.Sprintf(`"by":"%s"`, by))))
 	}
 	if out != want.String() {
 		t.Errorf("List printed\n%swant\n%s", out, want.String())
@@ -279,7 +284,7 @@ func TestAddAndListFindANoteAmongMany(t *testing.T) {
 				t.Errorf("List printed %d records, want %d", got, want)
 			}
 			for n := 1; n <= 4; n++ {
-				if line := printed(commits[1], kept(fmt.Sprintf(`"n":%d`, n))); (n != 2) != (strings.Count(out, line) == 1) {
+				if line := printed(repo, commits[1], kept(fmt.Sprintf(`"n":%d`, n))); (n != 2) != (strings.Count(out, line) == 1) {
 					t.Errorf("List printed %d times\n%s", strings.Count(out, line), line)
 				}
 			}
@@ -321,7 +326,7 @@ func TestAddFindsANoteThatIsLessDeepThanItsNumberSays(t *testing.T) {
 		t.Errorf("List printed %d records, want %d", got, want)
 	}
 	for n := 1; n <= 3; n++ {
-		if line := printed(commits[1], kept(fmt.Sprintf(`"n":%d`, n))); strings.Count(out, line) != 1 {
+		if line := printed(repo, commits[1], kept(fmt.Sprintf(`"n":%d`, n))); strings.Count(out, line) != 1 {
 			t.Errorf("List printed %d times\n%s", strings.Count(out, line), line)
 		}
 	}
@@ -342,7 +347,7 @@ func TestTwoNotesOfOneCommitAreOne(t *testing.T) {
 	var want strings.Builder
 	for line := range strings.SplitSeq(shown, "\n") {
 		if line != "" {
-			want.WriteString(printed(commit, line))
+			want.WriteString(printed(repo, commit, line))
 		}
 	}
 	if strings.Count(want.String(), "\n") != 3 {
@@ -372,7 +377,7 @@ func TestTwoNotesOfOneCommitAreOne(t *testing.T) {
 	if err != nil || messages != "" {
 		t.Fatalf("List: %v, with messages %q", err, messages)
 	}
-	if want := want.String() + printed(commit, kept(`"at":"last"`)); !strings.Contains(out, want) || strings.Count(out, "\n") != 5 {
+	if want := want.String() + printed(repo, commit, kept(`"at":"last"`)); !strings.Contains(out, want) || strings.Count(out, "\n") != 5 {
 		t.Errorf("List printed\n%swant the four records of the commit, and one more:\n%s", out, want)
 	}
 }
@@ -552,7 +557,7 @@ func TestARecordIsNoDeeperThanListCanPrint(t *testing.T) {
 	if invalid, ok := errors.AsType[*record.InvalidError](err); !ok || invalid.Lines != 1 {
 		t.Fatalf("List: %v, want an InvalidError of 1 line", err)
 	}
-	wantOut := printed(first, stored("any.json", deep(9999))) + printed(second, kept(`"seed":1`))
+	wantOut := printed(repo, first, stored("any.json", deep(9999))) + printed(repo, second, kept(`"seed":1`))
 	if out != wantOut {
 		t.Errorf("List printed %d lines, want the record that is 9999 deep and the one of the other commit", strings.Count(out, "\n"))
 	}
@@ -610,7 +615,7 @@ func TestANoteAtAPathWithCapitalLettersIsANote(t *testing.T) {
 			var want strings.Builder
 			for line := range strings.SplitSeq(shown, "\n") {
 				if line != "" {
-					want.WriteString(printed(commit, line))
+					want.WriteString(printed(repo, commit, line))
 				}
 			}
 			if strings.Count(want.String(), "\n") != len(paths) {
@@ -663,7 +668,7 @@ func TestAddAtOnceLosesNoRecord(t *testing.T) {
 		t.Fatalf("List: %v, with messages %q", err, messages)
 	}
 	for i := range writers {
-		want := printed(commits[i%len(commits)], kept(fmt.Sprintf(`"writer":%d`, i)))
+		want := printed(repo, commits[i%len(commits)], kept(fmt.Sprintf(`"writer":%d`, i)))
 		if !strings.Contains(out, want) {
 			t.Errorf("the record of writer %d is lost: List printed\n%s", i, out)
 		}
@@ -701,7 +706,7 @@ func TestAddRefusesAndWritesNothing(t *testing.T) {
 	}
 }
 
-func TestListNamesTheSnapshotsOfACommit(t *testing.T) {
+func TestListNamesTheRefsOfACommit(t *testing.T) {
 	repo := recorded(t)
 	base := repo.Commit("base")
 	var messages bytes.Buffer
@@ -712,54 +717,75 @@ func TestListNamesTheSnapshotsOfACommit(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// An annotated tag is another object than its commit.
+	repo.Git("tag", "-a", "-m", "the start", "v1", base)
 	repo.WriteFile("rate.txt", "0.1\n")
 	tried, err := snapshot.Create(t.Context(), gitIn(repo.Dir), snapshot.CreateOptions{Name: "exp-a/1"}, &messages)
 	if err != nil {
 		t.Fatal(err)
 	}
+	repo.Git("update-ref", "refs/remotes/origin/exp", tried)
 	add(t, repo, "strand/snapshots/exp-a/1", rec(`"metrics":{"loss":0.1}`))
 	add(t, repo, base, rec(`"metrics":{"loss":0.3}`))
+	// A commit that no ref is.
+	repo.WriteFile("rate.txt", "0.2\n")
+	last := repo.Commit("last")
+	repo.Git("reset", "--quiet", "--hard", base)
+	add(t, repo, last, rec(`"metrics":{"loss":0.2}`))
 
 	out, _, err := list(t, repo)
 	if err != nil {
 		t.Fatal(err)
 	}
 	lines := []string{
-		fmt.Sprintf(`{"commit":"%s","snapshots":["exp-a/1"],"schema":"any.json","record":{"metrics":{"loss":0.1}}}`, tried),
-		fmt.Sprintf(`{"commit":"%s","snapshots":["base","start"],"schema":"any.json","record":{"metrics":{"loss":0.3}}}`, base),
+		fmt.Sprintf(`{"commit":"%s","refs":["refs/remotes/origin/exp","refs/strand/snapshots/exp-a/1"],"schema":"any.json","record":{"metrics":{"loss":0.1}}}`, tried),
+		fmt.Sprintf(`{"commit":"%s","refs":["refs/heads/main","refs/strand/snapshots/base","refs/strand/snapshots/start","refs/tags/v1"],"schema":"any.json","record":{"metrics":{"loss":0.3}}}`, base),
+		fmt.Sprintf(`{"commit":"%s","refs":[],"schema":"any.json","record":{"metrics":{"loss":0.2}}}`, last),
 	}
 	// By the id of the commit, as git has the notes.
-	if tried > base {
-		lines[0], lines[1] = lines[1], lines[0]
-	}
+	slices.Sort(lines)
 	if want := strings.Join(lines, "\n") + "\n"; out != want {
 		t.Errorf("List printed\n%swant\n%s", out, want)
 	}
+}
 
-	// Where the snapshots are is the user's to say.
-	repo.Git("config", "strand.snapshotPrefix", "refs/tried")
-	repo.Git("update-ref", "refs/tried/first", base)
-	out, _, err = list(t, repo)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if want := fmt.Sprintf(`{"commit":"%s","snapshots":["first"],`, base); !strings.Contains(out, want) || strings.Contains(out, "exp-a") {
-		t.Errorf("List printed\n%swant the snapshot below refs/tried alone", out)
+// Each person has a place for snapshots, and all of them read the same
+// records: a line says the same to each.
+func TestListPrintsTheSameWhereverTheSnapshotsOfTheUserAre(t *testing.T) {
+	repo := recorded(t)
+	base := repo.Commit("base")
+	repo.Git("update-ref", "refs/strand/snapshots/alice/exp/1", base)
+	repo.Git("update-ref", "refs/bob/exp/1", base)
+	add(t, repo, base, rec(`"seed":1`))
+	want := fmt.Sprintf("{\"commit\":\"%s\",\"refs\":[\"refs/bob/exp/1\",\"refs/heads/main\",\"refs/strand/snapshots/alice/exp/1\"],\"schema\":\"any.json\",\"record\":{\"seed\":1}}\n", base)
+
+	// The last one is no place for snapshots: List does not ask for it.
+	for _, place := range []string{"", "refs/strand/snapshots/alice", "refs/bob", "refs/strand/snapshots/carol", "refs/heads"} {
+		if place != "" {
+			repo.Git("config", "strand.snapshotPrefix", place)
+		}
+		if out, messages, err := list(t, repo); out != want || messages != "" || err != nil {
+			t.Errorf("with the snapshots at %q, List printed\n%sand told the user %q, with error %v; want\n%s", place, out, messages, err, want)
+		}
 	}
 }
 
-// git takes more in the name of a ref than "snapshot create" does, and a fetch
-// brings such a ref along. A name that is no UTF-8 is none that JSON has.
-func TestListLeavesOutTheRefsThatAreNoSnapshots(t *testing.T) {
+// git takes more in the name of a ref than "snapshot create" does in that of a
+// snapshot, and a fetch brings such a ref along. A name that is no UTF-8 is
+// none that JSON has.
+func TestListLeavesOutTheRefsWithOtherNamesThanSnapshotsHave(t *testing.T) {
 	repo := recorded(t)
 	base := repo.Commit("base")
-	for _, name := range []string{"exp-a/1", "exp-\xff/1", "\xfe", "日本語/1", "x$(id);y"} {
-		repo.Git("update-ref", "refs/strand/snapshots/"+name, base)
+	for _, ref := range []string{
+		"refs/strand/snapshots/exp-a/1", "refs/strand/snapshots/exp-\xff/1", "refs/strand/snapshots/\xfe", "refs/strand/snapshots/日本語/1", "refs/strand/snapshots/x$(id);y",
+		"refs/heads/\xff", "refs/tags/v1+2", "refs/-x/1",
+	} {
+		repo.Git("update-ref", ref, base)
 	}
 	add(t, repo, base, rec(`"seed":1`))
 
 	out, messages, err := list(t, repo)
-	want := fmt.Sprintf("{\"commit\":\"%s\",\"snapshots\":[\"exp-a/1\"],\"schema\":\"any.json\",\"record\":{\"seed\":1}}\n", base)
+	want := fmt.Sprintf("{\"commit\":\"%s\",\"refs\":[\"refs/heads/main\",\"refs/strand/snapshots/exp-a/1\"],\"schema\":\"any.json\",\"record\":{\"seed\":1}}\n", base)
 	if out != want || messages != "" || err != nil {
 		t.Errorf("List printed\n%sand told the user %q, with error %v; want\n%s", out, messages, err, want)
 	}
@@ -812,7 +838,7 @@ func TestListNamesTheLinesThatAreNoRecords(t *testing.T) {
 	if want := fmt.Sprintf("refs/notes/strand/records has %d lines that are no records", len(lines)); err.Error() != want {
 		t.Errorf("the error is %q, want %q", err, want)
 	}
-	wantOut := printed(commit, kept(`"metrics":{"loss":0.1}`)) + printed(commit, kept(`"metrics":{"loss":0.15}`)) + printed(commit, kept(`"metrics":{"loss":0.2}`))
+	wantOut := printed(repo, commit, kept(`"metrics":{"loss":0.1}`)) + printed(repo, commit, kept(`"metrics":{"loss":0.15}`)) + printed(repo, commit, kept(`"metrics":{"loss":0.2}`))
 	if out != wantOut {
 		t.Errorf("List printed\n%swant\n%s", out, wantOut)
 	}

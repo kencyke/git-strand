@@ -189,8 +189,8 @@ git strand worktree remove exp-a
 To compare them and take the best one, in the main working tree:
 
 ```sh
-git strand record list | jq -c -s 'sort_by(.record.metrics.loss) | .[] | [.record.metrics.loss, .snapshots]'
-git merge --ff-only strand/snapshots/exp-a/1
+git strand record list | jq -c -s 'sort_by(.record.metrics.loss) | .[] | [.record.metrics.loss, .refs]'
+git merge --ff-only refs/strand/snapshots/exp-a/1              # a ref, as the list names it
 ```
 
 `main` is now the very commit that the experiment ran on. If `main` has moved on since, git refuses: nobody has tried the two together. Start the next round from the new `main`, or try the two together.
@@ -245,17 +245,19 @@ No setting switches this off. What it asks for is that a schema is named, and ho
 $schema: https://json-schema.org/draft/2020-12/schema
 ```
 
-`git strand record list` prints the records of all commits as JSON Lines: one JSON object on each line, and no array around them. Each line has a record with the full id of its commit, the names of the snapshots that are this commit, and the path of its schema. A ref among those of the snapshots whose name `git strand snapshot create` does not take, as one that came with a fetch, is no snapshot and is not named:
+`git strand record list` prints the records of all commits as JSON Lines: one JSON object on each line, and no array around them. Each line has a record with the full id of its commit, the refs that are this commit, and the path of its schema:
 
 ```jsonl
-{"commit":"1a2b3c4...","snapshots":["exp-a/1"],"schema":"schemas/train.schema.yaml","record":{"metrics":{"loss":0.12,"accuracy":0.97},"tags":["warmup"],"description":"500 steps of warmup","seed":1}}
+{"commit":"1a2b3c4...","refs":["refs/strand/snapshots/exp-a/1"],"schema":"schemas/train.schema.yaml","record":{"metrics":{"loss":0.12,"accuracy":0.97},"tags":["warmup"],"description":"500 steps of warmup","seed":1}}
 ```
 
-It does not sort or choose: which metric counts, and whether more of it is better, is the project's to say. `jq` reads the lines, as does anything that loads JSON:
+The refs are all refs of the repository that are the commit, by their full names: a snapshot wherever its ref is, and a branch, a remote-tracking branch and a tag as well, where an annotated tag is the commit that it names. `strand.snapshotPrefix` makes no difference to them, so the lines are the same in every repository that has the same refs, and git takes a name as it is printed. A ref is not named if a part of its name is none that the name of a snapshot can have, as one with a letter that is not of ASCII: git takes more in the name of a ref, and a fetch brings such a ref along.
+
+The command does not sort or choose: which metric counts, and whether more of it is better, is the project's to say. `jq` reads the lines, as does anything that loads JSON:
 
 ```sh
 git strand record list | jq -s 'sort_by(.record.metrics.loss)[0]'                                    # the record with the least loss
-git strand record list | jq -r 'select(.record.tags | index("warmup")) | .snapshots[]' | sort -u     # the snapshots with that tag
+git strand record list | jq -r 'select(.record.tags | index("warmup")) | .refs[] | select(startswith("refs/strand/snapshots/"))' | sort -u   # the snapshots with that tag
 ```
 
 One repository can have a schema for each kind of run. The path of the schema is in each line, which makes lines of one shape for a table:

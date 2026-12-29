@@ -14,12 +14,12 @@ exec git strand record add --schema any.json main -
 ! stdout .
 ! stderr .
 exec sh -c 'git strand record list | wc -c'
-stdout '^ *300110$'
+stdout '^ *300122$'
 
 # What one command prints is the record of the next.
 exec sh -c 'git strand record list | wc -c | sed "s/ *\(.*\)/{\"size\":\1}/" | git strand record add main - --schema=any.json'
 exec git notes --ref=strand/records show main
-stdout '^\{"schema":"any\.json","record":\{"size":300110\}\}$'
+stdout '^\{"schema":"any\.json","record":\{"size":300122\}\}$'
 
 # What comes in is checked as an argument is.
 stdin $WORK/array.json

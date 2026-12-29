@@ -430,31 +430,6 @@ func describe(ctx context.Context, g git.Git, messages io.Writer, d description)
 	return err
 }
 
-// Names returns the names of the snapshots, sorted, by the commit that each
-// snapshot is.
-//
-// A ref below the prefix whose name is none that Create takes is no snapshot:
-// git takes more in the name of a ref, as bytes that are no UTF-8, and a fetch
-// brings such a ref along.
-func Names(ctx context.Context, g git.Git) (map[string][]string, error) {
-	prefix, err := readPrefix(ctx, g)
-	if err != nil {
-		return nil, err
-	}
-	refs, err := g.Output(ctx, "for-each-ref", "--format=%(objectname) %(refname)", strings.TrimSuffix(prefix, "/"))
-	if err != nil {
-		return nil, err
-	}
-	names := make(map[string][]string)
-	for line := range strings.Lines(refs) {
-		commit, ref, _ := strings.Cut(strings.TrimSuffix(line, "\n"), " ")
-		if name, below := strings.CutPrefix(ref, prefix); below && CheckName(name) == nil {
-			names[commit] = append(names[commit], name)
-		}
-	}
-	return names, nil
-}
-
 // Remove removes the refs of the snapshots and tells messages which commit
 // each one was.
 //

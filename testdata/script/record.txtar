@@ -27,7 +27,7 @@ exec git strand record add --schema any.json strand/snapshots/exp-a/1 '{ "metric
 exec git strand record add strand/snapshots/exp-a/1 '{"metrics":{"loss":0.10},"seed":2}' --schema=any.json
 exec git strand record add --schema any.json main '{"metrics":{"loss":0.30},"description":"the start"}'
 
-# Each record comes with its commit and the snapshots that are this commit. A
+# Each record comes with its commit and the refs that are this commit. A
 # commit has its records in the order they were added.
 exec sh $WORK/list.sh
 cmp stdout $WORK/want.txt
@@ -115,12 +115,12 @@ sed -e "s/$(git rev-parse strand/snapshots/exp-a/1)/TRIED/" -e "s/$(git rev-pars
 grep TRIED "$WORK/named"
 grep MAIN "$WORK/named"
 -- want.txt --
-{"commit":"TRIED","snapshots":["exp-a/1"],"schema":"any.json","record":{"metrics":{"loss":0.12},"tags":["result"],"seed":1}}
-{"commit":"TRIED","snapshots":["exp-a/1"],"schema":"any.json","record":{"metrics":{"loss":0.10},"seed":2}}
-{"commit":"MAIN","snapshots":[],"schema":"any.json","record":{"metrics":{"loss":0.30},"description":"the start"}}
+{"commit":"TRIED","refs":["refs/strand/snapshots/exp-a/1"],"schema":"any.json","record":{"metrics":{"loss":0.12},"tags":["result"],"seed":1}}
+{"commit":"TRIED","refs":["refs/strand/snapshots/exp-a/1"],"schema":"any.json","record":{"metrics":{"loss":0.10},"seed":2}}
+{"commit":"MAIN","refs":["refs/heads/main","refs/remotes/origin/main"],"schema":"any.json","record":{"metrics":{"loss":0.30},"description":"the start"}}
 -- merged.txt --
-{"commit":"TRIED","snapshots":["exp-a/1"],"schema":"any.json","record":{"metrics":{"loss":0.09},"seed":4}}
-{"commit":"TRIED","snapshots":["exp-a/1"],"schema":"any.json","record":{"metrics":{"loss":0.10},"seed":2}}
-{"commit":"TRIED","snapshots":["exp-a/1"],"schema":"any.json","record":{"metrics":{"loss":0.11},"seed":3}}
-{"commit":"TRIED","snapshots":["exp-a/1"],"schema":"any.json","record":{"metrics":{"loss":0.12},"tags":["result"],"seed":1}}
-{"commit":"MAIN","snapshots":[],"schema":"any.json","record":{"metrics":{"loss":0.30},"description":"the start"}}
+{"commit":"TRIED","refs":["refs/strand/snapshots/exp-a/1"],"schema":"any.json","record":{"metrics":{"loss":0.09},"seed":4}}
+{"commit":"TRIED","refs":["refs/strand/snapshots/exp-a/1"],"schema":"any.json","record":{"metrics":{"loss":0.10},"seed":2}}
+{"commit":"TRIED","refs":["refs/strand/snapshots/exp-a/1"],"schema":"any.json","record":{"metrics":{"loss":0.11},"seed":3}}
+{"commit":"TRIED","refs":["refs/strand/snapshots/exp-a/1"],"schema":"any.json","record":{"metrics":{"loss":0.12},"tags":["result"],"seed":1}}
+{"commit":"MAIN","refs":["refs/heads/main","refs/remotes/origin/HEAD","refs/remotes/origin/main"],"schema":"any.json","record":{"metrics":{"loss":0.30},"description":"the start"}}
