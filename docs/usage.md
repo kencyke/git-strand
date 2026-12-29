@@ -125,15 +125,18 @@ What differs from the worktrees that Claude Code makes itself:
 `git strand snapshot create` records the working tree, with the changes that are not committed and the files that are not tracked, as a commit that a ref of its own names. The branch, `HEAD` and the index stay as they are, so the work goes on while the experiment runs:
 
 ```sh
-commit=$(git strand snapshot create refs/strand/snapshots/fix-login) &&
-  git push --recurse-submodules=check origin refs/strand/snapshots/fix-login  # the experiment runs on $commit, fetched from origin
+ref=refs/strand/snapshots/fix-login
+commit=$(git strand snapshot create "$ref") &&
+  git strand snapshot push origin "$ref"   # the experiment runs on $commit, fetched from origin
 ```
 
-A snapshot is named by its ref, in full, as git is given it. Where the ref is is yours to say each time: no setting says it, and no shorter name stands for a ref, so the same words name the same snapshot here, to git, and in every clone. The examples keep the snapshots below `refs/strand/snapshots`. A ref has two or more parts below `refs/`, and is outside of the refs that git, GitHub, GitLab and DVC keep for themselves, as `refs/heads`, `refs/tags`, `refs/notes`, `refs/pull` and `refs/exps`: `create` and `remove` take no ref there, so neither makes or removes a branch.
+A snapshot is named by its ref, in full, as git is given it. Where the ref is is yours to say each time: no setting says it, and no shorter name stands for a ref, so the same words name the same snapshot here, to git, and in every clone. The examples keep the snapshots below `refs/strand/snapshots`. A ref has two or more parts below `refs/`, and is outside of the refs that git, GitHub, GitLab and DVC keep for themselves, as `refs/heads`, `refs/tags`, `refs/notes`, `refs/pull` and `refs/exps`: no command of `git strand snapshot` takes a ref there, so none makes, removes or publishes a branch.
 
 Files that git ignores are not in the snapshot. All others are, whatever their size, so have git ignore checkpoints and data.
 
-A snapshot records a submodule as the commit that it is at, which the experiment has to fetch as well. With `--recurse-submodules=check`, git refuses the push if it finds that the commit was not pushed. `create` warns of it too, also where git cannot tell, as in a submodule without remote-tracking branches.
+A snapshot records a submodule as the commit that it is at, which the experiment has to fetch as well. `git strand snapshot push` has git look, and git refuses the push if it finds that the commit was not pushed. `create` warns of it too, also where git cannot tell, as in a submodule without remote-tracking branches.
+
+No command here moves a snapshot. The remote takes the ref only if it has none of that name, and a push of the snapshot that it has already does nothing. A plain `git push origin "$ref"` would move a ref that the remote has to a commit that comes after it, also the snapshot of somebody else.
 
 ## The result of a snapshot, kept or dropped
 
@@ -152,7 +155,7 @@ git strand snapshot remove refs/strand/snapshots/fix-login
 git push origin --delete refs/strand/snapshots/fix-login
 ```
 
-`remove` says which commit the snapshot was. Until git prunes that commit, `git update-ref refs/strand/snapshots/fix-login <commit>` brings the snapshot back.
+`remove` says which commit the snapshot was. Until git prunes that commit, `git update-ref refs/strand/snapshots/fix-login <commit>` brings the snapshot back. Whoever has not fetched the snapshot before it is deleted on the remote never gets it, and does not see its records either.
 
 ## Multiple sessions that try something at once
 
@@ -167,23 +170,19 @@ cd "$dir" || exit
 # ... edit ...
 ref=refs/strand/snapshots/exp-a/1
 commit=$(git strand snapshot create "$ref") || exit
-git push --recurse-submodules=check origin "$ref" || exit
+git strand snapshot push origin "$ref" || exit
 git reset "$commit"                                            # the next snapshot has this one as its parent
 # ... run the experiment on $commit ...
 # The result, as a record on the commit:
-git strand record add --schema schemas/train.schema.yaml "$commit" '{"metrics":{"loss":0.12,"accuracy":0.97},"seed":1}'
-git push origin refs/notes/strand/records ||                   # the records, which no other push carries
-  git push origin refs/notes/strand/records || exit            # once more, if another session pushed at that moment
+git strand record add --schema schemas/train.schema.yaml "$commit" '{"run":"alice-exp-a-1","metrics":{"loss":0.12,"accuracy":0.97},"seed":1}' || exit
+git strand record push origin || exit                          # the records, which no push of git carries by itself
 ```
 
 The record is in a note of the commit, which every worktree of the repository has. Sessions that add records at once lose none of them. `--schema` names a file of the commit that says what a record has to be, [as below](#records-that-a-program-can-compare).
 
-`git strand record add` writes the record in this repository and nowhere else, as `git strand snapshot create` does with the snapshot. A `git push`, `git fetch` or `git clone` that does not name `refs/notes/strand/records` leaves the records where they are, so the push above names it. The sessions share that ref, so the push of one carries the records of all of them so far.
+`git strand record add` writes the record in this repository and nowhere else, as `git strand snapshot create` does with the snapshot, and `git strand record push` publishes it. The sessions share the records, so the push of one carries those of all of them so far. Push the snapshot first: nobody can list the records of a commit that they do not have, and `record push` warns of such a commit.
 
-A push that git refuses has published nothing. The record is in this repository as before, and it is on the remote once a push goes through, whoever makes it. So a session pushes again, as above, and what counts is that the last push of all went through. There are two ways to be refused:
-
-- Another session of this repository pushed at the same moment, and the remote took that push first. If it had the record of this session as well, the second push has nothing to add. If it had the records from before that one, the remote rejects this push with `incorrect old value provided`, and the second push carries the record.
-- The remote has records that this repository lacks, as those of another machine. Then the second push is refused as well. Fetch and merge them, [as below](#records-on-another-machine-and-records-of-commits-that-are-gone), and push again.
+Any number of sessions and people can push at once. `git strand record push` puts the records of the remote together with those here, and starts again if somebody was faster. If it fails, it has published nothing, and the record is in this repository as before: once the reason is gone, the next push of any session carries it.
 
 After the `git reset`, the worktree has no changes and a snapshot reaches its `HEAD`. So `remove` needs no `--force`, whether the experiment did well or not:
 
@@ -208,8 +207,9 @@ A note of git takes any text. `git strand record add` takes a record: one JSON o
 # schemas/train.schema.yaml
 $schema: https://json-schema.org/draft/2020-12/schema
 type: object
-required: [metrics, seed]
+required: [run, metrics, seed]
 properties:
+  run: {type: string}        # who ran it, and which run it was: no two records have the same
   metrics:
     type: object
     required: [loss, accuracy]
@@ -222,9 +222,9 @@ additionalProperties: false
 Commit it, so that the worktrees and the snapshots that start from that commit have it. `--schema` names it, by the path from the top of the repository:
 
 ```sh
-git strand record add --schema schemas/train.schema.yaml "$commit" '{"metrics":{"loss":0.12,"accuracy":0.97},"tags":["warmup"],"description":"500 steps of warmup","seed":1}'
-git strand record add --schema schemas/train.schema.yaml "$commit" '{"metrics":{"loss":0.14,"accuracy":0.96},"tags":["warmup"],"seed":2}'                                      # one record for each run
-git strand record add --schema schemas/train.schema.yaml main '{"metrics":{"loss":0.30,"accuracy":0.91},"seed":1}'                                                       # any commit that has the schema, such as the one to beat
+git strand record add --schema schemas/train.schema.yaml "$commit" '{"run":"alice-exp-a-1","metrics":{"loss":0.12,"accuracy":0.97},"tags":["warmup"],"description":"500 steps of warmup","seed":1}'
+git strand record add --schema schemas/train.schema.yaml "$commit" '{"run":"alice-exp-a-2","metrics":{"loss":0.14,"accuracy":0.96},"tags":["warmup"],"seed":2}'                # one record for each run
+git strand record add --schema schemas/train.schema.yaml main '{"run":"alice-main-1","metrics":{"loss":0.30,"accuracy":0.91},"seed":1}'                                  # any commit that has the schema, such as the one to beat
 ```
 
 The record is the JSON object and nothing else: the schema is no name in it. So what a program has written goes in as it is. With `-` for the record, it is read from standard input, which takes a record of any size, where an argument of a command has a limit:
@@ -237,9 +237,9 @@ train | git strand record add --schema schemas/train.schema.yaml "$commit" -
 A record without a schema is refused, and so is one that is not what its schema says. The reason is in the message, so that a session corrects the record while it still knows the result:
 
 ```sh
-git strand record add "$commit" '{"metrics":{"loss":0.12,"accuracy":0.97},"seed":1}'
+git strand record add "$commit" '{"run":"alice-exp-a-1","metrics":{"loss":0.12,"accuracy":0.97},"seed":1}'
 # git-strand: missing --schema <path>: the schema of the record, a file in the commit, as "schemas/train.schema.json"
-git strand record add --schema schemas/train.schema.yaml "$commit" '{"metrics":{"loss":0.12},"seed":1}'
+git strand record add --schema schemas/train.schema.yaml "$commit" '{"run":"alice-exp-a-1","metrics":{"loss":0.12},"seed":1}'
 # git-strand: invalid record: does not match schemas/train.schema.yaml: at '/metrics': missing property 'accuracy'
 ```
 
@@ -253,7 +253,7 @@ $schema: https://json-schema.org/draft/2020-12/schema
 `git strand record list` prints the records of all commits as JSON Lines: one JSON object on each line, and no array around them. Each line has a record with the full id of its commit, the refs that are this commit, and the path of its schema:
 
 ```jsonl
-{"commit":"1a2b3c4...","refs":["refs/strand/snapshots/exp-a/1"],"schema":"schemas/train.schema.yaml","record":{"metrics":{"loss":0.12,"accuracy":0.97},"tags":["warmup"],"description":"500 steps of warmup","seed":1}}
+{"commit":"1a2b3c4...","refs":["refs/strand/snapshots/exp-a/1"],"schema":"schemas/train.schema.yaml","record":{"run":"alice-exp-a-1","metrics":{"loss":0.12,"accuracy":0.97},"tags":["warmup"],"description":"500 steps of warmup","seed":1}}
 ```
 
 The refs are all refs of the repository that are the commit, by their full names: a snapshot wherever its ref is, and a branch, a remote-tracking branch and a tag as well, where an annotated tag is the commit that it names. So the lines are the same in every repository that has the same refs, and a ref goes to git, or to `git strand snapshot remove`, as it is printed. A ref is not named if a part of its name is none that the ref of a snapshot can have, as one with a letter that is not of ASCII: git takes more in the name of a ref, and a fetch brings such a ref along.
@@ -288,44 +288,28 @@ To add a record to such an older commit, make a snapshot of it with the schema, 
 dir=$(git strand worktree add base v1.0 --detach) && cd "$dir"
 git checkout main -- schemas/train.schema.yaml                      # the schema, from a commit that has it
 commit=$(git strand snapshot create refs/strand/snapshots/base/1)   # v1.0 and the schema
-git strand record add --schema schemas/train.schema.yaml "$commit" '{"metrics":{"loss":0.30,"accuracy":0.91},"seed":1}'
+git strand record add --schema schemas/train.schema.yaml "$commit" '{"run":"alice-base-1","metrics":{"loss":0.30,"accuracy":0.91},"seed":1}'
 ```
 
 The schema's own `$schema` has to be there: it names the draft, and validators do not agree on what a schema without one means. A schema is one file, which refers to its own parts only. Nothing is read from another file or from the network for it. A schema is still something that its commit brings along, as the code is: it can be written so that the check of a record takes longer than anyone waits, and Ctrl-C ends that. A schema in YAML has the numbers that YAML reads: one that would become another number or a string, as `1e400` or one with more digits than a 64-bit floating-point number keeps, is refused, and a schema in JSON takes it. A schema is given the record and nothing else: the path of the schema is kept next to the record, and not in it. So a schema with `additionalProperties: false` lists the names of the record alone, as above, and a record can have a `$schema` of its own, as a document that says what it is.
 
 ### Records on another machine, and records of commits that are gone
 
-The records are notes in `refs/notes/strand/records`, so `git log --notes=strand/records` shows them with the commits, and git carries them to another machine and back. A machine that runs the experiment fetches the snapshot and the records, adds its own, and pushes:
+The records are notes in `refs/notes/strand/records`, so `git log --notes=strand/records` shows them with the commits. `git strand record fetch` gets those of a remote, and `git strand record push` publishes those that are here. A machine that runs the experiment gets the snapshot and the records, adds its own, and pushes:
 
 ```sh
-git fetch origin refs/strand/snapshots/exp-a/1:refs/strand/snapshots/exp-a/1 refs/notes/strand/records:refs/notes/strand/records
+git strand snapshot fetch origin refs/strand/snapshots/exp-a/1 || exit
+git strand record fetch origin || exit
 # ... run the experiment ...
-git strand record add --schema schemas/train.schema.yaml refs/strand/snapshots/exp-a/1 '{"metrics":{"loss":0.11,"accuracy":0.97},"seed":3}'
-git push origin refs/notes/strand/records
+git strand record add --schema schemas/train.schema.yaml refs/strand/snapshots/exp-a/1 '{"run":"gpu1-exp-a-3","metrics":{"loss":0.11,"accuracy":0.97},"seed":3}' || exit
+git strand record push origin || exit
 ```
 
-Leave out `refs/notes/strand/records` from the first fetch if the remote has no records yet. git refuses the push if the remote has records that this machine lacks. Then merge them, by their lines, and push again:
+Without the `record fetch`, a new clone has no records: `git strand record list` prints nothing there, and that is no failure.
 
-```sh
-git fetch origin refs/notes/strand/records
-copy=refs/notes/strand/records-merge-$$                             # a copy of the ref, which no other shell has
-old=$(git rev-parse refs/notes/strand/records) &&
-  git update-ref "$copy" "$old" &&
-  git notes --ref="$copy" merge -s cat_sort_uniq FETCH_HEAD &&
-  git update-ref refs/notes/strand/records "$copy" "$old"           # fails if a record was added: run it all again
-git update-ref -d "$copy"
-git push origin refs/notes/strand/records
-```
+Both commands put the records of the two sides together, and lose none, also not one that a session adds at that moment. A record that somebody has taken out is gone on both sides. Do not have git do it with a line such as `fetch = +refs/notes/*:refs/notes/*` in the configuration: each `git fetch`, also the one that an editor runs by itself, then puts the records of the remote in place of those here, and those that were not pushed are gone. `record add` and `record fetch` warn of such a line.
 
-The merge is made on a copy of the ref, which git puts in place only if no record was added since. `git notes merge` writes its ref without looking whether more has come in: on `strand/records` itself, a record that a session adds while the merge runs is gone, and neither command says so. Where nothing adds records in the meantime, that one command does:
-
-```sh
-git notes --ref=strand/records merge -s cat_sort_uniq FETCH_HEAD
-```
-
-The copy has a name for each shell. Under one name for all, a session whose copy another one has just deleted would merge into nothing, and put the records of the remote in place of those of this repository.
-
-The records of a commit are a set. `git strand record add` adds no record that the commit has, to the letter and with the same schema: it says so, and that is no failure, so a command that is run again leaves no second line. The merge has it the same way: after it the records of a commit are sorted as text, and two that are the same to the letter are one. A commit with `{"passed":true}` from each of three runs has it once. So what tells one run from another, as a seed, a time or an id, belongs in the record. The schema can ask for it, as the one above does with `seed`.
+The records of a commit are a set. `git strand record add` adds no record that the commit has, to the letter and with the same schema: it says so, and that is no failure, so a command that is run again leaves no second line. It is the same where the records of two people are put together. A commit with `{"passed":true}` from each of three runs has it once, and nothing says who ran it. So what tells one run from all others belongs in the record, and the schema can ask for it, as the one above does with `run`.
 
 `git strand record list` prints a record only where the commit of the record is in the repository, as the schema is read from it. The records of commits that are not there are left out, and standard error says how many they are:
 
@@ -335,20 +319,21 @@ refs/notes/strand/records: 2 records are left out, as their commits are not in t
 
 That is no failure: nothing is wrong with these records, and the exit status is 0 if nothing else is. There are two ways to get there:
 
-- The records were fetched and the commits were not. Fetch the snapshots as well, as above, or all of them with `git fetch --no-prune origin 'refs/strand/snapshots/*:refs/strand/snapshots/*'`, where `--no-prune` keeps the snapshots here that are not pushed yet. That is all of them only if nobody keeps snapshots outside of `refs/strand/snapshots`.
-- A snapshot was removed. `git strand snapshot remove` leaves its records where they are, with the id of its commit, and `list` prints them as long as git has the commit. git prunes it some time later, by itself or with `git gc`, and from then on `git notes --ref=strand/records prune` removes the records. Do not run that in the first case: it would remove the records that only lack their commits, and the next push would remove them from the remote. If both cases are there, fetch the commits first.
+- The records were fetched and the commits were not. Fetch the snapshots as well, as above, or all of them with `git strand snapshot fetch origin 'refs/strand/snapshots/*'`. That is all of them only if nobody keeps snapshots outside of `refs/strand/snapshots`, or has a record on a commit that is not pushed.
+- A snapshot was removed. `git strand snapshot remove` leaves its records where they are, with the id of its commit, and `list` prints them as long as git has the commit. git prunes it some time later, by itself or with `git gc`. The records can stay: they are left out, and cost nothing.
 
-Neither the message nor `prune` tells the two cases apart. This does, for the first one: it prints the refs of the remote whose commits are not here, wherever they are.
+Neither the message nor git tells the two cases apart. This does, for the first one: it prints the refs of the remote whose commits are not here, wherever they are.
 
 ```sh
-git ls-remote origin | while read -r commit ref; do git cat-file -e "$commit" 2>/dev/null || echo "$ref"; done
+refs=$(git ls-remote origin) || exit
+printf '%s\n' "$refs" | while read -r commit ref; do git cat-file -e "$commit" 2>/dev/null || echo "$ref"; done
 ```
 
-Fetch what it prints, until it prints nothing. A commit that nobody has pushed is still not here, and `prune` takes out its records as well: [where several people add records](#several-people-in-one-repository), take out those of your own snapshots, by their commits, and leave `prune` alone.
+Leave `git notes prune` alone. It takes out the records of every commit that is not in the repository it runs in, also of a snapshot that somebody has not pushed yet, and the next push takes them from everybody.
 
 ### The records of one commit, and records to take out
 
-git-strand has no command for either. The records of a commit are the lines of its note, each with the path of its schema, and `git notes` reads and writes them:
+The records of a commit are the lines of its note, each with the path of its schema, and `git notes` shows them:
 
 ```sh
 git notes --ref=strand/records show refs/strand/snapshots/exp-a/1     # the lines as they are stored, checked by nothing
@@ -357,42 +342,20 @@ git strand record list | jq -c --arg c "$(git rev-parse refs/strand/snapshots/ex
 
 `git notes show` fails with "no note found" for a commit without records. It reads the note of the very object that it is given, and the records are on the commit: for an annotated tag, write `v1.0^{commit}`, in `git rev-parse` as well.
 
-To take records out:
+To take a record out, give `git strand record remove` what it was added with:
 
 ```sh
-git notes --ref=strand/records remove refs/strand/snapshots/exp-a/1   # all records of the commit
-
-# One record, by its line: the other lines are written back, once the note is read and has the line.
-line='{"schema":"schemas/train.schema.yaml","record":{"metrics":{"loss":0.12,"accuracy":0.97},"seed":1}}'
-lines=$(git notes --ref=strand/records show refs/strand/snapshots/exp-a/1) &&
-  printf '%s\n' "$lines" | LC_ALL=C grep -qxF "$line" &&
-  printf '%s\n' "$lines" | LC_ALL=C grep -vxF "$line" | git notes --ref=strand/records add -f -F - refs/strand/snapshots/exp-a/1
+git strand record remove --schema schemas/train.schema.yaml refs/strand/snapshots/exp-a/1 '{"run":"alice-exp-a-1","metrics":{"loss":0.12,"accuracy":0.97},"seed":1}' &&
+  git strand record push origin
 ```
 
-The line is the one that `git notes show` prints: the schema, and the record without the whitespace between its parts, as `git strand record add` stores it. A record alone is no line of the note, and neither is a line with the record as it was typed, with spaces: the second command finds no such line, and the commands fail and write nothing. They do the same if `git notes show` fails, as for a ref or a commit that is misspelt. If the line was the last one of the commit, the note goes with it, and a line that is there more than once goes as often.
+That one record goes, and every other one stays: those of others on the same commit, and those that sessions add at that moment. The commit can be that of others, as a snapshot of a working tree without changes is `HEAD` itself, so there is no command for all records of a commit. If the commit has no such record, the command fails and writes nothing.
 
-Keep the three commands together, with their `&&`. `git notes add -f -F -` removes the whole note if it is given nothing. That is what the last record of a commit needs, and it is also what a `git notes show` that failed gives to a pipe: all records of the commit would be gone, with exit status 0.
+- After the push, the record is gone wherever the records are fetched, also where others were added to the same commit.
+- It is out of `git strand record list` and still in the commits of `refs/notes/strand/records`, where `git log -p refs/notes/strand/records` shows it. A remote that it was pushed to has it there as well.
+- For a commit that git has pruned, write its full id.
 
-Keep the `LC_ALL=C` as well. Without it, GNU `grep` prints no line that is not text in the encoding of the locale, as one that was written by hand in another encoding, and says only `binary file matches`, with exit status 0: such a line would go from the note with the record. With it, a line is its bytes, in any locale.
-
-Three things that git leaves to you:
-
-- `git notes` reads the records and writes them back, and does not look whether more have come in between. A record that a session adds at that moment is gone, and neither command says so. The second form above is open to this from its `show` to its `add`. So take records out while no session adds any, or as below.
-- The record is out of `git strand record list` and still in the commits of `refs/notes/strand/records`, where `git log -p refs/notes/strand/records` shows it. A remote that it was pushed to has it there as well.
-- `git push origin refs/notes/strand/records` carries the change, and a clone that fetches and merges, as above, has the record no longer. One that has added a record to the same commit in the meantime keeps it: the merge puts the lines of both sides together, and with the next push the record is back. Take it out again there.
-
-While sessions add records, make the change on a copy of the ref. git puts the copy in place only if no record was added since:
-
-```sh
-copy=refs/notes/strand/records-edit-$$                              # a copy of the ref, which no other shell has
-old=$(git rev-parse refs/notes/strand/records) &&
-  git update-ref "$copy" "$old" &&
-  git notes --ref="$copy" remove refs/strand/snapshots/exp-a/1 &&        # or the commands above for one record, with --ref="$copy"
-  git update-ref refs/notes/strand/records "$copy" "$old"           # fails if a record was added: run it all again
-git update-ref -d "$copy"
-```
-
-As for a merge, the copy has a name for each shell, so run the commands in one. Under one name for all, another session can reset or delete the copy in between: the record that was taken out is back then, or the records of all other commits are gone, with exit status 0.
+Leave the writing to `git strand record`. `git notes` can remove and merge as well, and does not look whether a record was added since it read the notes: that record is gone then, and neither command says so.
 
 ## Results of more than one session, tried together
 
@@ -410,36 +373,44 @@ From here it is an iteration like the others: push it, run the experiment on `$c
 
 ## Several people in one repository
 
-In the sections above, one person runs the sessions, and `refs/strand/snapshots/exp-a/1` is one snapshot. Several people who push to one remote would make that ref for different commits, and the remote takes the first one. So each of them makes snapshots below a part of their own, and all of them below `refs/strand/snapshots`:
+In the sections above, one person runs the sessions, and `refs/strand/snapshots/exp-a/1` is one snapshot. Several people who push to one remote would make that ref for different commits. The remote takes the first one, and `git strand snapshot push` fails for the others. So each of them makes snapshots below a part of their own, and all of them below `refs/strand/snapshots`:
 
 ```sh
 ref=refs/strand/snapshots/alice/exp-a/1             # each person, with their own name
 commit=$(git strand snapshot create "$ref") || exit
-git push --recurse-submodules=check origin "$ref" || exit
+git strand snapshot push origin "$ref" || exit
+# ... run the experiment on $commit ...
+git strand record add --schema schemas/train.schema.yaml "$commit" '{"run":"alice-exp-a-1","metrics":{"loss":0.12,"accuracy":0.97},"seed":1}' || exit
+git strand record push origin || exit
 ```
 
-Nothing is set up for that: the place is in the ref, and the ref is the same to everybody.
+Nothing is set up for that: the place is in the ref, and the ref is the same to everybody. The records of all of them are in the one ref `refs/notes/strand/records`, and `git strand record push` puts them together.
 
-The records of all of them are in the one ref `refs/notes/strand/records`, which each one fetches, merges and pushes [as above](#records-on-another-machine-and-records-of-commits-that-are-gone). Once the snapshots are fetched as well, every clone prints the same list. Each line names its snapshot by the ref, which goes to git as it is printed, whoever made the snapshot:
+With the records and the snapshots of everybody, every clone prints the same records. That is also how a session starts, to see what was tried: without the first two commands, the list has what this clone has, which is nothing in a new one. Each line names its snapshot by the ref, which goes to git as it is printed, whoever made the snapshot:
 
 ```sh
-git fetch --no-prune origin 'refs/strand/snapshots/*:refs/strand/snapshots/*'   # the snapshots of everybody
-git for-each-ref refs/strand/snapshots/alice                                    # those of one person
+git strand record fetch origin || exit                           # the records of everybody
+git strand snapshot fetch origin 'refs/strand/snapshots/*'       # the snapshots of everybody: with status 1, all but those that it names
+git for-each-ref refs/strand/snapshots/alice                     # those of one person
 git strand record list | jq -c -s 'sort_by(.record.metrics.loss) | .[] | [.record.metrics.loss, .refs]'
 # [0.11,["refs/strand/snapshots/bob/exp-a/2"]]
 # [0.12,["refs/strand/snapshots/alice/exp-a/1"]]
 git merge --ff-only refs/strand/snapshots/bob/exp-a/2
 ```
 
+Two people who start from the same commit, without changes, have one commit under two refs. Its records are those of both, and each line names both refs: `run` says whose record it is.
+
 What to know about the refs:
 
-- git has either a ref or refs below it under one name. With `refs/strand/snapshots/alice/exp-a/1`, there is no snapshot `refs/strand/snapshots/alice`, and a remote refuses whichever of the two is pushed second, with `refname conflict`: if that one is pushed first, every snapshot that Alice pushes, until it is deleted on the remote. So nobody makes a snapshot at the place that somebody else's are below.
-- A snapshot with one part before its name, as `refs/alice/main`, changes what other names mean. git reads `alice/main` as `refs/alice/main` first: it is this snapshot then, and no longer the branch `alice/main` or the branch `main` of a remote `alice`. git warns that the name is ambiguous and goes on with the snapshot, also where `git strand record add` or `git strand worktree add` is given the name. Below `refs/strand/snapshots`, the short name is `strand/snapshots/alice/main`, which no branch is likely to have.
-- Keep the `--no-prune` of the fetch above. Where `fetch.prune` or `remote.<name>.prune` is set, the fetch without it removes every snapshot below `refs/strand/snapshots` that the remote does not have, as one that is not pushed yet, and prints its ref without the id of its commit.
-- The fetch above brings the snapshots below `refs/strand/snapshots` and no others. The records of a snapshot elsewhere are left out of the list until its ref is fetched, and [the command above](#records-on-another-machine-and-records-of-commits-that-are-gone) prints such refs.
-- `git notes --ref=strand/records prune` takes out the records of every commit that is not in the repository it runs in, and the next push takes them from everybody. That includes the records of a snapshot that somebody has not pushed yet, which nothing here can know of. So take out the records of a snapshot of your own when you remove it, by the commit that `remove` names, [as above](#the-records-of-one-commit-and-records-to-take-out):
+- A ref that was pushed is not used again: take another one, as with the next number. `create` says how to use a ref again, with `git strand snapshot remove`, and that is for a snapshot that nobody else has. Whoever has fetched it keeps the commit that it was: `git strand snapshot fetch` leaves it alone, names it, and exits with status 1 once it has all others. To follow a snapshot that somebody has made again all the same, remove it here with `git strand snapshot remove` and fetch.
+- git has either a ref or refs below it under one name. With `refs/strand/snapshots/alice/exp-a/1`, there is no snapshot `refs/strand/snapshots/alice`, and a remote refuses whichever of the two is pushed second, with `refname conflict`: if that one is pushed first, every snapshot that Alice pushes, until it is deleted on the remote. Each clone that has fetched it keeps it, and `git strand snapshot fetch` leaves out what Alice has below it and says which ref to remove. So nobody makes a snapshot at the place that somebody else's are below.
+- A snapshot that is deleted on the remote stays in every clone that has fetched it, and goes there with `git strand snapshot remove`. This prints the snapshots here that the remote does not have as they are here, those that are not pushed yet among them, so look before you remove one:
 
-```sh
-git strand snapshot remove refs/strand/snapshots/alice/exp-a/1   # Removed refs/strand/snapshots/alice/exp-a/1 (was 1a2b3c4...)
-git notes --ref=strand/records remove 1a2b3c4...                 # the records of that commit, and of no other
-```
+  ```sh
+  there=$(git ls-remote origin 'refs/strand/snapshots/*') || exit
+  git for-each-ref --format='%(objectname)%09%(refname)' refs/strand/snapshots | grep -vxF "$there"
+  ```
+
+- Leave the fetch of snapshots to `git strand snapshot fetch`. Where `fetch.prune` or `remote.<name>.prune` is set, `git fetch origin 'refs/strand/snapshots/*:refs/strand/snapshots/*'` removes every snapshot here that the remote does not have, as one that is not pushed yet, and prints its ref without the id of its commit. It also moves a snapshot that was made again, if the new commit comes after the old one.
+- A snapshot with one part before its name, as `refs/alice/main`, changes what other names mean. git reads `alice/main` as `refs/alice/main` first: it is this snapshot then, and no longer the branch `alice/main` or the branch `main` of a remote `alice`. git warns that the name is ambiguous and goes on with the snapshot, also where `git strand record add` or `git strand worktree add` is given the name. Below `refs/strand/snapshots`, the short name is `strand/snapshots/alice/main`, which no branch is likely to have.
+- The fetch above brings the snapshots below `refs/strand/snapshots` and no others. The records of a snapshot elsewhere are left out of the list until its ref is fetched, and [the command above](#records-on-another-machine-and-records-of-commits-that-are-gone) prints such refs.

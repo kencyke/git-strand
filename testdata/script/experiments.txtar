@@ -86,7 +86,7 @@ cd .worktrees/exp-c
 exec git -C vendor/lib commit --quiet --allow-empty -m 'tried in lib'
 exec git strand snapshot create refs/strand/snapshots/exp-c/1
 stderr '^Warning: the submodule vendor/lib is at [0-9a-f]+, which none of its remote-tracking branches reaches\.$'
-! exec git push --recurse-submodules=check origin refs/strand/snapshots/exp-c/1
+! exec git strand snapshot push origin refs/strand/snapshots/exp-c/1
 stderr 'vendor/lib'
 
 -- app/rate.txt --
@@ -115,11 +115,10 @@ for rate in "$2" "$3"; do
 	echo "$rate" >rate.txt
 	ref=refs/strand/snapshots/$1/$i
 	commit=$(git strand snapshot create "$ref") || exit
-	git push --quiet --recurse-submodules=check origin "$ref" || exit
+	git strand snapshot push origin "$ref" || exit
 	git reset --quiet "$commit"
 	git strand record add --schema run.schema.yaml "$commit" "{\"metrics\":{\"rate\":$rate}}" || exit
-	git push --quiet origin refs/notes/strand/records ||
-		git push --quiet origin refs/notes/strand/records || exit
+	git strand record push origin || exit
 done
 git strand worktree remove "$1"
 -- refs.txt --
