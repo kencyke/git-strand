@@ -68,7 +68,7 @@ func Push(ctx context.Context, g git.Git, remote string, refs []string) error {
 	if len(taken) == 0 {
 		return failed
 	}
-	return fmt.Errorf("%s has another commit, and a snapshot is not moved; take another ref:\n  %s", git.Printable(remote), strings.Join(taken, "\n  "))
+	return fmt.Errorf("%s has another commit, and a snapshot is not moved; take another ref:\n  %s", git.PrintableRemote(remote), strings.Join(taken, "\n  "))
 }
 
 // patternEnd is what a pattern of Fetch ends in, for all refs below a place.
@@ -100,7 +100,7 @@ type NotFetchedError struct {
 }
 
 func (e *NotFetchedError) Error() string {
-	return fmt.Sprintf("these snapshots of %s are not fetched:\n  %s", git.Printable(e.Remote), strings.Join(e.Reasons, "\n  "))
+	return fmt.Sprintf("these snapshots of %s are not fetched:\n  %s", git.PrintableRemote(e.Remote), strings.Join(e.Reasons, "\n  "))
 }
 
 // Fetch gets the snapshots of remote that patterns name, as CheckPattern takes
@@ -131,7 +131,7 @@ func Fetch(ctx context.Context, g git.Git, remote string, patterns []string, mes
 	})
 	for _, pattern := range patterns {
 		if !strings.HasSuffix(pattern, patternEnd) && there[pattern] == "" {
-			return fmt.Errorf("%s has no snapshot %s", git.Printable(remote), pattern)
+			return fmt.Errorf("%s has no snapshot %s", git.PrintableRemote(remote), pattern)
 		}
 	}
 	var fetched, before []string

@@ -79,7 +79,8 @@ func (e *Error) Error() string {
 		fmt.Fprintf(&b, " failed: %v", WithoutPath(e.Err))
 	}
 	if stderr := strings.TrimSpace(e.Stderr); stderr != "" {
-		fmt.Fprintf(&b, ": %s", stderr)
+		// git cuts a URL at its first '@', and a password can have one.
+		fmt.Fprintf(&b, ": %s", WithoutUser(stderr))
 	}
 	return b.String()
 }
@@ -187,17 +188,33 @@ func traceLine(c Command) string {
 	return b.String()
 }
 
-// userOfURL is who a URL for HTTP is for, which can be a password or a token.
-// The one of ssh is the name of an account.
-var userOfURL = regexp.MustCompile(`(https?://)[^/@\s]*@`)
+// userOfURL is who a URL is for, up to the last '@' before its path.
+var userOfURL = regexp.MustCompile(`([A-Za-z][A-Za-z0-9+.-]*://)[^/\s]*@`)
 
-// commandLine returns the command for a message. It leaves out who a URL is
-// for, as git does in its own messages.
+// accountSchemes are the schemes of a URL for ssh, in lower case. Who such a
+// URL is for is the name of an account, and no password.
+var accountSchemes = []string{"ssh", "git+ssh", "ssh+git"}
+
+// WithoutUser returns s without the part of each URL in it that says who the
+// URL is for, which can be a password or a token with any scheme but ssh. git leaves it out of its own messages as well: a message goes to
+// more people than the configuration or the command line that has the URL, as
+// with the log of a CI.
+func WithoutUser(s string) string {
+	return userOfURL.ReplaceAllStringFunc(s, func(found string) string {
+		scheme, _, _ := strings.Cut(found, "://")
+		if slices.Contains(accountSchemes, strings.ToLower(scheme)) {
+			return found
+		}
+		return scheme + "://"
+	})
+}
+
+// commandLine returns the command for a message, without who a URL is for.
 func commandLine(name string, args []string) string {
 	words := make([]string, 0, 1+len(args))
 	words = append(words, Quote(name))
 	for _, arg := range args {
-		words = append(words, Quote(userOfURL.ReplaceAllString(arg, "$1")))
+		words = append(words, Quote(WithoutUser(arg)))
 	}
 	return strings.Join(words, " ")
 }

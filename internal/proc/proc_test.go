@@ -193,16 +193,23 @@ var quoted = []struct{ word, want string }{
 // goes to more people than the configuration that has the URL.
 func TestErrorAndTraceLeaveOutWhoAURLIsFor(t *testing.T) {
 	var trace strings.Builder
-	args := []string{"-c", "exit 3", "https://me:secret@example.com/a/b.git", "http://token@example.com/", "ssh://git@example.com/a@b", "https://example.com/a@b"}
+	args := []string{"-c", "exit 3", "https://me:secret@example.com/a/b.git", "http://token@example.com/", "ssh://git@example.com/a@b", "https://example.com/a@b", "https://me:p@ss@example.com/c", "ftp://me:secret@example.com/d", "HTTPS://me@example.com/e", "sftp://me:secret@example.com/f", "s3://key:secret@bucket/g", "SSH://git@example.com/h"}
 	_, err := Runner{Trace: &trace}.Output(t.Context(), Command{Name: "sh", Args: args})
 	if err == nil {
 		t.Fatal("no error")
 	}
-	const want = "https://example.com/a/b.git http://example.com/ ssh://git@example.com/a@b https://example.com/a@b"
+	const want = "https://example.com/a/b.git http://example.com/ ssh://git@example.com/a@b https://example.com/a@b https://example.com/c ftp://example.com/d HTTPS://example.com/e sftp://example.com/f s3://bucket/g SSH://git@example.com/h"
 	for _, got := range []string{err.Error(), trace.String()} {
 		if !strings.Contains(got, want) {
 			t.Errorf("got %q, want %q in it", got, want)
 		}
+	}
+}
+
+func TestErrorLeavesOutWhoAURLIsForInWhatTheProgramSays(t *testing.T) {
+	_, err := Runner{}.Output(t.Context(), Command{Name: "sh", Args: []string{"-c", `echo "fatal: unable to access 'https://ss@example.com/r.git/'" >&2; exit 3`}})
+	if err == nil || !strings.HasSuffix(err.Error(), "exited with 3: fatal: unable to access 'https://example.com/r.git/'") {
+		t.Errorf("got %v", err)
 	}
 }
 

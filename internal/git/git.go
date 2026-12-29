@@ -200,6 +200,10 @@ func (g Git) RefValue(ctx context.Context, ref string) (string, error) {
 // quotes itself. See proc.Printable for what is quoted.
 func Printable(s string) string { return proc.Printable(s) }
 
+// PrintableRemote returns remote, a name or a URL, as a message has it:
+// without the password or the token that a URL can have.
+func PrintableRemote(remote string) string { return proc.Printable(proc.WithoutUser(remote)) }
+
 // Run runs git connected to the user's terminal. Use it for commands whose
 // output is for the user to read, such as push or worktree add.
 func (g Git) Run(ctx context.Context, args ...string) error {

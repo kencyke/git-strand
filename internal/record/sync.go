@@ -91,7 +91,7 @@ func Push(ctx context.Context, g git.Git, remote string, messages io.Writer) err
 			unmoved = 0
 		}
 		if unmoved >= maxPushesUnmoved {
-			return fmt.Errorf("%s does not take the records, which are in this repository as before: %s\n%w", git.Printable(remote), rejection, err)
+			return fmt.Errorf("%s does not take the records, which are in this repository as before: %s\n%w", git.PrintableRemote(remote), rejection, err)
 		}
 		before = there
 		// Not all at the same moment again.
@@ -101,7 +101,7 @@ func Push(ctx context.Context, g git.Git, remote string, messages io.Writer) err
 			return context.Cause(ctx)
 		}
 	}
-	return fmt.Errorf("%s has other records each time that these are pushed; they are in this repository as before, so push them again", git.Printable(remote))
+	return fmt.Errorf("%s has other records each time that these are pushed; they are in this repository as before, so push them again", git.PrintableRemote(remote))
 }
 
 // fetch is Fetch, and returns the refs that remote has: Ref here has all that
@@ -144,7 +144,7 @@ func fetch(ctx context.Context, g git.Git, remote, from string, messages io.Writ
 		}
 		return refs, reportGone(messages, remote, gone)
 	}
-	return nil, fmt.Errorf("%s of %s has changed %d times while it was fetched", Ref, git.Printable(remote), maxTries)
+	return nil, fmt.Errorf("%s of %s has changed %d times while it was fetched", Ref, git.PrintableRemote(remote), maxTries)
 }
 
 // contains reports whether Ref has the commit theirs in its history.
@@ -190,9 +190,9 @@ func reportGone(messages io.Writer, remote string, gone []goneLine) error {
 	}
 	var b strings.Builder
 	if len(gone) == 1 {
-		fmt.Fprintf(&b, "1 record is gone here, as it was taken out on %s:\n", git.Printable(remote))
+		fmt.Fprintf(&b, "1 record is gone here, as it was taken out on %s:\n", git.PrintableRemote(remote))
 	} else {
-		fmt.Fprintf(&b, "%d records are gone here, as they were taken out on %s:\n", len(gone), git.Printable(remote))
+		fmt.Fprintf(&b, "%d records are gone here, as they were taken out on %s:\n", len(gone), git.PrintableRemote(remote))
 	}
 	for i, l := range gone {
 		if i == maxNamed {
@@ -458,7 +458,7 @@ func warnOfUnpublished(ctx context.Context, g git.Git, remote string, refs map[s
 		return err
 	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "Warning: %s has no ref that reaches these commits, so nobody else can list the records on them:\n", remote)
+	fmt.Fprintf(&b, "Warning: %s has no ref that reaches these commits, so nobody else can list the records on them:\n", git.PrintableRemote(remote))
 	named, taken := false, false
 	for i, commit := range unpublished {
 		if i == maxNamed {
@@ -480,7 +480,7 @@ func warnOfUnpublished(ctx context.Context, g git.Git, remote string, refs map[s
 		b.WriteString("\n")
 	}
 	if named {
-		fmt.Fprintf(&b, "To publish one of yours: git strand snapshot push %s <ref>\n", proc.Quote(remote))
+		fmt.Fprintf(&b, "To publish one of yours: git strand snapshot push %s <ref>\n", proc.Quote(proc.WithoutUser(remote)))
 	}
 	if taken {
 		b.WriteString("Where the ref is another commit there, make a new one for yours first: git update-ref <new ref> <commit> ''\n")

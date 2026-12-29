@@ -102,6 +102,29 @@ func TestPushElsewhereSaysWhatIsThere(t *testing.T) {
 	}
 }
 
+func TestPushAndFetchLeaveOutWhoAURLIsFor(t *testing.T) {
+	remote, alice, bob := twoClones(t)
+	const url, shown = "https://me:SECRET@example.invalid/r.git", "https://example.invalid/r.git" //nolint:gosec // G101: the password that is not to be shown
+	for _, repo := range []gittest.Repo{alice, bob} {
+		repo.Git("config", "url.file://"+remote.Dir+".insteadOf", url)
+	}
+	commitAt(alice, aliceRef, "1")
+	commitAt(bob, aliceRef, "2")
+	var errs []error
+	errs = append(errs, snapshot.Push(t.Context(), gitIn(alice.Dir), url, []string{aliceRef}))
+	errs = append(errs, snapshot.Push(t.Context(), gitIn(bob.Dir), url, []string{aliceRef}))
+	errs = append(errs, snapshot.Fetch(t.Context(), gitIn(bob.Dir), url, []string{aliceRef}, &bytes.Buffer{}))
+	errs = append(errs, snapshot.Fetch(t.Context(), gitIn(bob.Dir), url, []string{bobRef}, &bytes.Buffer{}))
+	if errs[0] != nil {
+		t.Fatal(errs[0])
+	}
+	for i, want := range []string{shown + " has another commit", "these snapshots of " + shown + " are not fetched", shown + " has no snapshot"} {
+		if err := errs[i+1]; err == nil || !strings.Contains(err.Error(), want) || strings.Contains(err.Error(), "SECRET") {
+			t.Errorf("got %v, want %q and no password", err, want)
+		}
+	}
+}
+
 func TestPushRefusesWhatIsNoSnapshot(t *testing.T) {
 	remote, alice, _ := twoClones(t)
 	before := remote.Git("for-each-ref")

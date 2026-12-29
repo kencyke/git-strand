@@ -53,6 +53,8 @@ func New(o Options) *cli.Command {
 		UsageText: "git strand [global options] <command> [command options] [arguments]",
 		Description: `The commands are for multiple sessions of a coding agent that work in one repository at once, each in a worktree of its own. Run a command as "git strand <command>".
 
+Where a remote is given as a URL with a password or a token, the messages of the commands leave that part out, as those of git do. An "@" in a password is written as %40: git itself shows what comes after another "@".
+
 "git strand -h" prints a summary of the commands and "git strand <command> -h" the options of one command. "git strand --help" opens the manual page.`,
 		Version: o.Version,
 		Commands: []*cli.Command{

@@ -410,6 +410,47 @@ func TestPushOfAPartialCloneElsewhere(t *testing.T) {
 	}
 }
 
+// A remote can be a URL with a password or a token in it. What is said of it
+// goes to the log of a CI, and git leaves that part out of its own messages.
+func TestPushAndFetchLeaveOutWhoAURLIsFor(t *testing.T) {
+	remote, clones, commits := shared(t, 2)
+	alice, bob := clones[0], clones[1]
+	const url, shown = "https://me:SECRET@example.invalid/r.git", "https://example.invalid/r.git" //nolint:gosec // G101: the password that is not to be shown
+	for _, repo := range clones {
+		repo.Git("config", "url.file://"+remote.Dir+".insteadOf", url)
+	}
+	commit := alice.Commit("tried")
+	alice.Git("update-ref", "refs/strand/snapshots/exp/1", commit)
+	add(t, alice, commit, rec(`"n":1`))
+	add(t, alice, commits[0], rec(`"n":2`))
+	var messages bytes.Buffer
+	for _, step := range []func() error{
+		func() error { return record.Push(t.Context(), gitIn(alice.Dir), url, &messages) },
+		func() error { return record.Fetch(t.Context(), gitIn(bob.Dir), url, &messages) },
+		func() error { remove(t, alice, commits[0], rec(`"n":2`)); return nil },
+		func() error { return record.Push(t.Context(), gitIn(alice.Dir), url, &messages) },
+		func() error { return record.Fetch(t.Context(), gitIn(bob.Dir), url, &messages) },
+	} {
+		if err := step(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// With no remote there: git says so, and the command is in the message.
+	err := record.Fetch(t.Context(), gitIn(bob.Dir), "https://me:SECRET@localhost:1/r.git", &messages)
+	if err == nil {
+		t.Fatal("Fetch from nowhere succeeded")
+	}
+	got := messages.String() + err.Error()
+	for _, want := range []string{"Warning: " + shown + " has no ref", "git strand snapshot push " + shown + " <ref>", "taken out on " + shown + ":"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("got %q, want %q in it", got, want)
+		}
+	}
+	if strings.Contains(got, "SECRET") {
+		t.Errorf("the password is in %q", got)
+	}
+}
+
 // Nothing here tells a snapshot that the user has yet to push from one of
 // somebody else that is deleted on the remote. A command to paste would bring
 // back the one, or remove the only ref of the other.
