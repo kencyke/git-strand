@@ -51,8 +51,10 @@ func Fetch(ctx context.Context, g git.Git, remote string, messages io.Writer) er
 // the remote first, as Fetch does, and starts again if somebody else has
 // pushed in between.
 //
-// It warns messages of the commits with records that are new to the remote if
-// no ref there reaches them: whoever fetches these records cannot list them.
+// It warns messages of commits with records that no ref of the remote reaches,
+// as warnOfUnpublished has them, also if there is nothing to push: another
+// session of the repository can have pushed these records, and was the one to be
+// warned then.
 func Push(ctx context.Context, g git.Git, remote string, messages io.Writer) error {
 	unmoved, before := 0, ""
 	for try := range maxPushes {
@@ -66,7 +68,7 @@ func Push(ctx context.Context, g git.Git, remote string, messages io.Writer) err
 		}
 		there := refs[Ref]
 		if tip == there {
-			return nil
+			return warnOfUnpublished(ctx, g, remote, refs, tip, messages)
 		}
 		// The commit and not Ref, which a session can move meanwhile. No hook
 		// or setting for the push of a branch adds anything to it.
@@ -406,9 +408,18 @@ func linesOf(text string) map[string]bool {
 	return lines
 }
 
-// warnOfUnpublished tells messages of the commits whose notes in the commit
-// tip are not as the remote had them, and that no ref of the remote reaches,
-// as far as this repository knows. refs are those that the remote had.
+// warnOfUnpublished tells messages of the commits with notes in the commit tip
+// that no ref of the remote reaches, as far as this repository knows. refs are
+// those that the remote had.
+//
+// These are the commits whose notes are not as the remote had them, and those
+// that a ref here is, as a snapshot that is not pushed yet. Any other commit is
+// left out: that of a snapshot that is removed keeps its records for good.
+//
+// Nothing tells a snapshot that is not pushed yet from one of somebody else
+// that was fetched and is deleted there since. So the message says what to do
+// about either, and has no command that would take the one for the other. As
+// there may be many of the latter, the commits with new notes come first.
 func warnOfUnpublished(ctx context.Context, g git.Git, remote string, refs map[string]string, tip string, messages io.Writer) error {
 	here, err := treeAt(ctx, g, tip)
 	if err != nil {
@@ -418,38 +429,58 @@ func warnOfUnpublished(ctx context.Context, g git.Git, remote string, refs map[s
 	if err != nil {
 		return err
 	}
-	var commits []string
-	for commit, notes := range here.notes {
-		if !sameBlobs(notes, there.notes[commit]) {
-			commits = append(commits, commit)
-		}
-	}
-	slices.Sort(commits)
-	unpublished, err := g.UnreachedFrom(ctx, commits, slices.Collect(maps.Values(refs)), remote)
-	if err != nil || len(unpublished) == 0 {
-		return err
-	}
 	names, err := refsOf(ctx, g)
 	if err != nil {
 		return err
 	}
+	var commits, before []string
+	for commit, notes := range here.notes {
+		if !sameBlobs(notes, there.notes[commit]) {
+			commits = append(commits, commit)
+			continue
+		}
+		// A remote-tracking branch is what some remote has.
+		if slices.ContainsFunc(names[commit], func(ref string) bool { return !strings.HasPrefix(ref, "refs/remotes/") }) {
+			before = append(before, commit)
+		}
+	}
+	slices.Sort(commits)
+	slices.Sort(before)
+	commits = append(commits, before...)
+	unpublished, err := g.UnreachedFrom(ctx, commits, slices.Collect(maps.Values(refs)), remote)
+	if err != nil || len(unpublished) == 0 {
+		return err
+	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "Warning: %s has no ref that reaches these commits, so nobody else can list the records on them:\n", remote)
-	var push []string
+	named, taken := false, false
 	for i, commit := range unpublished {
 		if i == maxNamed {
 			fmt.Fprintf(&b, "  %d more commits\n", len(unpublished)-i)
 			break
 		}
 		fmt.Fprintf(&b, "  %s", commit)
-		if j := slices.IndexFunc(names[commit], func(ref string) bool { return snapshot.CheckRef(ref) == nil }); j >= 0 {
-			fmt.Fprintf(&b, " %s", names[commit][j])
-			push = append(push, names[commit][j])
+		snapshots := slices.DeleteFunc(slices.Clone(names[commit]), func(ref string) bool { return snapshot.CheckRef(ref) != nil })
+		if len(snapshots) > 0 {
+			named = true
+			// One that can be pushed, if there is one.
+			if i := slices.IndexFunc(snapshots, func(ref string) bool { return refs[ref] == "" }); i >= 0 {
+				fmt.Fprintf(&b, " %s", snapshots[i])
+			} else {
+				taken = true
+				fmt.Fprintf(&b, " %s, which is another commit there", snapshots[0])
+			}
 		}
 		b.WriteString("\n")
 	}
-	if len(push) > 0 {
-		fmt.Fprintf(&b, "To publish the snapshots: git strand snapshot push %s %s\n", proc.Quote(remote), strings.Join(push, " "))
+	if named {
+		fmt.Fprintf(&b, "To publish one of yours: git strand snapshot push %s <ref>\n", proc.Quote(remote))
+	}
+	if taken {
+		b.WriteString("Where the ref is another commit there, make a new one for yours first: git update-ref <new ref> <commit> ''\n")
+	}
+	if named {
+		b.WriteString("Remove one only if it is of somebody else, and was deleted or made again there: git strand snapshot remove <ref>\n")
 	}
 	_, err = io.WriteString(messages, b.String())
 	return err

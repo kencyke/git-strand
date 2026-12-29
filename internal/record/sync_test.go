@@ -282,13 +282,92 @@ func TestPushWarnsOfARecordWhoseCommitTheRemoteLacks(t *testing.T) {
 	repo.Git("update-ref", ref, commit)
 	add(t, repo, commit, rec(`"n":2`))
 	got := push(t, repo)
-	if !strings.Contains(got, commit+" "+ref+"\n") || !strings.Contains(got, "git strand snapshot push origin "+ref+"\n") {
+	if !strings.Contains(got, commit+" "+ref+"\n") || !strings.Contains(got, "git strand snapshot push origin <ref>\n") {
 		t.Errorf("Push says %q, want the commit and how to publish it", got)
 	}
 	repo.Git("push", "--quiet", "origin", ref)
 	add(t, repo, commit, rec(`"n":3`))
 	if got := push(t, repo); got != "" {
 		t.Errorf("Push says %q of a commit that the remote has", got)
+	}
+}
+
+// The session that made the snapshot is told as well, if another session of
+// the repository was the one to push the records.
+func TestPushWarnsUntilTheSnapshotIsPushed(t *testing.T) {
+	_, clones, _ := shared(t, 1)
+	repo := clones[0]
+	const count = 12
+	var refs []string
+	for i := range count {
+		commit := repo.Commit(fmt.Sprintf("tried %d", i))
+		repo.Git("reset", "--quiet", "--hard", "HEAD~")
+		ref := fmt.Sprintf("refs/strand/snapshots/exp/%d", i)
+		repo.Git("update-ref", ref, commit)
+		refs = append(refs, ref)
+		add(t, repo, commit, rec(fmt.Sprintf(`"n":%d`, i)))
+	}
+	first := push(t, repo)
+	if !strings.Contains(first, "\n  2 more commits\n") {
+		t.Errorf("Push says %q, want how many commits it does not name", first)
+	}
+	if again := push(t, repo); again != first {
+		t.Errorf("with nothing to push, Push says %q, want as before %q", again, first)
+	}
+
+	// The one that has just got its record is named, whatever its id is: those
+	// that others have deleted on the remote may be many.
+	for i := range 5 {
+		commit := repo.Commit(fmt.Sprintf("new %d", i))
+		repo.Git("reset", "--quiet", "--hard", "HEAD~")
+		ref := fmt.Sprintf("refs/strand/snapshots/new/%d", i)
+		repo.Git("update-ref", ref, commit)
+		refs = append(refs, ref)
+		add(t, repo, commit, rec(`"new":true`))
+		if got := push(t, repo); !strings.Contains(got, ":\n  "+commit+" "+ref+"\n") {
+			t.Errorf("Push says %q, want %s first", got, ref)
+		}
+	}
+	repo.Git(slices.Concat([]string{"push", "--quiet", "origin"}, refs)...)
+	if got := push(t, repo); got != "" {
+		t.Errorf("Push says %q of snapshots that are all pushed", got)
+	}
+}
+
+// Nothing here tells a snapshot that the user has yet to push from one of
+// somebody else that is deleted on the remote. A command to paste would bring
+// back the one, or remove the only ref of the other.
+func TestPushDoesNotTakeOneSnapshotForAnother(t *testing.T) {
+	_, clones, commits := shared(t, 1)
+	repo := clones[0]
+	const (
+		first, second = "refs/strand/snapshots/a/1", "refs/strand/snapshots/b/1"
+		publish       = "To publish one of yours: git strand snapshot push origin <ref>\n"
+		taken         = "Where the ref is another commit there, make a new one for yours first: git update-ref <new ref> <commit> ''\n"
+		remove        = "Remove one only if it is of somebody else, and was deleted or made again there: git strand snapshot remove <ref>\n"
+	)
+	commit := repo.Commit("tried")
+	repo.Git("reset", "--quiet", "--hard", "HEAD~")
+	repo.Git("update-ref", first, commit)
+	add(t, repo, commit, rec(`"n":1`))
+	const warning = "Warning: origin has no ref that reaches these commits, so nobody else can list the records on them:\n  "
+	if got, want := push(t, repo), warning+commit+" "+first+"\n"+publish+remove; got != want {
+		t.Errorf("Push says %q, want %q", got, want)
+	}
+	repo.Git("push", "--quiet", "origin", commits[0]+":"+first)
+	if got, want := push(t, repo), warning+commit+" "+first+", which is another commit there\n"+publish+taken+remove; got != want {
+		t.Errorf("with the ref taken, Push says %q, want %q", got, want)
+	}
+	// As the message has it. The ref that can be pushed is the one to name.
+	repo.Git("update-ref", second, commit, "")
+	if got, want := push(t, repo), warning+commit+" "+second+"\n"+publish+remove; got != want {
+		t.Errorf("with another ref, Push says %q, want %q", got, want)
+	}
+	// One that is removed stays quiet, though its records stay.
+	repo.Git("update-ref", "-d", first)
+	repo.Git("update-ref", "-d", second)
+	if got := push(t, repo); got != "" {
+		t.Errorf("Push says %q of a snapshot that is removed", got)
 	}
 }
 

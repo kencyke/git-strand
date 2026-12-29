@@ -180,7 +180,7 @@ git strand record push origin || exit                          # the records, wh
 
 The record is in a note of the commit, which every worktree of the repository has. Sessions that add records at once lose none of them. `--schema` names a file of the commit that says what a record has to be, [as below](#records-that-a-program-can-compare).
 
-`git strand record add` writes the record in this repository and nowhere else, as `git strand snapshot create` does with the snapshot, and `git strand record push` publishes it. The sessions share the records, so the push of one carries those of all of them so far. Push the snapshot first: nobody can list the records of a commit that they do not have, and `record push` warns of such a commit.
+`git strand record add` writes the record in this repository and nowhere else, as `git strand snapshot create` does with the snapshot, and `git strand record push` publishes it. The sessions share the records, so the push of one carries those of all of them so far. Push the snapshot first: nobody can list the records of a commit that they do not have, and `record push` warns of such a commit, each time until its snapshot is pushed, or removed here. A snapshot of somebody else that is deleted on the remote is named as well, as nothing here tells it from one that you have yet to push. Look whose it is: remove that one here, and do not push it.
 
 Any number of sessions and people can push at once. `git strand record push` puts the records of the remote together with those here, and starts again if somebody was faster. If it fails, it has published nothing, and the record is in this repository as before: once the reason is gone, the next push of any session carries it.
 

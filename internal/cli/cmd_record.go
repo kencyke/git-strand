@@ -199,7 +199,7 @@ func recordPushCommand() *cli.Command {
 
 If somebody else pushes at the same moment, the command starts again by itself. If it fails, it has published nothing, and the records are in this repository as before: run it again.
 
-The commits are not pushed with the records, and nobody can list the records of a commit that they do not have. So push a snapshot first, with "git strand snapshot push". The command warns of each commit with new records that no ref of the remote reaches, as far as this repository knows, and does not fail for it.
+The commits are not pushed with the records, and nobody can list the records of a commit that they do not have. So push a snapshot first, with "git strand snapshot push". The command warns of the commits with records that no ref of the remote reaches, as far as this repository knows, and does not fail for it. Of a snapshot that is here and not on the remote, it does so each time, whichever session has added or pushed the records, until the snapshot is pushed, or removed here. It names up to ten commits, those with new records first. A snapshot of somebody else that is deleted on the remote, or made again there, is one of these: nothing here tells it from one of yours, so look whose it is before you push or remove it.
 
 As with "git strand record fetch", the records that somebody has taken out are gone here afterwards, and are named on standard error, once: the sessions of a repository share the records, and only the command that gets the change names them.`,
 		Action: func(ctx context.Context, cmd *cli.Command) error {
