@@ -647,6 +647,37 @@ func TestRemoveCannotNameABranch(t *testing.T) {
 	}
 }
 
+// git takes the name of a ref as one below refs/heads as well, where nothing
+// keeps a branch from having the name of a ref.
+func TestABranchNamedAsTheRefIsNoSnapshot(t *testing.T) {
+	repo := gittest.NewRepo(t)
+	first := repo.Commit("first")
+	repo.Git("update-ref", "refs/heads/refs/strand/snapshots/exp", first)
+	g := gitIn(repo.Dir)
+
+	err := snapshot.Remove(t.Context(), g, []string{"exp"}, &bytes.Buffer{})
+	if err == nil || !strings.Contains(err.Error(), "there is no snapshot 'exp'") {
+		t.Errorf("Remove(exp) = %v, want that there is no such snapshot", err)
+	}
+
+	repo.WriteFile("a.txt", "new\n")
+	commit, _ := create(t, repo.Dir, snapshot.CreateOptions{Name: "exp"})
+	if commit == first {
+		t.Errorf("Create(exp) = %s, the commit of the branch, want a commit of the working tree", commit)
+	}
+	want := first + " refs/heads/refs/strand/snapshots/exp\n" + commit + " refs/strand/snapshots/exp"
+	if got := repo.Git("for-each-ref", "--format=%(objectname) %(refname)", "refs/strand", "refs/heads/refs"); got != want {
+		t.Errorf("refs =\n%s\nwant the branch as it was and the snapshot:\n%s", got, want)
+	}
+
+	if err := snapshot.Remove(t.Context(), g, []string{"exp"}, &bytes.Buffer{}); err != nil {
+		t.Fatal(err)
+	}
+	if got := repo.Git("for-each-ref", "--format=%(refname)", "refs/strand", "refs/heads/refs"); got != "refs/heads/refs/strand/snapshots/exp" {
+		t.Errorf("refs = %q, want the branch alone", got)
+	}
+}
+
 func TestTheConfigurationNamesThePlaceOfTheRefs(t *testing.T) {
 	for _, value := range []string{"refs/snapshots", "refs/team/tried/", "refs/headstart", "refs/stashed", "refs/team/heads", "refs/note", "refs/strand/replace", "refs/pulls", "refs/strand/tmp"} {
 		t.Run(value, func(t *testing.T) {

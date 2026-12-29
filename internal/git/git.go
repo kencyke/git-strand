@@ -163,6 +163,26 @@ func (g Git) OutputZ(ctx context.Context, args ...string) ([]string, error) {
 	return strings.Split(strings.TrimSuffix(string(out), "\x00"), "\x00"), nil
 }
 
+// RefValue returns the object that ref is at, which is empty if the repository
+// has no ref of that very name.
+//
+// "git rev-parse" takes a name as that of a ref below refs/tags, refs/heads
+// and refs/remotes as well: without the ref refs/notes/x, it answers with the
+// branch refs/heads/refs/notes/x.
+func (g Git) RefValue(ctx context.Context, ref string) (string, error) {
+	// The refs below ref are listed as well.
+	refs, err := g.Output(ctx, "for-each-ref", "--format=%(objectname) %(refname)", ref)
+	if err != nil {
+		return "", err
+	}
+	for line := range strings.Lines(refs) {
+		if object, name, _ := strings.Cut(strings.TrimSuffix(line, "\n"), " "); name == ref {
+			return object, nil
+		}
+	}
+	return "", nil
+}
+
 // Printable returns s as a message for the user has it. git prints a path or
 // the subject of a commit as it is where it is asked for NUL-terminated
 // records, and with core.quotePath off it leaves much in a path that it

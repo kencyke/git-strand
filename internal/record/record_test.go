@@ -153,6 +153,29 @@ func TestAddPutsEachRecordOnALineOfTheNoteOfItsCommit(t *testing.T) {
 	}
 }
 
+// git takes the name of a ref as one below refs/heads as well. The commits of
+// such a branch are no notes, and the records do not go on top of them.
+func TestABranchNamedAsTheRefHasNoRecords(t *testing.T) {
+	repo := recorded(t)
+	base := repo.Commit("base")
+	repo.Git("update-ref", "refs/heads/"+record.Ref, base)
+
+	if out, messages, err := list(t, repo); out != "" || messages != "" || err != nil {
+		t.Errorf("List printed %q and said %q, %v, want nothing: there are no records", out, messages, err)
+	}
+	add(t, repo, base, rec(`"seed":1`))
+
+	if got := repo.Git("for-each-ref", "--format=%(parent)%(refname)", record.Ref); got != record.Ref {
+		t.Errorf("the commit of the records has the parents and the name %q, want no parent and %s", got, record.Ref)
+	}
+	if got := repo.Git("ls-tree", "-r", "--name-only", "refs/notes/strand/records^{tree}"); got != base {
+		t.Errorf("the records have the files %q, want the note of %s alone", got, base)
+	}
+	if out, _, err := list(t, repo); out != printed(base, kept(`"seed":1`)) || err != nil {
+		t.Errorf("List printed %q, %v, want the record", out, err)
+	}
+}
+
 func TestAddGoesOnWhereGitNotesHasWritten(t *testing.T) {
 	repo := recorded(t)
 	commit := repo.Commit("first")

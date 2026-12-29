@@ -366,10 +366,8 @@ func importOf(tip, committer, at string, others []string, lines string) string {
 
 // tipOf returns the commit that Ref is at, which is empty if there is no Ref.
 func tipOf(ctx context.Context, g git.Git) (string, error) {
-	at, err := g.Output(ctx, "rev-parse", "--verify", "--quiet", Ref)
-	if git.ExitedWith(err, 1) {
-		return "", nil
-	} else if err != nil {
+	at, err := g.RefValue(ctx, Ref)
+	if err != nil || at == "" {
 		return "", err
 	}
 	// Asked of the object and not of the ref again, which another Add may

@@ -46,6 +46,28 @@ func TestOutputFailureExplainsItself(t *testing.T) {
 	}
 }
 
+// "git rev-parse" would answer with the branch: it takes a name as one below
+// refs/heads as well.
+func TestRefValueIsThatOfTheRefOfThatVeryName(t *testing.T) {
+	repo := gittest.NewRepo(t)
+	first := repo.Commit("first")
+	second := repo.Commit("second")
+	repo.Git("update-ref", "refs/heads/refs/strand/snapshots/exp", first)
+	repo.Git("update-ref", "refs/strand/snapshots/exp-a/1", first)
+	g := git.New(proc.Runner{}).In(repo.Dir)
+
+	for ref, want := range map[string]string{
+		"refs/strand/snapshots/exp":     "",
+		"refs/strand/snapshots/exp-a":   "",
+		"refs/strand/snapshots/exp-a/1": first,
+		"refs/heads/main":               second,
+	} {
+		if got, err := g.RefValue(t.Context(), ref); err != nil || got != want {
+			t.Errorf("RefValue(%s) = %q, %v, want %q", ref, got, err, want)
+		}
+	}
+}
+
 func TestOutputZSplitsRecords(t *testing.T) {
 	repo := gittest.NewRepo(t)
 	repo.WriteFile("plain.txt", "")

@@ -178,9 +178,17 @@ func Create(ctx context.Context, g git.Git, o CreateOptions, messages io.Writer)
 	if err != nil {
 		return "", err
 	}
-	existing, err := g.Output(ctx, "rev-parse", "--verify", "--quiet", ref+"^{commit}")
-	if err != nil && !git.ExitedWith(err, 1) {
+	existing, err := g.RefValue(ctx, ref)
+	if err != nil {
 		return "", err
+	}
+	if existing != "" {
+		// A ref that is no commit is none to go on from: git refuses below
+		// to make the ref, as it exists.
+		existing, err = g.Output(ctx, "rev-parse", "--verify", "--quiet", existing+"^{commit}")
+		if err != nil && !git.ExitedWith(err, 1) {
+			return "", err
+		}
 	}
 	headTree, err := g.Output(ctx, "rev-parse", "--verify", head+"^{tree}")
 	if err != nil {
@@ -469,11 +477,12 @@ func Remove(ctx context.Context, g git.Git, names []string, messages io.Writer) 
 		if err != nil {
 			return err
 		}
-		commit, err := g.Output(ctx, "rev-parse", "--verify", "--quiet", ref)
-		if git.ExitedWith(err, 1) {
-			return fmt.Errorf("there is no snapshot '%s': the repository has no %s", name, ref)
-		} else if err != nil {
+		commit, err := g.RefValue(ctx, ref)
+		if err != nil {
 			return err
+		}
+		if commit == "" {
+			return fmt.Errorf("there is no snapshot '%s': the repository has no %s", name, ref)
 		}
 		snapshots = append(snapshots, snapshot{name: name, ref: ref, commit: commit})
 	}
