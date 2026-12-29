@@ -1,7 +1,7 @@
 # The commands together, as docs/usage.md shows them: sessions that start from
 # the same commit try something, one iteration on the other. The snapshots are
-# the record, with the results as notes, the worktrees go without --force, and
-# git takes the best one, or puts two together to be tried.
+# what was tried, with the results as records on them, the worktrees go without
+# --force, and git takes the best one, or puts two together to be tried.
 
 exec git init --quiet lib
 exec git -C lib add --all
@@ -30,14 +30,27 @@ exec git worktree list
 ! stdout exp-
 exec git for-each-ref --format=%(refname) refs/heads refs/strand/snapshots
 cmp stdout $WORK/refs.txt
-exec git -C $WORK/remote.git for-each-ref --format=%(refname)
+exec git -C $WORK/remote.git for-each-ref --format=%(refname) refs/heads refs/strand/snapshots
 cmp stdout $WORK/refs.txt
 
-# Each session has noted its results under a ref of its own, and one command
-# shows them all.
-exec git log --no-walk --notes=strand/* --format=%s:%N --glob=refs/strand/snapshots
-stdout '^Snapshot exp-a/2:rate 0.2$'
-stdout '^Snapshot exp-b/1:rate 0.3$'
+# Each session has added its results, as records with the schema of the
+# repository, and one command prints them all, each with the snapshot that it
+# is of.
+exec git strand record list
+stdout '"snapshots":\["exp-a/2"\],"schema":"run\.schema\.yaml","record":\{"metrics":\{"rate":0\.2\}\}\}$'
+stdout '"snapshots":\["exp-b/1"\],"schema":"run\.schema\.yaml","record":\{"metrics":\{"rate":0\.3\}\}\}$'
+exec sh -c 'git strand record list | wc -l'
+stdout '^ *4$'
+
+# The remote has the records as this repository has them: each session has
+# pushed them, which no other push does.
+exec sh -c 'test "$(git -C $WORK/remote.git rev-parse refs/notes/strand/records)" = "$(git rev-parse refs/notes/strand/records)"'
+exec git -C $WORK/remote.git rev-list --count refs/notes/strand/records
+stdout '^4$'
+
+# git shows them with the commits as well.
+exec git log --no-walk --notes=strand/records --format=%s:%N --glob=refs/strand/snapshots
+stdout '^Snapshot exp-a/1:\{"schema":"run\.schema\.yaml","record":\{"metrics":\{"rate":0\.1\}\}\}$'
 
 # main becomes the commit that was measured.
 exec git merge --quiet --ff-only strand/snapshots/exp-b/2
@@ -78,6 +91,18 @@ stderr 'vendor/lib'
 
 -- app/rate.txt --
 0
+-- app/run.schema.yaml --
+# What a session reports of a run. A record is added with this file, and is
+# checked against it as the commit of the record has it.
+$schema: https://json-schema.org/draft/2020-12/schema
+type: object
+required: [metrics]
+properties:
+  metrics:
+    type: object
+    required: [rate]
+    properties:
+      rate: {type: number}
 -- lib/lib.txt --
 lib
 -- session.sh --
@@ -91,7 +116,9 @@ for rate in "$2" "$3"; do
 	commit=$(git strand snapshot create "$1/$i") || exit
 	git push --quiet --recurse-submodules=check origin "refs/strand/snapshots/$1/$i" || exit
 	git reset --quiet "$commit"
-	git notes --ref="strand/$1" add -m "rate $rate" "$commit" || exit
+	git strand record add --schema run.schema.yaml "$commit" "{\"metrics\":{\"rate\":$rate}}" || exit
+	git push --quiet origin refs/notes/strand/records ||
+		git push --quiet origin refs/notes/strand/records || exit
 done
 git strand worktree remove "$1"
 -- refs.txt --

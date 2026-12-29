@@ -165,10 +165,20 @@ commit=$(git strand snapshot create exp-a/1) || exit
 git push --recurse-submodules=check origin refs/strand/snapshots/exp-a/1 || exit
 git reset "$commit"                                            # the next snapshot has this one as its parent
 # ... run the experiment on $commit ...
-git notes --ref=strand/exp-a add -m 'loss 0.12' "$commit"       # the result, in the notes of this session
+# The result, as a record on the commit:
+git strand record add --schema schemas/train.schema.yaml "$commit" '{"metrics":{"loss":0.12,"accuracy":0.97},"seed":1}'
+git push origin refs/notes/strand/records ||                   # the records, which no other push carries
+  git push origin refs/notes/strand/records || exit            # once more, if another session pushed at that moment
 ```
 
-The result is a note on the commit, which every worktree of the repository has. Each session writes the notes of a ref of its own: when two sessions write the same one at once, git keeps the note of one of them and reports no error.
+The record is in a note of the commit, which every worktree of the repository has. Sessions that add records at once lose none of them. `--schema` names a file of the commit that says what a record has to be, [as below](#records-that-a-program-can-compare).
+
+`git strand record add` writes the record in this repository and nowhere else, as `git strand snapshot create` does with the snapshot. A `git push`, `git fetch` or `git clone` that does not name `refs/notes/strand/records` leaves the records where they are, so the push above names it. The sessions share that ref, so the push of one carries the records of all of them so far.
+
+A push that git refuses has published nothing. The record is in this repository as before, and it is on the remote once a push goes through, whoever makes it. So a session pushes again, as above, and what counts is that the last push of all went through. There are two ways to be refused:
+
+- Another session of this repository pushed at the same moment, and the remote took that push first. If it had the record of this session as well, the second push has nothing to add. If it had the records from before that one, the remote rejects this push with `incorrect old value provided`, and the second push carries the record.
+- The remote has records that this repository lacks, as those of another machine. Then the second push is refused as well. Fetch and merge them, [as below](#records-on-another-machine-and-records-of-commits-that-are-gone), and push again.
 
 After the `git reset`, the worktree has no changes and a snapshot reaches its `HEAD`. So `remove` needs no `--force`, whether the experiment did well or not:
 
@@ -179,11 +189,193 @@ git strand worktree remove exp-a
 To compare them and take the best one, in the main working tree:
 
 ```sh
-git log --no-walk --notes='strand/*' --format='%h %s: %N' --glob=refs/strand/snapshots
+git strand record list | jq -c -s 'sort_by(.record.metrics.loss) | .[] | [.record.metrics.loss, .snapshots]'
 git merge --ff-only strand/snapshots/exp-a/1
 ```
 
 `main` is now the very commit that the experiment ran on. If `main` has moved on since, git refuses: nobody has tried the two together. Start the next round from the new `main`, or try the two together.
+
+## Records that a program can compare
+
+A note of git takes any text. `git strand record add` takes a record: one JSON object, and only if it is what its schema says. So the first thing is the schema. Which names a record has, and what their values are, depends on what is recorded, and git-strand checks none of them by itself. The result of an experiment is the example here; what a benchmark measured or what a review found is a record as well, with a schema of its own. A JSON Schema says it, as a file of the repository in YAML or JSON:
+
+```yaml
+# schemas/train.schema.yaml
+$schema: https://json-schema.org/draft/2020-12/schema
+type: object
+required: [metrics, seed]
+properties:
+  metrics:
+    type: object
+    required: [loss, accuracy]
+  seed: {type: integer}
+  tags: true
+  description: true
+additionalProperties: false
+```
+
+Commit it, so that the worktrees and the snapshots that start from that commit have it. `--schema` names it, by the path from the top of the repository:
+
+```sh
+git strand record add --schema schemas/train.schema.yaml "$commit" '{"metrics":{"loss":0.12,"accuracy":0.97},"tags":["warmup"],"description":"500 steps of warmup","seed":1}'
+git strand record add --schema schemas/train.schema.yaml "$commit" '{"metrics":{"loss":0.14,"accuracy":0.96},"tags":["warmup"],"seed":2}'                                      # one record for each run
+git strand record add --schema schemas/train.schema.yaml main '{"metrics":{"loss":0.30,"accuracy":0.91},"seed":1}'                                                       # any commit that has the schema, such as the one to beat
+```
+
+The record is the JSON object and nothing else: the schema is no name in it. So what a program has written goes in as it is. With `-` for the record, it is read from standard input, which takes a record of any size, where an argument of a command has a limit:
+
+```sh
+git strand record add --schema schemas/train.schema.yaml "$commit" - <metrics.json
+train | git strand record add --schema schemas/train.schema.yaml "$commit" -
+```
+
+A record without a schema is refused, and so is one that is not what its schema says. The reason is in the message, so that a session corrects the record while it still knows the result:
+
+```sh
+git strand record add "$commit" '{"metrics":{"loss":0.12,"accuracy":0.97},"seed":1}'
+# git-strand: missing --schema <path>: the schema of the record, a file in the commit, as "schemas/train.schema.json"
+git strand record add --schema schemas/train.schema.yaml "$commit" '{"metrics":{"loss":0.12},"seed":1}'
+# git-strand: invalid record: does not match schemas/train.schema.yaml: at '/metrics': missing property 'accuracy'
+```
+
+No setting switches this off. What it asks for is that a schema is named, and how much the schema asks for is yours to say. One that takes any object is one line:
+
+```yaml
+# schemas/any.schema.yaml
+$schema: https://json-schema.org/draft/2020-12/schema
+```
+
+`git strand record list` prints the records of all commits as JSON Lines: one JSON object on each line, and no array around them. Each line has a record with the full id of its commit, the names of the snapshots that are this commit, and the path of its schema. A ref among those of the snapshots whose name `git strand snapshot create` does not take, as one that came with a fetch, is no snapshot and is not named:
+
+```jsonl
+{"commit":"1a2b3c4...","snapshots":["exp-a/1"],"schema":"schemas/train.schema.yaml","record":{"metrics":{"loss":0.12,"accuracy":0.97},"tags":["warmup"],"description":"500 steps of warmup","seed":1}}
+```
+
+It does not sort or choose: which metric counts, and whether more of it is better, is the project's to say. `jq` reads the lines, as does anything that loads JSON:
+
+```sh
+git strand record list | jq -s 'sort_by(.record.metrics.loss)[0]'                                    # the record with the least loss
+git strand record list | jq -r 'select(.record.tags | index("warmup")) | .snapshots[]' | sort -u     # the snapshots with that tag
+```
+
+One repository can have a schema for each kind of run. The path of the schema is in each line, which makes lines of one shape for a table:
+
+```sh
+git strand record list | jq -c 'select(.schema == "schemas/train.schema.yaml") | .record'
+```
+
+For a coding agent, two sentences in its instructions do: before you start, run `git strand record list` to see what was tried and how it did; when a run ends, add its result with `git strand record add --schema schemas/train.schema.yaml`.
+
+### The schema is that of the commit
+
+A record is checked against the schema as the commit of the record has it, whatever the working tree has. Four things follow:
+
+- A snapshot has the files of its working tree, so an experiment that reports something new changes the schema along with the code, and its records are checked against the changed one.
+- The records of older commits keep the schemas of those commits. A schema that asks for more does not turn them into mistakes.
+- Another clone gives the same answers with nothing to set up.
+- A commit that does not have the file takes no record that names it. That is every commit from before the schema was committed.
+
+To add a record to such an older commit, make a snapshot of it with the schema, and add the record to the snapshot:
+
+```sh
+dir=$(git strand worktree add base v1.0 --detach) && cd "$dir"
+git checkout main -- schemas/train.schema.yaml      # the schema, from a commit that has it
+commit=$(git strand snapshot create base/1)         # v1.0 and the schema
+git strand record add --schema schemas/train.schema.yaml "$commit" '{"metrics":{"loss":0.30,"accuracy":0.91},"seed":1}'
+```
+
+The schema's own `$schema` has to be there: it names the draft, and validators do not agree on what a schema without one means. A schema is one file, which refers to its own parts only. Nothing is read from another file or from the network for it. A schema is still something that its commit brings along, as the code is: it can be written so that the check of a record takes longer than anyone waits, and Ctrl-C ends that. A schema in YAML has the numbers that YAML reads: one that would become another number or a string, as `1e400` or one with more digits than a 64-bit floating-point number keeps, is refused, and a schema in JSON takes it. A schema is given the record and nothing else: the path of the schema is kept next to the record, and not in it. So a schema with `additionalProperties: false` lists the names of the record alone, as above, and a record can have a `$schema` of its own, as a document that says what it is.
+
+### Records on another machine, and records of commits that are gone
+
+The records are notes in `refs/notes/strand/records`, so `git log --notes=strand/records` shows them with the commits, and git carries them to another machine and back. A machine that runs the experiment fetches the snapshot and the records, adds its own, and pushes:
+
+```sh
+git fetch origin refs/strand/snapshots/exp-a/1:refs/strand/snapshots/exp-a/1 refs/notes/strand/records:refs/notes/strand/records
+# ... run the experiment ...
+git strand record add --schema schemas/train.schema.yaml strand/snapshots/exp-a/1 '{"metrics":{"loss":0.11,"accuracy":0.97},"seed":3}'
+git push origin refs/notes/strand/records
+```
+
+Leave out `refs/notes/strand/records` from the first fetch if the remote has no records yet. git refuses the push if the remote has records that this machine lacks. Then merge them, by their lines, and push again:
+
+```sh
+git fetch origin refs/notes/strand/records
+copy=refs/notes/strand/records-merge-$$                             # a copy of the ref, which no other shell has
+old=$(git rev-parse refs/notes/strand/records) &&
+  git update-ref "$copy" "$old" &&
+  git notes --ref="$copy" merge -s cat_sort_uniq FETCH_HEAD &&
+  git update-ref refs/notes/strand/records "$copy" "$old"           # fails if a record was added: run it all again
+git update-ref -d "$copy"
+git push origin refs/notes/strand/records
+```
+
+The merge is made on a copy of the ref, which git puts in place only if no record was added since. `git notes merge` writes its ref without looking whether more has come in: on `strand/records` itself, a record that a session adds while the merge runs is gone, and neither command says so. Where nothing adds records in the meantime, that one command does:
+
+```sh
+git notes --ref=strand/records merge -s cat_sort_uniq FETCH_HEAD
+```
+
+The copy has a name for each shell. Under one name for all, a session whose copy another one has just deleted would merge into nothing, and put the records of the remote in place of those of this repository.
+
+After such a merge the records of a commit are sorted as text, and two that are the same to the letter are one: a commit with `{"passed":true}` from each of three runs has it once. So what tells one run from another, as a seed, a time or an id, belongs in the record. The schema can ask for it, as the one above does with `seed`.
+
+`git strand record list` prints a record only where the commit of the record is in the repository, as the schema is read from it. The records of commits that are not there are left out, and standard error says how many they are:
+
+```text
+refs/notes/strand/records: 2 records are left out, as their commits are not in this repository
+```
+
+That is no failure: nothing is wrong with these records, and the exit status is 0 if nothing else is. There are two ways to get there:
+
+- The records were fetched and the commits were not. Fetch the snapshots as well, as above, or all of them with `git fetch origin 'refs/strand/snapshots/*:refs/strand/snapshots/*'`.
+- A snapshot was removed. `git strand snapshot remove` leaves its records where they are, with the id of its commit, and `list` prints them as long as git has the commit. git prunes it some time later, by itself or with `git gc`, and from then on `git notes --ref=strand/records prune` removes the records. Do not run that in the first case: it would remove the records that only lack their commits, and the next push would remove them from the remote. If both cases are there, fetch the commits first.
+
+### The records of one commit, and records to take out
+
+git-strand has no command for either. The records of a commit are the lines of its note, each with the path of its schema, and `git notes` reads and writes them:
+
+```sh
+git notes --ref=strand/records show strand/snapshots/exp-a/1     # the lines as they are stored, checked by nothing
+git strand record list | jq -c --arg c "$(git rev-parse strand/snapshots/exp-a/1)" 'select(.commit == $c) | .record'   # those that are records
+```
+
+`git notes show` fails with "no note found" for a commit without records. It reads the note of the very object that it is given, and the records are on the commit: for an annotated tag, write `v1.0^{commit}`, in `git rev-parse` as well.
+
+To take records out:
+
+```sh
+git notes --ref=strand/records remove strand/snapshots/exp-a/1   # all records of the commit
+
+# One record, by its line: the other lines are written back, once the note is read and has the line.
+line='{"schema":"schemas/train.schema.yaml","record":{"metrics":{"loss":0.12,"accuracy":0.97},"seed":1}}'
+lines=$(git notes --ref=strand/records show strand/snapshots/exp-a/1) &&
+  printf '%s\n' "$lines" | grep -qxF "$line" &&
+  printf '%s\n' "$lines" | grep -vxF "$line" | git notes --ref=strand/records add -f -F - strand/snapshots/exp-a/1
+```
+
+The line is the one that `git notes show` prints: the schema, and the record without the whitespace between its parts, as `git strand record add` stores it. A record alone is no line of the note, and neither is a line with the record as it was typed, with spaces: the second command finds no such line, and the commands fail and write nothing. They do the same if `git notes show` fails, as for a ref or a commit that is misspelt. If the line was the last one of the commit, the note goes with it, and a line that is there more than once goes as often.
+
+Keep the three commands together, with their `&&`. `git notes add -f -F -` removes the whole note if it is given nothing. That is what the last record of a commit needs, and it is also what a `git notes show` that failed gives to a pipe: all records of the commit would be gone, with exit status 0.
+
+Three things that git leaves to you:
+
+- `git notes` reads the records and writes them back, and does not look whether more have come in between. A record that a session adds at that moment is gone, and neither command says so. The second form above is open to this from its `show` to its `add`. So take records out while no session adds any, or as below.
+- The record is out of `git strand record list` and still in the commits of `refs/notes/strand/records`, where `git log -p refs/notes/strand/records` shows it. A remote that it was pushed to has it there as well.
+- `git push origin refs/notes/strand/records` carries the change, and a clone that fetches and merges, as above, has the record no longer. One that has added a record to the same commit in the meantime keeps it: the merge puts the lines of both sides together, and with the next push the record is back. Take it out again there.
+
+While sessions add records, make the change on a copy of the ref. git puts the copy in place only if no record was added since:
+
+```sh
+copy=refs/notes/strand/records-edit-$$                              # a copy of the ref, which no other shell has
+old=$(git rev-parse refs/notes/strand/records) &&
+  git update-ref "$copy" "$old" &&
+  git notes --ref="$copy" remove strand/snapshots/exp-a/1 &&        # or the commands above for one record, with --ref="$copy"
+  git update-ref refs/notes/strand/records "$copy" "$old"           # fails if a record was added: run it all again
+git update-ref -d "$copy"
+```
+
+As for a merge, the copy has a name for each shell, so run the commands in one. Under one name for all, another session can reset or delete the copy in between: the record that was taken out is back then, or the records of all other commits are gone, with exit status 0.
 
 ## Results of more than one session, tried together
 

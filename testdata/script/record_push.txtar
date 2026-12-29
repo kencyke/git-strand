@@ -1,0 +1,100 @@
+# Sessions of one repository push the records to one ref of the remote, and
+# another machine has records of its own. A push that git refuses has
+# published nothing, and no record is lost by what docs/usage.md says to do
+# then: push again, and merge on a copy of the ref.
+
+exec git init --quiet --bare remote.git
+exec git init --quiet app
+cd app
+exec git add --all
+exec git commit --quiet -m app
+exec git remote add origin $WORK/remote.git
+exec git push --quiet origin main
+exec git strand record add --schema any.json main '{"seed":1}'
+exec git push --quiet origin refs/notes/strand/records
+
+# One session adds a record and pushes. While that push is on its way, the
+# remote takes the push of another session, which had the records from before:
+# a hook of the remote stands in for that session. The remote rejects the
+# first push, and the record is not published.
+exec git strand record add --schema any.json main '{"seed":2}'
+exec git rev-parse refs/notes/strand/records
+cp stdout $WORK/before
+cp $WORK/pre-receive $WORK/remote.git/hooks/pre-receive
+chmod 755 $WORK/remote.git/hooks/pre-receive
+exec git strand record add --schema any.json main '{"seed":3}'
+! exec git push origin refs/notes/strand/records
+stderr 'remote rejected.*incorrect old value provided'
+exec git -C $WORK/remote.git notes --ref=strand/records show main
+! stdout '"seed":3'
+
+# The second push carries it.
+exec git push --quiet origin refs/notes/strand/records
+exec git -C $WORK/remote.git notes --ref=strand/records show main
+stdout '"seed":3'
+
+# Another machine has added a record, so the remote has one that this
+# repository lacks: git refuses every push until the records are merged.
+exec git clone --quiet $WORK/remote.git $WORK/other
+cd $WORK/other
+exec git fetch --quiet origin refs/notes/strand/records:refs/notes/strand/records
+exec git strand record add --schema any.json main '{"seed":4}'
+exec git push --quiet origin refs/notes/strand/records
+cd $WORK/app
+exec git strand record add --schema any.json main '{"seed":5}'
+! exec git push origin refs/notes/strand/records
+stderr 'rejected.*fetch first'
+! exec git push origin refs/notes/strand/records
+
+# The merge is made on a copy of the ref. A record that a session adds while
+# it runs is not lost: git does not put the copy in place.
+exec git fetch --quiet origin refs/notes/strand/records
+exec sh $WORK/merge.sh
+exec git notes --ref=strand/records show main
+stdout -count=5 '^\{'
+stdout '"seed":6'
+! stdout '"seed":4'
+exec git for-each-ref refs/notes
+stdout -count=1 'refs'
+
+# Run again, the merge goes in, and so does the push.
+exec sh $WORK/merge.sh none
+exec git for-each-ref refs/notes
+stdout -count=1 'refs'
+exec git push --quiet origin refs/notes/strand/records
+exec git -C $WORK/remote.git notes --ref=strand/records show main
+cmp stdout $WORK/all.txt
+
+-- app/any.json --
+{"$schema": "https://json-schema.org/draft/2020-12/schema"}
+-- pre-receive --
+#!/bin/sh
+# Once, while the push that runs this hook waits: another session pushes the
+# records as they were before the last one was added.
+test -e crossed && exit 0
+touch crossed
+before=$(cat ../before)
+unset GIT_QUARANTINE_PATH $(git rev-parse --local-env-vars)
+git -C ../app push --quiet origin "$before:refs/notes/strand/records"
+-- merge.sh --
+# Merges the records that were fetched into those of this repository, as
+# docs/usage.md has it, while a session adds a record unless $1 is given.
+copy=refs/notes/strand/records-merge-$$
+old=$(git rev-parse refs/notes/strand/records) &&
+  git update-ref "$copy" "$old" &&
+  git notes --ref="$copy" merge --quiet -s cat_sort_uniq FETCH_HEAD || exit
+if test -z "$1"; then
+	git strand record add --schema any.json main '{"seed":6}' || exit
+fi
+git update-ref refs/notes/strand/records "$copy" "$old"
+status=$?
+git update-ref -d "$copy" || exit
+# It fails where a record was added, and only there.
+if test -z "$1"; then test "$status" != 0; else test "$status" = 0; fi
+-- all.txt --
+{"schema":"any.json","record":{"seed":1}}
+{"schema":"any.json","record":{"seed":2}}
+{"schema":"any.json","record":{"seed":3}}
+{"schema":"any.json","record":{"seed":4}}
+{"schema":"any.json","record":{"seed":5}}
+{"schema":"any.json","record":{"seed":6}}
