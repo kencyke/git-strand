@@ -155,7 +155,11 @@ func snapshotFetchCommand() *cli.Command {
 
 No ref that is here is moved or removed. A snapshot that the remote does not have stays, as one that is not pushed yet, whatever fetch.prune says: "git fetch" would remove it if that is set. The new snapshots are named on standard error.
 
-A snapshot of the remote is left out if it is another commit here, or if git cannot make its ref next to those here: git has either a ref or refs below it under one name. The command gets all others, names each one that is left out with what is in its place, and exits with status 1.`,
+A snapshot of the remote is left out if it is another commit here, or if git cannot make its ref next to those here: git has either a ref or refs below it under one name. So is one whose ref has a name that no command here takes, or that git does not make for another reason, as where the file system takes two names for one. The command gets all others, names each one that is left out with what is in its place, and exits with status 5. After any other failure, the status is another one, and snapshots can be missing that nothing names. So a script that goes on with what it got tells the two apart:
+
+    git strand snapshot fetch origin 'refs/strand/snapshots/*' || [ $? -eq 5 ] || exit
+
+Several sessions of a repository can fetch at once. The submodules that are checked out are not fetched with the snapshots: "git submodule update" does that in a worktree of one.`,
 		Action: func(ctx context.Context, cmd *cli.Command) error {
 			remote, refs, err := remoteAndRefs(cmd, snapshot.CheckPattern)
 			if err != nil {

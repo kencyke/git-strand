@@ -89,10 +89,11 @@ exec git strand snapshot push origin refs/strand/snapshots/frank/exp/1
 # Whoever has fetched it gets all others, and is told what to remove.
 cd $WORK/dana
 exec git strand snapshot remove refs/strand/snapshots/bob
-! exec git strand snapshot fetch origin 'refs/strand/snapshots/*'
+exec sh -c 'git strand snapshot fetch origin "refs/strand/snapshots/*"; test $? -eq 5'
 stderr '^Fetched refs/strand/snapshots/bob/exp/1 '
 stderr '^  refs/strand/snapshots/frank/exp/1: refs/strand/snapshots/frank is a ref here$'
-stderr '^All others are fetched\. To take these, .*: git strand snapshot remove refs/strand/snapshots/frank$'
+stderr '^All others are fetched\.$'
+stderr '^To make room, .*: git strand snapshot remove refs/strand/snapshots/frank$'
 exec git strand snapshot remove refs/strand/snapshots/frank
 exec git strand snapshot fetch origin 'refs/strand/snapshots/*'
 stderr '^Fetched refs/strand/snapshots/frank/exp/1 '
@@ -119,8 +120,10 @@ exec git strand record list
 stdout -count=4 '^\{"commit"'
 stdout '"refs":\["refs/erin/exp/1"\],"schema":"any\.json","record":\{"by":"erin","rate":0\.1\}\}$'
 ! stderr .
-# A remote that does not answer has not nothing missing.
+# A remote that does not answer has not nothing missing. Where a session goes on
+# with the snapshots that it got, it does not go on without them.
 exec git remote set-url origin file://$WORK/gone.git
+exec sh -c 'git strand snapshot fetch origin "refs/strand/snapshots/*"; test $? -eq 1'
 ! exec sh $WORK/missing.sh
 ! stdout .
 ! exec sh $WORK/here-only.sh
@@ -245,7 +248,7 @@ git strand record push origin
 # list of them.
 cd "$WORK/$1" || exit
 git strand record fetch origin || exit
-git strand snapshot fetch origin 'refs/strand/snapshots/*' || exit
+git strand snapshot fetch origin 'refs/strand/snapshots/*' || [ $? -eq 5 ] || exit
 git strand record list >"$WORK/$1.list"
 -- here-only.sh --
 there=$(git ls-remote origin 'refs/strand/snapshots/*') || exit

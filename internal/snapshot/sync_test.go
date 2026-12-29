@@ -3,8 +3,13 @@ package snapshot_test
 import (
 	"bytes"
 	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/kencyke/git-strand/internal/snapshot"
 	"github.com/kencyke/git-strand/internal/testutil/gittest"
@@ -152,18 +157,146 @@ func TestFetchGetsAllButWhatHasNoPlace(t *testing.T) {
 	bob.Git("update-ref", "refs/strand/snapshots/b/2", head)
 	messages, err := fetch(t, bob, all)
 	left, ok := errors.AsType[*snapshot.NotFetchedError](err)
-	if !ok || len(left.Reasons) != 2 {
-		t.Fatalf("Fetch = %v, want two snapshots that are left out", err)
+	if !ok || len(left.Reasons) != 3 || !strings.Contains(err.Error(), "refs/strand/snapshots/日本語: a snapshot has no such name") {
+		t.Fatalf("Fetch = %v, want three snapshots that are left out", err)
 	}
 	if got, want := left.RemoveCommand(), "git strand snapshot remove refs/strand/snapshots/a refs/strand/snapshots/b/1 refs/strand/snapshots/b/2"; got != want {
 		t.Errorf("the command is %q, want %q", got, want)
 	}
-	if !strings.Contains(messages, "Left out refs/strand/snapshots/日本語") || strings.Count(messages, "Fetched ") != 2 {
+	if strings.Count(messages, "Fetched ") != 2 {
 		t.Errorf("Fetch says %q", messages)
 	}
 	bob.Git("rev-parse", "--verify", "refs/strand/snapshots/c/1", "--")
 }
 
+// A commit of a submodule that nobody else has is missing where the submodule
+// is checked out, and keeps nobody from the snapshots: also not from that one.
+func TestFetchLeavesTheSubmodulesAlone(t *testing.T) {
+	remote, alice, bob := twoClones(t)
+	lib := gittest.InitRepo(t)
+	lib.Commit("lib")
+	alice.AddSubmodule(lib, "lib")
+	alice.Git("push", "--quiet", "origin", "main")
+	bob.Git("pull", "--quiet", "origin", "main")
+	bob.Git("submodule", "--quiet", "update", "--init")
+	bob.Git("config", "fetch.recurseSubmodules", "true")
+	gittest.Git(t, alice.Dir+"/lib", "commit", "--quiet", "--allow-empty", "-m", "not pushed")
+	alice.Git("update-ref", aliceRef, alice.Commit("moves lib"))
+	// git itself lets it through from a working tree without the submodule.
+	alice.Git("push", "--quiet", "--recurse-submodules=no", "origin", aliceRef)
+	remote.Git("update-ref", bobRef, "main")
+
+	messages, err := fetch(t, bob, all)
+	if err != nil || strings.Count(messages, "Fetched ") != 2 {
+		t.Errorf("Fetch: %v, with messages %q, want both snapshots", err, messages)
+	}
+}
+
+// Sessions of one repository start with the same fetch, at the same moment.
+func TestFetchAtOnceGetsAll(t *testing.T) {
+	bob, errs := fetchAtOnce(t, "")
+	if err := errors.Join(errs...); err != nil {
+		t.Error(err)
+	}
+	if got := strings.Count(bob.Git("for-each-ref", "refs/strand"), "refs/"); got != manySnapshots {
+		t.Errorf("%d snapshots are here, want %d", got, manySnapshots)
+	}
+}
+
+// Every session names the one that git does not make, and none that another
+// session has made.
+func TestFetchAtOnceNamesOnlyWhatIsNotHere(t *testing.T) {
+	const stuck = "refs/strand/snapshots/alice/7"
+	bob, errs := fetchAtOnce(t, stuck)
+	for _, err := range errs {
+		if left, ok := errors.AsType[*snapshot.NotFetchedError](err); !ok || len(left.Reasons) != 1 || !strings.HasPrefix(left.Reasons[0], stuck+": git does not make it: ") {
+			t.Errorf("Fetch = %v, want only %s", err, stuck)
+		}
+	}
+	if got := strings.Count(bob.Git("for-each-ref", "refs/strand"), "refs/"); got != manySnapshots-1 {
+		t.Errorf("%d snapshots are here, want %d", got, manySnapshots-1)
+	}
+}
+
+const manySnapshots = 30
+
+// fetchAtOnce has eight sessions of one repository fetch the same snapshots.
+// The ref stuck, if there is one, has a lock that nobody releases.
+func fetchAtOnce(t *testing.T, stuck string) (bob gittest.Repo, errs []error) {
+	t.Helper()
+	remote, _, bob := twoClones(t)
+	const sessions = 8
+	for i := range manySnapshots {
+		remote.Git("update-ref", fmt.Sprintf("refs/strand/snapshots/alice/%d", i), "main")
+	}
+	if stuck != "" {
+		bob.WriteFile(filepath.Join(".git", filepath.FromSlash(stuck)+".lock"), "")
+	}
+	var wg sync.WaitGroup
+	errs = make([]error, sessions)
+	for i := range sessions {
+		wg.Go(func() {
+			errs[i] = snapshot.Fetch(t.Context(), gitIn(bob.Dir), "origin", []string{all}, &bytes.Buffer{})
+		})
+	}
+	wg.Wait()
+	return bob, errs
+}
+
+// git does not list the symbolic ref, and makes no ref in its place. It stands
+// for whatever keeps git from making one, as two names that are one file.
+func TestFetchGetsAllButWhatGitDoesNotMake(t *testing.T) {
+	remote, _, bob := twoClones(t)
+	remote.Git("update-ref", aliceRef, "main")
+	remote.Git("update-ref", bobRef, "main")
+	bob.Git("symbolic-ref", aliceRef, "refs/strand/snapshots/gone/1")
+	for _, want := range []string{"Fetched " + bobRef + " (" + remote.Git("rev-parse", "main") + ")\n", ""} {
+		messages, err := fetch(t, bob, all)
+		left, ok := errors.AsType[*snapshot.NotFetchedError](err)
+		if !ok || len(left.Reasons) != 1 || !strings.HasPrefix(left.Reasons[0], aliceRef+": git does not make it: cannot lock ref") {
+			t.Errorf("Fetch = %v, want the ref that git does not make", err)
+		}
+		if messages != want {
+			t.Errorf("Fetch says %q, want %q", messages, want)
+		}
+	}
+}
+
+// Another session holds the lock of a ref for longer than git waits for it.
+func TestFetchWaitsForALock(t *testing.T) {
+	remote, _, bob := twoClones(t)
+	remote.Git("update-ref", aliceRef, "main")
+	lock := filepath.Join(bob.Dir, ".git", filepath.FromSlash(aliceRef)+".lock")
+	bob.WriteFile(filepath.Join(".git", filepath.FromSlash(aliceRef)+".lock"), "")
+	released := time.AfterFunc(400*time.Millisecond, func() { _ = os.Remove(lock) })
+	defer released.Stop()
+	if messages, err := fetch(t, bob, all); err != nil || strings.Count(messages, "Fetched ") != 1 {
+		t.Errorf("Fetch: %v, with messages %q", err, messages)
+	}
+}
+
+// One ref is never made, and another session takes longer with a second one
+// than the first round of tries lasts. As the others are made in that round,
+// the second one gets another.
+func TestFetchWaitsForALockNextToOneThatStays(t *testing.T) {
+	remote, _, bob := twoClones(t)
+	const slow, stuck = "refs/strand/snapshots/alice/6", "refs/strand/snapshots/alice/7"
+	for _, ref := range []string{aliceRef, slow, stuck} {
+		remote.Git("update-ref", ref, "main")
+	}
+	lockOf := func(ref string) string { return filepath.Join(".git", filepath.FromSlash(ref)+".lock") }
+	bob.WriteFile(lockOf(slow), "")
+	bob.WriteFile(lockOf(stuck), "")
+	released := time.AfterFunc(2500*time.Millisecond, func() { _ = os.Remove(filepath.Join(bob.Dir, lockOf(slow))) })
+	defer released.Stop()
+	messages, err := fetch(t, bob, all)
+	if left, ok := errors.AsType[*snapshot.NotFetchedError](err); !ok || len(left.Reasons) != 1 || !strings.HasPrefix(left.Reasons[0], stuck+": ") {
+		t.Errorf("Fetch = %v, want only %s", err, stuck)
+	}
+	if strings.Count(messages, "Fetched ") != 2 {
+		t.Errorf("Fetch says %q, want two snapshots", messages)
+	}
+}
 func TestFetchTakesRefsAndPlaces(t *testing.T) {
 	remote, _, bob := twoClones(t)
 	remote.Git("update-ref", aliceRef, "main")

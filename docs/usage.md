@@ -390,7 +390,7 @@ With the records and the snapshots of everybody, every clone prints the same rec
 
 ```sh
 git strand record fetch origin || exit                           # the records of everybody
-git strand snapshot fetch origin 'refs/strand/snapshots/*'       # the snapshots of everybody: with status 1, all but those that it names
+git strand snapshot fetch origin 'refs/strand/snapshots/*' || [ $? -eq 5 ] || exit   # the snapshots of everybody: with status 5, all but those that it names
 git for-each-ref refs/strand/snapshots/alice                     # those of one person
 git strand record list | jq -c -s 'sort_by(.record.metrics.loss) | .[] | [.record.metrics.loss, .refs]'
 # [0.11,["refs/strand/snapshots/bob/exp-a/2"]]
@@ -402,7 +402,7 @@ Two people who start from the same commit, without changes, have one commit unde
 
 What to know about the refs:
 
-- A ref that was pushed is not used again: take another one, as with the next number. `create` says how to use a ref again, with `git strand snapshot remove`, and that is for a snapshot that nobody else has. Whoever has fetched it keeps the commit that it was: `git strand snapshot fetch` leaves it alone, names it, and exits with status 1 once it has all others. To follow a snapshot that somebody has made again all the same, remove it here with `git strand snapshot remove` and fetch.
+- A ref that was pushed is not used again: take another one, as with the next number. `create` says how to use a ref again, with `git strand snapshot remove`, and that is for a snapshot that nobody else has. Whoever has fetched it keeps the commit that it was: `git strand snapshot fetch` leaves it alone, names it, and exits with status 5 once it has all others. To follow a snapshot that somebody has made again all the same, remove it here with `git strand snapshot remove` and fetch.
 - git has either a ref or refs below it under one name. With `refs/strand/snapshots/alice/exp-a/1`, there is no snapshot `refs/strand/snapshots/alice`, and a remote refuses whichever of the two is pushed second, with `refname conflict`: if that one is pushed first, every snapshot that Alice pushes, until it is deleted on the remote. Each clone that has fetched it keeps it, and `git strand snapshot fetch` leaves out what Alice has below it and says which ref to remove. So nobody makes a snapshot at the place that somebody else's are below.
 - A snapshot that is deleted on the remote stays in every clone that has fetched it, and goes there with `git strand snapshot remove`. This prints the snapshots here that the remote does not have as they are here, those that are not pushed yet among them, so look before you remove one:
 

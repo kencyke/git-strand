@@ -2,12 +2,14 @@ package snapshot
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"iter"
 	"maps"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/kencyke/git-strand/internal/git"
 	"github.com/kencyke/git-strand/internal/proc"
@@ -82,8 +84,9 @@ func CheckPattern(pattern string) error {
 	return nil
 }
 
-// NotFetchedError reports the snapshots of a remote that Fetch has left out,
-// as something else is in their place here. The others are fetched.
+// NotFetchedError reports the snapshots of a remote that Fetch has left out:
+// something else is in their place here, a snapshot has no such name, or git
+// does not make the ref. The others are fetched.
 type NotFetchedError struct {
 	Remote string
 	// Reasons has a line for each snapshot.
@@ -93,7 +96,7 @@ type NotFetchedError struct {
 }
 
 func (e *NotFetchedError) Error() string {
-	return fmt.Sprintf("these snapshots of %s are not fetched, as a snapshot here is not moved:\n  %s", git.Printable(e.Remote), strings.Join(e.Reasons, "\n  "))
+	return fmt.Sprintf("these snapshots of %s are not fetched:\n  %s", git.Printable(e.Remote), strings.Join(e.Reasons, "\n  "))
 }
 
 // Fetch gets the snapshots of remote that patterns name, as CheckPattern takes
@@ -104,7 +107,7 @@ func (e *NotFetchedError) Error() string {
 // snapshot that the remote does not have, as one that is not pushed yet, stays,
 // and so does one that is another commit there. Fetch returns a
 // NotFetchedError for the latter, and for a snapshot whose ref cannot be made
-// next to those here, once it has all others.
+// here, once it has all others.
 func Fetch(ctx context.Context, g git.Git, remote string, patterns []string, messages io.Writer) error {
 	for _, pattern := range patterns {
 		if err := CheckPattern(pattern); err != nil {
@@ -127,10 +130,93 @@ func Fetch(ctx context.Context, g git.Git, remote string, patterns []string, mes
 			return fmt.Errorf("%s has no snapshot %s", git.Printable(remote), pattern)
 		}
 	}
-	here, err := refsHere(ctx, g)
-	if err != nil {
-		return err
+	var fetched, before []string
+	for unmoved := 0; ; unmoved++ {
+		here, err := refsHere(ctx, g)
+		if err != nil {
+			return err
+		}
+		missing, left := missingOf(remote, there, here)
+		if !slices.Equal(missing, before) {
+			unmoved = 0
+		}
+		before = missing
+		if slices.ContainsFunc(missing, func(ref string) bool { _, has := slices.BinarySearch(fetched, ref); return !has }) {
+			if err := g.FetchObjects(ctx, remote, missing...); err != nil {
+				return err
+			}
+			fetched = missing
+		}
+		err = makeRefs(ctx, g, missing, there)
+		if ctx.Err() != nil {
+			return err
+		}
+		if err == nil {
+			if err := reportFetched(messages, missing, there); err != nil {
+				return err
+			}
+			if len(left.Reasons) > 0 {
+				return left
+			}
+			return nil
+		}
+		// Several sessions start with the same fetch: one of the refs is here by
+		// now, or another session is about to make it.
+		if unmoved < maxUnmoved {
+			select {
+			case <-time.After(waitForOthers):
+			case <-ctx.Done():
+			}
+			continue
+		}
+		// One that git does not make keeps nobody from the others.
+		var made []string
+		for _, ref := range missing {
+			if err := makeRefs(ctx, g, []string{ref}, there); ctx.Err() != nil {
+				return err
+			} else if err != nil {
+				left.Reasons = append(left.Reasons, ref+": "+whyRefused(err))
+				continue
+			}
+			made = append(made, ref)
+		}
+		if err := reportFetched(messages, made, there); err != nil {
+			return err
+		}
+		// Those that were refused can be the ones that another session is at.
+		// They are left out only once nothing changes any more.
+		if here, err = refsHere(ctx, g); err != nil {
+			return err
+		}
+		if still, _ := missingOf(remote, there, here); slices.Equal(still, missing) {
+			return left
+		}
 	}
+}
+
+// reportFetched names in messages the refs that Fetch has made.
+func reportFetched(messages io.Writer, refs []string, there map[string]string) error {
+	for _, ref := range refs {
+		if _, err := fmt.Fprintf(messages, "Fetched %s (%s)\n", ref, there[ref]); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+const (
+	// maxUnmoved bounds how often Fetch tries again to make refs that git has
+	// refused while nothing here has changed: another session holds the lock
+	// of one while it makes its own, and git waits for it for 100 ms.
+	maxUnmoved = 5
+	// waitForOthers is how long Fetch waits before that.
+	waitForOthers = 200 * time.Millisecond
+)
+
+// missingOf returns the refs of there, the snapshots of remote, that can be
+// made next to here, the refs of the repository. Those that cannot are in the
+// error, which has no reasons if there are none.
+func missingOf(remote string, there, here map[string]string) (missing []string, left *NotFetchedError) {
 	// The refs that are here, by each place that they are below.
 	below := make(map[string][]string)
 	for _, ref := range slices.Sorted(maps.Keys(here)) {
@@ -139,7 +225,7 @@ func Fetch(ctx context.Context, g git.Git, remote string, patterns []string, mes
 		}
 	}
 
-	left := &NotFetchedError{Remote: remote}
+	left = &NotFetchedError{Remote: remote}
 	keepOut := func(ref, reason string, inPlace ...string) {
 		left.Reasons = append(left.Reasons, ref+": "+reason)
 		for _, other := range inPlace {
@@ -148,13 +234,10 @@ func Fetch(ctx context.Context, g git.Git, remote string, patterns []string, mes
 			}
 		}
 	}
-	var missing []string
 	for _, ref := range slices.Sorted(maps.Keys(there)) {
 		if CheckRef(ref) != nil {
 			// git takes more in the name of a ref than a snapshot has.
-			if _, err := fmt.Fprintf(messages, "Left out %s, which is not the ref of a snapshot.\n", git.Printable(ref)); err != nil {
-				return err
-			}
+			keepOut(git.Printable(ref), "a snapshot has no such name")
 			continue
 		}
 		if at := here[ref]; at != "" {
@@ -179,39 +262,31 @@ func Fetch(ctx context.Context, g git.Git, remote string, patterns []string, mes
 			missing = append(missing, ref)
 		}
 	}
-	if err := take(ctx, g, remote, missing, there, messages); err != nil {
-		return err
-	}
-	if len(left.Reasons) > 0 {
-		return left
-	}
-	return nil
+	return missing, left
 }
 
-// take fetches the snapshots at refs, which are not here, and makes the refs
-// with the objects that there has for them.
-func take(ctx context.Context, g git.Git, remote string, refs []string, there map[string]string, messages io.Writer) error {
+// makeRefs makes refs, which are not here, with the objects that there has for
+// them: all, or none if git refuses one, as it does if that is here by now. A
+// fetch would move it.
+func makeRefs(ctx context.Context, g git.Git, refs []string, there map[string]string) error {
 	if len(refs) == 0 {
 		return nil
 	}
-	if err := g.FetchObjects(ctx, remote, refs...); err != nil {
-		return err
-	}
-	// git makes the refs here, and not in the fetch: a fetch moves a ref that
-	// has come to be here in between, and "create" fails.
 	var creates strings.Builder
 	for _, ref := range refs {
 		fmt.Fprintf(&creates, "create %s %s\n", ref, there[ref])
 	}
-	if _, err := g.WithStdin(strings.NewReader(creates.String())).Output(ctx, "update-ref", "--no-deref", "--stdin"); err != nil {
-		return err
+	_, err := g.WithStdin(strings.NewReader(creates.String())).Output(ctx, "update-ref", "--no-deref", "--stdin")
+	return err
+}
+
+// whyRefused returns what git says of a ref that it has not made, on one line.
+func whyRefused(err error) string {
+	if failed, ok := errors.AsType[*proc.Error](err); ok {
+		first, _, _ := strings.Cut(strings.TrimSpace(failed.Stderr), "\n")
+		return "git does not make it: " + strings.TrimPrefix(first, "fatal: ")
 	}
-	for _, ref := range refs {
-		if _, err := fmt.Fprintf(messages, "Fetched %s (%s)\n", ref, there[ref]); err != nil {
-			return err
-		}
-	}
-	return nil
+	return err.Error()
 }
 
 // refsHere returns the refs of the repository with the object that each is.
