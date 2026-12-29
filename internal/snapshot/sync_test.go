@@ -84,6 +84,24 @@ func TestPushMakesARefAndMovesNone(t *testing.T) {
 	}
 }
 
+func TestPushElsewhereSaysWhatIsThere(t *testing.T) {
+	remote, alice, bob := twoClones(t)
+	fork := gittest.InitRepo(t)
+	fork.Git("config", "core.bare", "true")
+	fork.Git("fetch", "--quiet", remote.Dir, "main:refs/heads/main")
+	first := commitAt(alice, aliceRef, "1")
+	for _, repo := range []gittest.Repo{alice, bob} {
+		repo.Git("config", "remote.origin.pushurl", "file://"+fork.Dir)
+	}
+	if err := push(t, alice, aliceRef); err != nil {
+		t.Fatal(err)
+	}
+	commitAt(bob, aliceRef, "2")
+	if err := push(t, bob, aliceRef); err == nil || !strings.Contains(err.Error(), aliceRef+" is "+first+" there") {
+		t.Errorf("Push = %v, want the snapshot that is another commit there", err)
+	}
+}
+
 func TestPushRefusesWhatIsNoSnapshot(t *testing.T) {
 	remote, alice, _ := twoClones(t)
 	before := remote.Git("for-each-ref")

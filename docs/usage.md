@@ -377,6 +377,8 @@ From here it is an iteration like the others: push it, run the experiment on `$c
 
 ## Several people in one repository
 
+Everybody here pushes to the remote that they fetch from. Where `remote.<name>.pushurl` names another repository, as a fork, what is pushed goes there and a fetch does not bring it. To share through a fork, give it a name of its own with `git remote add`, and use that name with every command.
+
 In the sections above, one person runs the sessions, and `refs/strand/snapshots/exp-a/1` is one snapshot. Several people who push to one remote would make that ref for different commits. The remote takes the first one, and `git strand snapshot push` fails for the others. So each of them makes snapshots below a part of their own, and all of them below `refs/strand/snapshots`:
 
 ```sh

@@ -13,6 +13,7 @@ import (
 	"io/fs"
 	"os"
 	"os/exec"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -186,11 +187,17 @@ func traceLine(c Command) string {
 	return b.String()
 }
 
+// userOfURL is who a URL for HTTP is for, which can be a password or a token.
+// The one of ssh is the name of an account.
+var userOfURL = regexp.MustCompile(`(https?://)[^/@\s]*@`)
+
+// commandLine returns the command for a message. It leaves out who a URL is
+// for, as git does in its own messages.
 func commandLine(name string, args []string) string {
 	words := make([]string, 0, 1+len(args))
 	words = append(words, Quote(name))
 	for _, arg := range args {
-		words = append(words, Quote(arg))
+		words = append(words, Quote(userOfURL.ReplaceAllString(arg, "$1")))
 	}
 	return strings.Join(words, " ")
 }

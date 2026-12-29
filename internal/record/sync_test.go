@@ -334,6 +334,82 @@ func TestPushWarnsUntilTheSnapshotIsPushed(t *testing.T) {
 	}
 }
 
+// What the push meets is where it goes, and not where a fetch comes from: the
+// records of a fork that several people push to are not those of the origin.
+func TestPushGoesByWhereItPushes(t *testing.T) {
+	remote, clones, commits := shared(t, 2)
+	fork := gittest.InitRepo(t)
+	fork.Git("config", "core.bare", "true")
+	fork.Git("fetch", "--quiet", remote.Dir, "main:refs/heads/main")
+	const ref = "refs/strand/snapshots/exp/1"
+	for i, repo := range clones {
+		repo.Git("config", "remote.origin.pushurl", "file://"+fork.Dir)
+		commit := commits[0]
+		if i == 0 {
+			commit = repo.Commit("tried")
+			repo.Git("update-ref", ref, commit)
+			repo.Git("push", "--quiet", "origin", ref)
+		}
+		add(t, repo, commit, rec(fmt.Sprintf(`"n":%d`, i)))
+		for range 2 {
+			if got := push(t, repo); got != "" {
+				t.Errorf("Push of %d says %q", i, got)
+			}
+		}
+	}
+	if got, want := len(strings.Fields(fork.Git("notes", "--ref=strand/records", "list"))), 2*2; got != want {
+		t.Errorf("the fork has %d words of notes, want %d", got, want)
+	}
+	if got := remote.Git("for-each-ref", record.Ref); got != "" {
+		t.Errorf("the origin has %q", got)
+	}
+}
+
+// git pushes to each of the URLs, and the fork has what the origin has, or
+// less.
+func TestPushToTheOriginAndAFork(t *testing.T) {
+	remote, clones, commits := shared(t, 2)
+	fork := gittest.InitRepo(t)
+	fork.Git("config", "core.bare", "true")
+	alice, bob := clones[0], clones[1]
+	add(t, alice, commits[0], rec(`"n":1`))
+	push(t, alice)
+	bob.Git("config", "remote.origin.pushurl", "file://"+fork.Dir)
+	bob.Git("config", "--add", "remote.origin.pushurl", "file://"+remote.Dir)
+	add(t, bob, commits[0], rec(`"n":2`))
+	push(t, bob)
+	for _, repo := range []gittest.Repo{remote, fork} {
+		if got, want := repo.Git("rev-parse", record.Ref), bob.Git("rev-parse", record.Ref); got != want {
+			t.Errorf("%s has the records %s, want %s", repo.Dir, got, want)
+		}
+	}
+}
+
+// The filter of a partial clone is that of the origin.
+func TestPushOfAPartialCloneElsewhere(t *testing.T) {
+	remote, clones, commits := shared(t, 1)
+	fork := gittest.InitRepo(t)
+	fork.Git("config", "core.bare", "true")
+	fork.Git("fetch", "--quiet", remote.Dir, "main:refs/heads/main")
+	alice := clones[0]
+	alice.Git("config", "remote.origin.pushurl", "file://"+fork.Dir)
+	remote.Git("config", "uploadpack.allowFilter", "true")
+	partial := gittest.InitRepo(t)
+	partial.Git("clone", "--quiet", "--filter=blob:none", "file://"+remote.Dir, "clone")
+	partial.Dir = filepath.Join(partial.Dir, "clone")
+	partial.Git("config", "remote.origin.pushurl", "file://"+fork.Dir)
+	for round := range 3 {
+		for i, repo := range []gittest.Repo{alice, partial} {
+			add(t, repo, commits[0], rec(fmt.Sprintf(`"round":%d,"by":%d`, round, i)))
+			push(t, repo)
+		}
+	}
+	partial.Git("gc", "--quiet", "--prune=now")
+	if got, want := len(recordsOf(t, partial)), 6; got != want {
+		t.Errorf("%d records are here, want %d", got, want)
+	}
+}
+
 // Nothing here tells a snapshot that the user has yet to push from one of
 // somebody else that is deleted on the remote. A command to paste would bring
 // back the one, or remove the only ref of the other.

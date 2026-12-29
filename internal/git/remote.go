@@ -57,6 +57,28 @@ func (g Git) FetchObjects(ctx context.Context, remote string, whole bool, refs .
 	return err
 }
 
+// WherePushed returns the place to read from to see what a push to remote
+// meets. That is remote itself, or the URL that it has for pushes, if there is
+// one and a push does not go to where a fetch comes from as well. With such a
+// URL, remote can be two repositories, as somebody has it who pushes to a fork.
+func (g Git) WherePushed(ctx context.Context, remote string) (string, error) {
+	url, err := g.Output(ctx, "remote", "get-url", "--", remote)
+	if ExitedWith(err, 2) || ExitedWith(err, 128) {
+		return remote, nil // a URL or a path, and not the name of a remote
+	} else if err != nil {
+		return "", err
+	}
+	pushed, err := g.Output(ctx, "remote", "get-url", "--push", "--all", "--", remote)
+	if err != nil {
+		return "", err
+	}
+	urls := strings.Split(pushed, "\n")
+	if slices.Contains(urls, url) {
+		return remote, nil
+	}
+	return urls[0], nil
+}
+
 // PushRejection returns what the remote says of the ref that a "git push
 // --porcelain", which failed with err, has not updated: that it has another
 // commit there than this repository knows of, or that it takes no such push. It

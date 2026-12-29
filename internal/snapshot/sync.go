@@ -51,7 +51,11 @@ func Push(ctx context.Context, g git.Git, remote string, refs []string) error {
 		return failed
 	}
 	// git says "stale info" of a ref that the remote has already.
-	there, err := g.RemoteRefs(ctx, remote, slices.Sorted(maps.Keys(here))...)
+	from, err := g.WherePushed(ctx, remote)
+	if err != nil {
+		return failed
+	}
+	there, err := g.RemoteRefs(ctx, from, slices.Sorted(maps.Keys(here))...)
 	if err != nil {
 		return failed
 	}

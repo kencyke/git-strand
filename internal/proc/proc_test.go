@@ -189,6 +189,23 @@ var quoted = []struct{ word, want string }{
 	{"'$(echo run)`echo run`\\\x1b", "$'\\047$(echo run)`echo run`\\\\\\033'"},
 }
 
+// git leaves out who a URL is for as well. A message of the CI or of an agent
+// goes to more people than the configuration that has the URL.
+func TestErrorAndTraceLeaveOutWhoAURLIsFor(t *testing.T) {
+	var trace strings.Builder
+	args := []string{"-c", "exit 3", "https://me:secret@example.com/a/b.git", "http://token@example.com/", "ssh://git@example.com/a@b", "https://example.com/a@b"}
+	_, err := Runner{Trace: &trace}.Output(t.Context(), Command{Name: "sh", Args: args})
+	if err == nil {
+		t.Fatal("no error")
+	}
+	const want = "https://example.com/a/b.git http://example.com/ ssh://git@example.com/a@b https://example.com/a@b"
+	for _, got := range []string{err.Error(), trace.String()} {
+		if !strings.Contains(got, want) {
+			t.Errorf("got %q, want %q in it", got, want)
+		}
+	}
+}
+
 func TestQuote(t *testing.T) {
 	for _, tt := range quoted {
 		if got := Quote(tt.word); got != tt.want {

@@ -393,6 +393,8 @@ git strand record push origin
 .fi
 .RE
 .PP
+If the configuration has another repository in remote.<name>.pushurl, as a fork, the command gets the records from there and publishes them there. "git strand record fetch" and "git strand snapshot fetch" get what remote.<name>.url has, as "git fetch" does, and that has none of these records then. So people who share through a fork give it a name of its own with "git remote add", and use that name with every command.
+.PP
 If somebody else pushes at the same moment, the command starts again by itself. If it fails, it has published nothing, and the records are in this repository as before: run it again.
 .PP
 The commits are not pushed with the records, and nobody can list the records of a commit that they do not have. So push a snapshot first, with "git strand snapshot push". The command warns of the commits with records that no ref of the remote reaches, as far as this repository knows, and does not fail for it. Of a snapshot that is here and not on the remote, it does so each time, whichever session has added or pushed the records, until the snapshot is pushed, or removed here. It names up to ten commits, those with new records first. A snapshot of somebody else that is deleted on the remote, or made again there, is one of these: nothing here tells it from one of yours, so look whose it is before you push or remove it.

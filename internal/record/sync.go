@@ -43,22 +43,27 @@ const (
 // them out. One of them can be a record that the user has just added: Add has
 // nothing to write for a record that is still here.
 func Fetch(ctx context.Context, g git.Git, remote string, messages io.Writer) error {
-	_, err := fetch(ctx, g, remote, messages)
+	_, err := fetch(ctx, g, remote, remote, messages)
 	return err
 }
 
 // Push publishes the records of this repository to remote. It gets those of
 // the remote first, as Fetch does, and starts again if somebody else has
-// pushed in between.
+// pushed in between. If the remote has a URL for pushes, it gets those that are
+// there: git takes the push only if it comes after them.
 //
 // It warns messages of commits with records that no ref of the remote reaches,
 // as warnOfUnpublished has them, also if there is nothing to push: another
 // session of the repository can have pushed these records, and was the one to be
 // warned then.
 func Push(ctx context.Context, g git.Git, remote string, messages io.Writer) error {
+	from, err := g.WherePushed(ctx, remote)
+	if err != nil {
+		return err
+	}
 	unmoved, before := 0, ""
 	for try := range maxPushes {
-		refs, err := fetch(ctx, g, remote, messages)
+		refs, err := fetch(ctx, g, remote, from, messages)
 		if err != nil {
 			return err
 		}
@@ -100,11 +105,12 @@ func Push(ctx context.Context, g git.Git, remote string, messages io.Writer) err
 }
 
 // fetch is Fetch, and returns the refs that remote has: Ref here has all that
-// it has there.
-func fetch(ctx context.Context, g git.Git, remote string, messages io.Writer) (map[string]string, error) {
+// it has there. It reads them from the place from, which is remote or one that
+// WherePushed returns for it.
+func fetch(ctx context.Context, g git.Git, remote, from string, messages io.Writer) (map[string]string, error) {
 	for range maxTries {
 		// All refs, as Push asks which commits the remote has.
-		refs, err := g.RemoteRefs(ctx, remote)
+		refs, err := g.RemoteRefs(ctx, from)
 		if err != nil {
 			return nil, err
 		}
@@ -117,7 +123,7 @@ func fetch(ctx context.Context, g git.Git, remote string, messages io.Writer) (m
 			return refs, err
 		}
 		// All notes at once: they are read, here and by List.
-		if err := g.FetchObjects(ctx, remote, true, Ref); err != nil {
+		if err := g.FetchObjects(ctx, from, true, Ref); err != nil {
 			return nil, err
 		}
 		// Somebody can have replaced the records of the remote in between, by
