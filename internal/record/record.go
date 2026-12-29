@@ -23,6 +23,8 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/santhosh-tekuri/jsonschema/v6"
+
 	"github.com/kencyke/git-strand/internal/git"
 	"github.com/kencyke/git-strand/internal/snapshot"
 )
@@ -841,6 +843,11 @@ func List(ctx context.Context, g git.Git, out, messages io.Writer) error {
 		return err
 	}
 	invalid, gone := 0, 0
+	// How many checks with a schema were given up. After maxGivenUp, each
+	// further record of that schema would take as long, next to the checks
+	// that still run. One is not enough to tell: a record can be the one
+	// that takes long, with a schema that is quick for all others.
+	givenUp := map[*jsonschema.Schema]int{}
 	for _, l := range lines {
 		if l.err == nil {
 			at := schemas[source{commit: l.commit, path: l.schemaPath}]
@@ -848,10 +855,17 @@ func List(ctx context.Context, g git.Git, out, messages io.Writer) error {
 				gone++
 				continue
 			}
-			l.err = at.match(ctx, l.schemaPath, l.record)
-			// Not a word on the record: the user has stopped the command.
-			if ctx.Err() != nil {
-				return l.err
+			if at.compiled != nil && givenUp[at.compiled] >= maxGivenUp {
+				l.err = notChecked(l.schemaPath)
+			} else {
+				l.err = at.match(ctx, l.schemaPath, l.record)
+				// Not a word on the record: the user has stopped the command.
+				if ctx.Err() != nil {
+					return l.err
+				}
+				if errors.Is(l.err, errTooLong) {
+					givenUp[at.compiled]++
+				}
 			}
 		}
 		if l.err != nil {

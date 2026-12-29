@@ -37,6 +37,19 @@ const (
 	keyDraft = "$schema"
 )
 
+// checkLimit is how long the check of one record can take, and the reading of
+// one schema. A session of an agent has nobody who interrupts it: without the
+// limit, one schema that somebody has pushed keeps every session from the
+// records, for good.
+var checkLimit = 10 * time.Second
+
+// maxGivenUp is after how many checks that were given up List checks no
+// further record with the same schema.
+const maxGivenUp = 2
+
+// errTooLong is why work has not ended: within has given it up.
+var errTooLong = errors.New("not ended in time")
+
 // drafts are the values of "$schema" in a schema, by what is left of them
 // without "http://" or "https://" and without an empty fragment. The name
 // that stands for the newest draft is not among them: what it means changes.
@@ -97,10 +110,20 @@ func (e *MismatchError) Error() string {
 type SchemaError struct {
 	Path string
 	Why  string
+	// cause is errTooLong where a check with the schema was given up.
+	cause error
 }
 
 func (e *SchemaError) Error() string {
 	return fmt.Sprintf("schema '%s': %s", git.Printable(e.Path), e.Why)
+}
+
+func (e *SchemaError) Unwrap() error { return e.cause }
+
+// notChecked is why a record is not checked: the checks of maxGivenUp others
+// with the same schema were given up, and still run.
+func notChecked(path string) error {
+	return &SchemaError{Path: path, Why: fmt.Sprintf("the checks of %d records with it have not ended, and this one is not checked", maxGivenUp), cause: errTooLong}
 }
 
 // errNoCommit is why a source has no schema where git does not have its
@@ -139,14 +162,20 @@ func (s schema) match(ctx context.Context, path, record string) error {
 		}
 		return struct{}{}, err
 	})
+	if errors.Is(err, errTooLong) {
+		return &SchemaError{Path: path, Why: fmt.Sprintf("the check of a record with it has not ended after %s", checkLimit), cause: errTooLong}
+	}
 	return err
 }
 
 // within returns what work returns, or the reason why ctx is done if that
-// comes first. The library takes no context, and a schema can be written so
-// that the check of a record does not end while anyone waits: a few lines
-// that each refer to the next one twice double the work with every line.
-// Without this, the user's interrupt would end nothing.
+// comes first, or errTooLong if checkLimit does. The library takes no context,
+// and a schema can be written so that the check of a record does not end while
+// anyone waits: a few lines that each refer to the next one twice double the
+// work with every line. Without this, the user's interrupt would end nothing.
+//
+// Work that is given up goes on until the program ends, and takes a processor
+// until then: nothing stops it.
 //
 // If work panics, that is the error. Nothing could recover it from here
 // otherwise, and List would end at one record without a word on the others.
@@ -165,12 +194,15 @@ func within[T any](ctx context.Context, work func() (T, error)) (T, error) {
 		value, err := work()
 		done <- outcome{value: value, err: err}
 	}()
+	// The cause tells the limit from the end of ctx.
+	limited, cancel := context.WithTimeoutCause(ctx, checkLimit, errTooLong)
+	defer cancel()
 	select {
 	case o := <-done:
 		return o.value, o.err
-	case <-ctx.Done():
+	case <-limited.Done():
 		var none T
-		return none, context.Cause(ctx)
+		return none, context.Cause(limited)
 	}
 }
 
@@ -301,6 +333,9 @@ func schemasOf(ctx context.Context, g git.Git, sources []source) (map[source]sch
 			c, err := within(ctx, func() (*jsonschema.Schema, error) { return compile(texts[id], as.yaml) })
 			if ctx.Err() != nil {
 				return nil, err
+			}
+			if errors.Is(err, errTooLong) {
+				err = fmt.Errorf("to read it has not ended after %s", checkLimit)
 			}
 			compiled[as] = schema{compiled: c, err: err}
 		}

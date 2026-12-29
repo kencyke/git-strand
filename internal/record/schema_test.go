@@ -725,15 +725,83 @@ func TestListReadsTheSchemasOfManyCommits(t *testing.T) {
 	}
 }
 
-func TestAddAndListEndWhenTheUserInterruptsACheckThatDoesNot(t *testing.T) {
-	// Each part refers to the next one twice: 2^60 checks of the record.
+// endless returns a schema whose check of a record does not end while anyone
+// waits. Each part refers to the next one twice: 2^60 checks of the record.
+func endless() string {
 	var defs strings.Builder
 	for i := range 60 {
 		fmt.Fprintf(&defs, `"a%d":{"allOf":[{"$ref":"#/$defs/a%d"},{"$ref":"#/$defs/a%d"}]},`, i, i+1, i+1)
 	}
+	return `{"$schema":"` + draft2020 + `","$ref":"#/$defs/a0","$defs":{` + defs.String() + `"a60":{"type":"object"}}}`
+}
+
+// Nobody interrupts a session of an agent. One schema that somebody has pushed
+// keeps no other record from the list, and costs its time once.
+func TestAddAndListGiveUpACheckThatDoesNotEnd(t *testing.T) {
+	record.SetCheckLimit(t, 500*time.Millisecond)
+	repo, commit := committed(t, map[string]string{"s.json": endless(), "any.json": anySchema})
+	const gaveUp = "schema 's.json': the check of a record with it has not ended after 500ms"
+	added, err := record.Add(t.Context(), gitIn(repo.Dir), commit, "s.json", rec(""))
+	if added || err == nil || !strings.HasSuffix(err.Error(), gaveUp) {
+		t.Errorf("Add = %t, %v; want %q", added, err, gaveUp)
+	}
+	if got := recordsOf(t, repo); len(got) != 0 {
+		t.Errorf("Add has written %q", got)
+	}
+
+	addWith(t, repo, commit, "any.json", rec(`"n":1`))
+	repo.Git("notes", "--ref=strand/records", "append", "-m", stored("s.json", rec(`"n":2`)), commit)
+	repo.Git("notes", "--ref=strand/records", "append", "-m", stored("s.json", rec(`"n":3`)), commit)
+	repo.Git("notes", "--ref=strand/records", "append", "-m", stored("s.json", rec(`"n":4`)), commit)
+	out, messages, err := list(t, repo)
+	if invalid, ok := errors.AsType[*record.InvalidError](err); !ok || invalid.Lines != 3 {
+		t.Errorf("List: %v, want three lines that are no records", err)
+	}
+	if want := printed(repo, commit, stored("any.json", rec(`"n":1`))); out != want {
+		t.Errorf("List printed %q, want %q", out, want)
+	}
+	want := record.Ref + ": line 3 of the note of " + commit + ": " + gaveUp + "\n" +
+		record.Ref + ": line 5 of the note of " + commit + ": " + gaveUp + "\n" +
+		record.Ref + ": line 7 of the note of " + commit + ": schema 's.json': the checks of 2 records with it have not ended, and this one is not checked\n"
+	if messages != want {
+		t.Errorf("List told the user\n%swant\n%s", messages, want)
+	}
+	// What is in the way goes without its check.
+	for _, text := range []string{rec(`"n":2`), rec(`"n":3`), rec(`"n":4`)} {
+		if err := record.Remove(t.Context(), gitIn(repo.Dir), commit, "s.json", text); err != nil {
+			t.Errorf("Remove(%s): %v", text, err)
+		}
+	}
+	if _, messages, err := list(t, repo); err != nil || messages != "" {
+		t.Errorf("List without them: %v, and it told the user %q", err, messages)
+	}
+}
+
+// A record can be the one that takes long, with a schema that is quick for all
+// others: those are listed.
+func TestListGivesUpOneRecordAndChecksTheOthersOfItsSchema(t *testing.T) {
+	record.SetCheckLimit(t, 500*time.Millisecond)
 	repo, commit := committed(t, map[string]string{
-		"s.json": `{"$schema":"` + draft2020 + `","$ref":"#/$defs/a0","$defs":{` + defs.String() + `"a60":{"type":"object"}}}`,
+		"limit.json": `{"$schema":"` + draft2020 + `","properties":{"y":{"items":{"minimum":0}}}}`,
 	})
+	// Each of the numbers takes some 10 ms to compare.
+	slow := rec(`"y":[1e1000000` + strings.Repeat(",1e1000000", 500) + `]`)
+	addWith(t, repo, commit, "limit.json", rec(`"y":[1]`))
+	if _, err := gitIn(repo.Dir).WithStdin(strings.NewReader(stored("limit.json", slow))).Output(t.Context(), "notes", "--ref=strand/records", "append", "-F", "-", commit); err != nil {
+		t.Fatal(err)
+	}
+	repo.Git("notes", "--ref=strand/records", "append", "-m", stored("limit.json", rec(`"y":[2]`)), commit)
+	out, messages, err := list(t, repo)
+	if invalid, ok := errors.AsType[*record.InvalidError](err); !ok || invalid.Lines != 1 || strings.Count(messages, "\n") != 1 || !strings.Contains(messages, ": line 3 of the note of ") {
+		t.Errorf("List: %v, and it told the user %q, want the one line", err, messages)
+	}
+	if want := printed(repo, commit, stored("limit.json", rec(`"y":[1]`))) + printed(repo, commit, stored("limit.json", rec(`"y":[2]`))); out != want {
+		t.Errorf("List printed %q, want %q", out, want)
+	}
+}
+
+func TestAddAndListEndWhenTheUserInterruptsACheckThatDoesNot(t *testing.T) {
+	repo, commit := committed(t, map[string]string{"s.json": endless()})
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
 	defer cancel()
 	if _, err := record.Add(ctx, gitIn(repo.Dir), commit, "s.json", rec("")); !errors.Is(err, context.DeadlineExceeded) {
