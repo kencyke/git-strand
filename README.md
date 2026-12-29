@@ -13,6 +13,9 @@
 
 </div>
 
+> [!IMPORTANT]
+> git-strand is still in active development. Its commands, their options and output, and the format of what it stores in a repository are subject to breaking changes without notice.
+
 git-strand is for running multiple sessions of a coding agent in one repository at once, each in a worktree of its own. `git strand worktree` gives a session a worktree that is ready to work in, `git strand snapshot` records what it made as a commit while its branch stays as it is, and `git strand record` writes down on that commit how it did. Choosing among the results and putting the good ones together is left to git.
 
 ## Features
