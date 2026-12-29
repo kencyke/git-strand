@@ -46,6 +46,7 @@ cp $WORK/newer.txt app.txt
 ! stdout .
 stderr '^git-strand: the snapshot refs/strand/snapshots/topic exists and is another commit, [0-9a-f]+; a snapshot is not moved$'
 stderr '^To use the ref again, first: git strand snapshot remove refs/strand/snapshots/topic$'
+stderr '^Take another ref if the snapshot was pushed: whoever has fetched it keeps the commit that it was\.$'
 
 # git signs the commit if commit.gpgSign says so, as it signs one of "git
 # commit". Here that is said for one command, and a program stands in for gpg.

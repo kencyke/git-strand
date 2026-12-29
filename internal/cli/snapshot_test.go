@@ -44,7 +44,8 @@ func TestSnapshotCreateSaysHowToUseARefAgain(t *testing.T) {
 	stdout, stderr, code := run(t, "snapshot", "create", "refs/strand/snapshots/exp")
 
 	want := "git-strand: the snapshot refs/strand/snapshots/exp exists and is another commit, " + first + "; a snapshot is not moved\n" +
-		"To use the ref again, first: git strand snapshot remove refs/strand/snapshots/exp\n"
+		"To use the ref again, first: git strand snapshot remove refs/strand/snapshots/exp\n" +
+		"Take another ref if the snapshot was pushed: whoever has fetched it keeps the commit that it was.\n"
 	if code != exitFailure || stdout != "" || stderr != want {
 		t.Errorf("exit code = %d, stdout = %q, stderr = %q, want exit code %d and stderr %q", code, stdout, stderr, exitFailure, want)
 	}
