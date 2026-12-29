@@ -139,10 +139,11 @@ stderr '^git-strand: invalid snapshot ref ''refs/heads/main'': a snapshot is out
 stderr '^See ''git-strand snapshot remove -h''\.$'
 ! exec git strand snapshot create refs/heads/tried
 ! exec git strand snapshot create refs/pull/1/head
+! exec git strand snapshot create refs/exps/ab/cdef/tried
 ! exec git strand snapshot create refs/tried
 ! exec git strand snapshot remove refs/strand/../heads/main
 stderr '^git-strand: invalid snapshot ref ''refs/strand/\.\./heads/main'': '
-exec git for-each-ref refs/heads/tried refs/pull refs/tried
+exec git for-each-ref refs/heads/tried refs/pull refs/exps refs/tried
 ! stdout .
 exec git rev-parse --verify --quiet refs/heads/main
 

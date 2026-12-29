@@ -27,7 +27,7 @@ const maxPathsListed = 20
 
 // takenRefs name, below refs/, the refs that are no place for snapshots: all
 // that git 2.56 and the commands that come with it keep refs of their own in,
-// and all that GitHub and GitLab do.
+// and all that GitHub, GitLab and DVC do.
 //
 // Outside of the first three, a snapshot is not listed as a branch, neither an
 // ordinary fetch nor an ordinary push carries it, and Remove cannot remove a
@@ -37,16 +37,21 @@ const maxPathsListed = 20
 // p4. A snapshot among the refs that each worktree has for itself is in one
 // worktree only, and goes with it.
 //
-// refs/pull is where GitHub has the pull requests, and the last line is what
-// Gitaly and the model Repository of GitLab name as internal. The hosts refuse
-// a push there or use the refs as their own, so a snapshot there is not
+// refs/pull is where GitHub has the pull requests, and the line after it is
+// what Gitaly and the model Repository of GitLab name as internal. The hosts
+// refuse a push there or use the refs as their own, so a snapshot there is not
 // published as the others are.
+//
+// refs/exps is where DVC has the experiments of "dvc exp", their queue and the
+// refs that it runs them with: the one place that DVC makes and removes refs
+// of its own in, as of 2026-12.
 var takenRefs = slices.Concat([]string{
 	"heads", "tags", "remotes", "stash",
 	"notes", "replace", "original", "prefetch", "bundles", "namespaces", "git-p4-tmp",
 }, git.WorktreeRefs, []string{
 	"pull",
 	"merge-requests", "keep-around", "environments", "pipelines", "tmp", "workloads",
+	"exps",
 })
 
 // A name is parts that git and a shell take as they are, separated by slashes.

@@ -129,7 +129,7 @@ commit=$(git strand snapshot create refs/strand/snapshots/fix-login) &&
   git push --recurse-submodules=check origin refs/strand/snapshots/fix-login  # the experiment runs on $commit, fetched from origin
 ```
 
-A snapshot is named by its ref, in full, as git is given it. Where the ref is is yours to say each time: no setting says it, and no shorter name stands for a ref, so the same words name the same snapshot here, to git, and in every clone. The examples keep the snapshots below `refs/strand/snapshots`. A ref has two or more parts below `refs/`, and is outside of the refs that git, GitHub and GitLab keep for themselves, as `refs/heads`, `refs/tags`, `refs/notes` and `refs/pull`: `create` and `remove` take no ref there, so neither makes or removes a branch.
+A snapshot is named by its ref, in full, as git is given it. Where the ref is is yours to say each time: no setting says it, and no shorter name stands for a ref, so the same words name the same snapshot here, to git, and in every clone. The examples keep the snapshots below `refs/strand/snapshots`. A ref has two or more parts below `refs/`, and is outside of the refs that git, GitHub, GitLab and DVC keep for themselves, as `refs/heads`, `refs/tags`, `refs/notes`, `refs/pull` and `refs/exps`: `create` and `remove` take no ref there, so neither makes or removes a branch.
 
 Files that git ignores are not in the snapshot. All others are, whatever their size, so have git ignore checkpoints and data.
 

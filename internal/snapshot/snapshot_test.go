@@ -671,6 +671,7 @@ func TestASnapshotIsWhereItsRefSays(t *testing.T) {
 		"refs/strand/snapshots/exp/a", "refs/strand/snapshots/alice/exp-a/1", "refs/snapshots/1", "refs/team/tried/a.b_c-d",
 		// No place that is taken: only their first parts are, in full.
 		"refs/headstart/a", "refs/stashed/a", "refs/team/heads/main", "refs/note/a", "refs/strand/replace/a", "refs/pulls/1", "refs/strand/tmp/a",
+		"refs/exp/a", "refs/strand/exps/a",
 	} {
 		t.Run(ref, func(t *testing.T) {
 			if err := snapshot.CheckRef(ref); err != nil {
@@ -741,8 +742,8 @@ func TestCreateAndRemoveTakeAFullRefAlone(t *testing.T) {
 // Else "snapshot remove refs/heads/main" would remove the branch main, also
 // with refs/Heads where the file system ignores the case of letters, "git
 // stash" could not make its ref, a snapshot would be in one worktree only,
-// and one would be among the refs that a command of git, GitHub or GitLab
-// reads or writes as its own.
+// and one would be among the refs that a command of git, GitHub, GitLab or
+// DVC reads or writes as its own.
 func TestTheRefsThatAreTakenAreNoPlaceForSnapshots(t *testing.T) {
 	repo := gittest.NewRepo(t)
 	first := repo.Commit("first")
@@ -760,6 +761,7 @@ func TestTheRefsThatAreTakenAreNoPlaceForSnapshots(t *testing.T) {
 		"refs/bundles/exp", "refs/namespaces/team/refs/snapshots/exp", "refs/git-p4-tmp/exp",
 		"refs/pull/1/head", "refs/Pull/snapshots/exp", "refs/merge-requests/1/head", "refs/keep-around/snapshots/exp", "refs/environments/exp",
 		"refs/pipelines/1", "refs/tmp/exp", "refs/TMP/snapshots/exp", "refs/workloads/exp",
+		"refs/exps/ab/cdef/exp", "refs/exps/stash", "refs/exps/exec/EXEC_HEAD", "refs/Exps/snapshots/exp",
 		"refs/bisect/bad", "refs/worktree/snapshots/exp", "refs/rewritten/exp", "refs/Worktree/exp",
 	} {
 		err := snapshot.CheckRef(ref)

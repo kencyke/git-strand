@@ -80,7 +80,7 @@ func TestSnapshotUsageErrors(t *testing.T) {
 	t.Chdir(t.TempDir())
 
 	const form = ", which has two or more parts below refs/, separated by '/', that start with a letter or a digit and have only letters, digits, '.', '_' and '-'"
-	const taken = "a snapshot is outside of refs/heads, refs/tags, refs/remotes, refs/stash, refs/notes, refs/replace, refs/original, refs/prefetch, refs/bundles, refs/namespaces, refs/git-p4-tmp, refs/bisect, refs/worktree, refs/rewritten, refs/pull, refs/merge-requests, refs/keep-around, refs/environments, refs/pipelines, refs/tmp, refs/workloads"
+	const taken = "a snapshot is outside of refs/heads, refs/tags, refs/remotes, refs/stash, refs/notes, refs/replace, refs/original, refs/prefetch, refs/bundles, refs/namespaces, refs/git-p4-tmp, refs/bisect, refs/worktree, refs/rewritten, refs/pull, refs/merge-requests, refs/keep-around, refs/environments, refs/pipelines, refs/tmp, refs/workloads, refs/exps"
 	tests := []struct {
 		name       string
 		args       []string
