@@ -142,7 +142,7 @@ func Fetch(ctx context.Context, g git.Git, remote string, patterns []string, mes
 		}
 		before = missing
 		if slices.ContainsFunc(missing, func(ref string) bool { _, has := slices.BinarySearch(fetched, ref); return !has }) {
-			if err := g.FetchObjects(ctx, remote, missing...); err != nil {
+			if err := g.FetchObjects(ctx, remote, false, missing...); err != nil {
 				return err
 			}
 			fetched = missing

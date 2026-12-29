@@ -38,14 +38,22 @@ func (g Git) RemoteRefs(ctx context.Context, remote string, patterns ...string) 
 // commits that these refs record of them, and fail as a whole for one that
 // somebody has not pushed.
 //
+// A partial clone gets what its filter lets through, and fetches the rest once
+// it is read, one object at a time. With whole, it gets all at once.
+//
 // It does not write FETCH_HEAD, which another fetch in the same working tree
 // can write at any time. It shows the user nothing if it succeeds.
-func (g Git) FetchObjects(ctx context.Context, remote string, refs ...string) error {
-	_, err := g.WithStdin(strings.NewReader(strings.Join(refs, "\n")+"\n")).Output(ctx, "fetch", "--quiet",
+func (g Git) FetchObjects(ctx context.Context, remote string, whole bool, refs ...string) error {
+	args := []string{
+		"fetch", "--quiet",
 		// Without it, the refs that remote.<name>.fetch has for these are updated.
 		"--refmap=",
 		"--no-prune", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules",
-		"--stdin", "--", remote)
+	}
+	if whole {
+		args = append(args, "--no-filter")
+	}
+	_, err := g.WithStdin(strings.NewReader(strings.Join(refs, "\n")+"\n")).Output(ctx, append(args, "--stdin", "--", remote)...)
 	return err
 }
 

@@ -25,8 +25,11 @@ const (
 	// another one is on its way, and it refuses every push of somebody who may
 	// not push.
 	maxPushesUnmoved = 5
-	// maxCommitsNamed bounds how many commits Push warns of by their ids.
-	maxCommitsNamed = 10
+	// maxNamed bounds how many commits Push warns of by their ids, and how
+	// many records Fetch names that are gone.
+	maxNamed = 10
+	// maxLineShown bounds how much of such a record is shown, in letters.
+	maxLineShown = 200
 )
 
 // Fetch puts the records that remote has together with those of this
@@ -35,8 +38,12 @@ const (
 // No record is lost by it, here or there, also not one that is added while it
 // runs, and nothing but Ref is written: see merge for what the records are
 // then. Without records on the remote, nothing is done.
-func Fetch(ctx context.Context, g git.Git, remote string) error {
-	_, err := fetch(ctx, g, remote)
+//
+// It names in messages the records that are gone here, as somebody has taken
+// them out. One of them can be a record that the user has just added: Add has
+// nothing to write for a record that is still here.
+func Fetch(ctx context.Context, g git.Git, remote string, messages io.Writer) error {
+	_, err := fetch(ctx, g, remote, messages)
 	return err
 }
 
@@ -49,7 +56,7 @@ func Fetch(ctx context.Context, g git.Git, remote string) error {
 func Push(ctx context.Context, g git.Git, remote string, messages io.Writer) error {
 	unmoved, before := 0, ""
 	for try := range maxPushes {
-		refs, err := fetch(ctx, g, remote)
+		refs, err := fetch(ctx, g, remote, messages)
 		if err != nil {
 			return err
 		}
@@ -92,7 +99,7 @@ func Push(ctx context.Context, g git.Git, remote string, messages io.Writer) err
 
 // fetch is Fetch, and returns the refs that remote has: Ref here has all that
 // it has there.
-func fetch(ctx context.Context, g git.Git, remote string) (map[string]string, error) {
+func fetch(ctx context.Context, g git.Git, remote string, messages io.Writer) (map[string]string, error) {
 	for range maxTries {
 		// All refs, as Push asks which commits the remote has.
 		refs, err := g.RemoteRefs(ctx, remote)
@@ -107,7 +114,8 @@ func fetch(ctx context.Context, g git.Git, remote string) (map[string]string, er
 		if err != nil || has {
 			return refs, err
 		}
-		if err := g.FetchObjects(ctx, remote, Ref); err != nil {
+		// All notes at once: they are read, here and by List.
+		if err := g.FetchObjects(ctx, remote, true, Ref); err != nil {
 			return nil, err
 		}
 		// Somebody can have replaced the records of the remote in between, by
@@ -117,7 +125,16 @@ func fetch(ctx context.Context, g git.Git, remote string) (map[string]string, er
 		} else if !has {
 			continue
 		}
-		return refs, update(ctx, g, func(tip string) error { return join(ctx, g, tip, theirs) })
+		var gone []goneLine
+		err = update(ctx, g, func(tip string) error {
+			var err error
+			gone, err = join(ctx, g, tip, theirs)
+			return err
+		})
+		if err != nil {
+			return nil, err
+		}
+		return refs, reportGone(messages, remote, gone)
 	}
 	return nil, fmt.Errorf("%s of %s has changed %d times while it was fetched", Ref, git.Printable(remote), maxTries)
 }
@@ -142,25 +159,103 @@ func isAncestor(ctx context.Context, g git.Git, ancestor, commit string) (bool, 
 	return err == nil, err
 }
 
+// goneLine is a line that the note of an object had here, and has no longer
+// since a Fetch.
+type goneLine struct{ object, line string }
+
+// goneFrom returns the lines of here, the note of object, that after lacks.
+func goneFrom(object, here, after string) []goneLine {
+	left := linesOf(after)
+	var gone []goneLine
+	for line := range strings.SplitSeq(here, "\n") {
+		if strings.TrimSpace(line) != "" && !left[line] {
+			gone = append(gone, goneLine{object: object, line: line})
+		}
+	}
+	return gone
+}
+
+// reportGone names the lines gone in messages, up to maxNamed.
+func reportGone(messages io.Writer, remote string, gone []goneLine) error {
+	if len(gone) == 0 {
+		return nil
+	}
+	var b strings.Builder
+	if len(gone) == 1 {
+		fmt.Fprintf(&b, "1 record is gone here, as it was taken out on %s:\n", git.Printable(remote))
+	} else {
+		fmt.Fprintf(&b, "%d records are gone here, as they were taken out on %s:\n", len(gone), git.Printable(remote))
+	}
+	for i, l := range gone {
+		if i == maxNamed {
+			fmt.Fprintf(&b, "  %d more records\n", len(gone)-i)
+			break
+		}
+		line := l.line
+		if letters := []rune(line); len(letters) > maxLineShown {
+			line = string(letters[:maxLineShown]) + "..."
+		}
+		fmt.Fprintf(&b, "  %s %s\n", l.object, git.Printable(line))
+	}
+	fmt.Fprintf(&b, "\"git log -p %s\" shows them in full. To have one all the same, add it again.\n", Ref)
+	_, err := io.WriteString(messages, b.String())
+	return err
+}
+
 // join moves Ref from the commit tip to one that has the notes of theirs as
-// well. It returns a writeError if Ref is no longer at tip.
-func join(ctx context.Context, g git.Git, tip, theirs string) error {
+// well, and returns the lines that are gone by that. It returns a writeError if
+// Ref is no longer at tip.
+func join(ctx context.Context, g git.Git, tip, theirs string) ([]goneLine, error) {
+	var gone []goneLine
 	if tip != "" {
 		if has, err := isAncestor(ctx, g, theirs, tip); err != nil || has {
-			return err
+			return nil, err
 		}
 		if behind, err := isAncestor(ctx, g, tip, theirs); err != nil {
-			return err
+			return nil, err
 		} else if !behind {
 			return merge(ctx, g, tip, theirs)
+		}
+		var err error
+		if gone, err = goneBetween(ctx, g, tip, theirs); err != nil {
+			return nil, err
 		}
 	}
 	// Nothing here that the remote lacks. An empty old value has git refuse if
 	// there is a Ref by now.
 	if _, err := g.Output(ctx, "update-ref", "-m", "git strand record fetch", Ref, theirs, tip); err != nil {
-		return &writeError{err}
+		return nil, &writeError{err}
 	}
-	return nil
+	return gone, nil
+}
+
+// goneBetween returns the lines that the notes of the commit tip have and
+// those of the commit theirs lack.
+func goneBetween(ctx context.Context, g git.Git, tip, theirs string) ([]goneLine, error) {
+	here, err := treeAt(ctx, g, tip)
+	if err != nil {
+		return nil, err
+	}
+	there, err := treeAt(ctx, g, theirs)
+	if err != nil {
+		return nil, err
+	}
+	var objects []string
+	for object, notes := range here.notes {
+		if !sameBlobs(notes, there.notes[object]) {
+			objects = append(objects, object)
+		}
+	}
+	slices.Sort(objects)
+	contents, err := contentsOf(ctx, g, []tree{here, there}, objects)
+	if err != nil {
+		return nil, err
+	}
+	var gone []goneLine
+	for i, object := range objects {
+		gone = append(gone, goneFrom(object, contents[i][0], contents[i][1])...)
+	}
+	return gone, nil
 }
 
 // merge makes the commit that merges the notes of theirs into those of tip.
@@ -178,10 +273,12 @@ func join(ctx context.Context, g git.Git, tip, theirs string) error {
 //
 // The files that are no notes stay as they are here. One that only the other
 // side has is added if nothing is in its place.
-func merge(ctx context.Context, g git.Git, tip, theirs string) error {
+//
+// It returns the lines that tip had and the commit has not.
+func merge(ctx context.Context, g git.Git, tip, theirs string) ([]goneLine, error) {
 	common, err := g.Output(ctx, "merge-base", "--all", tip, theirs)
 	if err != nil && !git.ExitedWith(err, 1) {
-		return err
+		return nil, err
 	}
 	// In the order: ours, theirs, and what both come from, of which there can
 	// be more than one.
@@ -189,7 +286,7 @@ func merge(ctx context.Context, g git.Git, tip, theirs string) error {
 	for _, commit := range append([]string{tip, theirs}, strings.Fields(common)...) {
 		t, err := treeAt(ctx, g, commit)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		trees = append(trees, t)
 	}
@@ -209,7 +306,7 @@ func merge(ctx context.Context, g git.Git, tip, theirs string) error {
 	slices.Sort(objects)
 	contents, err := contentsOf(ctx, g, trees, objects)
 	if err != nil {
-		return err
+		return nil, err
 	}
 
 	c := notesCommit{tip: tip, merged: theirs, message: "Notes merged by 'git strand record fetch'"}
@@ -221,15 +318,17 @@ func merge(ctx context.Context, g git.Git, tip, theirs string) error {
 			c.changes = append(c.changes, there.others[path])
 		}
 	}
+	var gone []goneLine
 	for i, object := range objects {
 		of := contents[i]
 		if merged := mergeLines(of[0], of[1], of[2:]); merged != of[0] {
+			gone = append(gone, goneFrom(object, of[0], merged)...)
 			if err := c.write(free, object, here.notes[object], merged); err != nil {
-				return err
+				return nil, err
 			}
 		}
 	}
-	return c.make(ctx, g)
+	return gone, c.make(ctx, g)
 }
 
 func sameBlobs(a, b []note) bool {
@@ -338,7 +437,7 @@ func warnOfUnpublished(ctx context.Context, g git.Git, remote string, refs map[s
 	fmt.Fprintf(&b, "Warning: %s has no ref that reaches these commits, so nobody else can list the records on them:\n", remote)
 	var push []string
 	for i, commit := range unpublished {
-		if i == maxCommitsNamed {
+		if i == maxNamed {
 			fmt.Fprintf(&b, "  %d more commits\n", len(unpublished)-i)
 			break
 		}

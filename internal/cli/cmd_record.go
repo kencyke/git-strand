@@ -199,7 +199,9 @@ func recordPushCommand() *cli.Command {
 
 If somebody else pushes at the same moment, the command starts again by itself. If it fails, it has published nothing, and the records are in this repository as before: run it again.
 
-The commits are not pushed with the records, and nobody can list the records of a commit that they do not have. So push a snapshot first, with "git strand snapshot push". The command warns of each commit with new records that no ref of the remote reaches, as far as this repository knows, and does not fail for it.`,
+The commits are not pushed with the records, and nobody can list the records of a commit that they do not have. So push a snapshot first, with "git strand snapshot push". The command warns of each commit with new records that no ref of the remote reaches, as far as this repository knows, and does not fail for it.
+
+As with "git strand record fetch", the records that somebody has taken out are gone here afterwards, and are named on standard error, once: the sessions of a repository share the records, and only the command that gets the change names them.`,
 		Action: func(ctx context.Context, cmd *cli.Command) error {
 			remote, err := remoteArgument(cmd)
 			if err != nil {
@@ -219,7 +221,7 @@ func recordFetchCommand() *cli.Command {
 
     git strand record fetch origin
 
-No record is lost, on either side, also not one that is added while the command runs. A record that somebody has taken out is gone here as well. Where both sides have changed the records of one commit since they last were the same, these are in the order of their text afterwards, and two that are the same to the letter are one. Only a record that was taken out on both sides, and then added to one of them again, is taken for one that is to go.
+No record is lost, on either side, also not one that is added while the command runs. A record that somebody has taken out is gone here as well, and is named on standard error, up to ten of them. Only the command that gets the change names it, and no other session of the repository. That is also so for one that was added here since: while the commit still has the record here, "git strand record add" has nothing to add. Add it again then. Where both sides have changed the records of one commit since they last were the same, these are in the order of their text afterwards, and two that are the same to the letter are one. Only a record that was taken out on both sides, and then added to one of them again, is taken for one that is to go.
 
 "git strand record list" prints the records whose commits are here. "git strand snapshot fetch" gets the snapshots of others.`,
 		Action: func(ctx context.Context, cmd *cli.Command) error {
@@ -227,7 +229,7 @@ No record is lost, on either side, also not one that is added while the command 
 			if err != nil {
 				return err
 			}
-			if err := record.Fetch(ctx, gitFrom(ctx), remote); err != nil {
+			if err := record.Fetch(ctx, gitFrom(ctx), remote, cmd.Root().ErrWriter); err != nil {
 				return err
 			}
 			return warnOfRefspecs(ctx, cmd)

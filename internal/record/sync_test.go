@@ -42,11 +42,14 @@ func cloneOf(t *testing.T, remote gittest.Repo) gittest.Repo {
 	return clone
 }
 
-func fetch(t *testing.T, repo gittest.Repo) {
+// fetch returns what Fetch tells the user.
+func fetch(t *testing.T, repo gittest.Repo) string {
 	t.Helper()
-	if err := record.Fetch(t.Context(), gitIn(repo.Dir), "origin"); err != nil {
+	var messages bytes.Buffer
+	if err := record.Fetch(t.Context(), gitIn(repo.Dir), "origin", &messages); err != nil {
 		t.Fatalf("Fetch: %v", err)
 	}
+	return messages.String()
 }
 
 // push returns what Push tells the user.
@@ -152,6 +155,60 @@ func TestARecordThatWasTakenOutStaysOutWhereOthersWereAdded(t *testing.T) {
 	}
 }
 
+// Whoever still has a record that somebody has taken out is told that it goes:
+// an Add of the same record has written nothing, and the user takes it for
+// added.
+func TestARecordThatIsGoneIsNamed(t *testing.T) {
+	_, clones, commits := shared(t, 2)
+	alice, bob := clones[0], clones[1]
+	long := rec(`"text":"` + strings.Repeat("語", 300) + `"`)
+	for i := range 11 {
+		add(t, alice, commits[1], rec(fmt.Sprintf(`"n":%d`, i)))
+	}
+	add(t, alice, commits[0], rec(`"r":1`))
+	add(t, alice, commits[0], long)
+	push(t, alice)
+	if got := fetch(t, bob); got != "" {
+		t.Errorf("Fetch says %q of records that are new", got)
+	}
+
+	// Bob has nothing of his own: his records become those of the remote.
+	remove(t, alice, commits[0], rec(`"r":1`))
+	if got := push(t, alice); got != "" {
+		t.Errorf("Push says %q to the one who has taken the record out", got)
+	}
+	if added, err := record.Add(t.Context(), gitIn(bob.Dir), commits[0], "any.json", rec(`"r":1`)); err != nil || added {
+		t.Fatalf("Add = %t, %v, want that the commit has the record", added, err)
+	}
+	want := "1 record is gone here, as it was taken out on origin:\n  " + commits[0] + " " + kept(`"r":1`) + "\n\"git log -p " + record.Ref + "\" shows them in full. To have one all the same, add it again.\n"
+	if got := push(t, bob); got != want {
+		t.Errorf("Push says %q, want %q", got, want)
+	}
+	add(t, bob, commits[0], rec(`"r":1`))
+	push(t, bob)
+	if got := recordsOf(t, bob); !slices.Contains(got, commits[0]+" "+rec(`"r":1`)) {
+		t.Errorf("the record that was added again is not in %q", got)
+	}
+
+	// Bob has records of his own, on the same commit and on none of these.
+	remove(t, alice, commits[0], long)
+	for i := range 11 {
+		remove(t, alice, commits[1], rec(fmt.Sprintf(`"n":%d`, i)))
+	}
+	push(t, alice)
+	add(t, bob, commits[0], rec(`"by":"bob"`))
+	got := fetch(t, bob)
+	if !strings.HasPrefix(got, "12 records are gone here, as they were taken out on origin:\n") || !strings.Contains(got, "\n  2 more records\n") {
+		t.Errorf("Fetch says %q, want how many records are gone", got)
+	}
+	if strings.Contains(got, `"by":"bob"`) || strings.Contains(got, long) {
+		t.Errorf("Fetch says %q, want no record that is still here, and none in full that is long", got)
+	}
+	if got := fetch(t, bob); got != "" {
+		t.Errorf("Fetch says %q once more", got)
+	}
+}
+
 // The configuration of the user is for the fetches and pushes of branches.
 func TestFetchAndPushGoByNoConfiguration(t *testing.T) {
 	remote, clones, commits := shared(t, 2)
@@ -246,7 +303,7 @@ func TestPushFails(t *testing.T) {
 		if err := record.Push(t.Context(), g, name, &bytes.Buffer{}); err == nil {
 			t.Errorf("Push to %q succeeded", name)
 		}
-		if err := record.Fetch(t.Context(), g, name); err == nil {
+		if err := record.Fetch(t.Context(), g, name, &bytes.Buffer{}); err == nil {
 			t.Errorf("Fetch from %q succeeded", name)
 		}
 	}
@@ -338,6 +395,32 @@ func TestFetchInAPartOfAClone(t *testing.T) {
 	fetch(t, alice)
 	if got := recordsOf(t, alice); len(got) != 6 {
 		t.Errorf("the records are %q, want six", got)
+	}
+}
+
+// The notes are read, so a partial clone gets them all in the one fetch: git
+// would start another one for each, and Fetch reads what it replaces as well.
+func TestFetchGetsTheNotesOfAPartialCloneAtOnce(t *testing.T) {
+	remote, clones, commits := shared(t, 1)
+	alice := clones[0]
+	remote.Git("config", "uploadpack.allowFilter", "true")
+	partial := gittest.InitRepo(t)
+	partial.Git("clone", "--quiet", "--filter=blob:none", "file://"+remote.Dir, "clone")
+	partial.Dir = filepath.Join(partial.Dir, "clone")
+	for round := range 3 {
+		for i, commit := range commits {
+			add(t, alice, commit, rec(fmt.Sprintf(`"round":%d,"n":%d`, round, i)))
+		}
+		push(t, alice)
+		if err := record.Fetch(t.Context(), gitIn(partial.Dir).WithoutLazyFetch(), "origin", &bytes.Buffer{}); err != nil {
+			t.Fatalf("round %d: Fetch: %v", round, err)
+		}
+	}
+	if got, want := len(recordsOf(t, partial)), 3*len(commits); got != want {
+		t.Errorf("%d records are here, want %d", got, want)
+	}
+	if got := partial.Git("config", "remote.origin.partialclonefilter"); got != "blob:none" {
+		t.Errorf("the filter of the clone is %q", got)
 	}
 }
 
