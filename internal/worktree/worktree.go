@@ -180,9 +180,9 @@ func Add(ctx context.Context, g git.Git, o AddOptions, messages io.Writer) (stri
 	return path, nil
 }
 
-// Path returns the path of the worktree called name, as git lists it. That
-// is also the path of a worktree whose directory is gone, which Remove takes
-// off the list.
+// Path returns the path of the worktree called name, as git lists it. It
+// returns none where there is no worktree to open at that path: the directory
+// is gone, or git finds no worktree in it. git still lists such a worktree.
 func Path(ctx context.Context, g git.Git, name string) (string, error) {
 	if err := CheckName(name); err != nil {
 		return "", err
@@ -192,15 +192,37 @@ func Path(ctx context.Context, g git.Git, name string) (string, error) {
 		return "", err
 	}
 	target, err := l.named(name)
-	return target.path, err
+	if err != nil {
+		return "", err
+	}
+	info, err := os.Stat(target.path)
+	gone := errors.Is(err, fs.ErrNotExist)
+	switch {
+	case gone && target.prunable:
+		return "", fmt.Errorf("the directory of the worktree '%s' is gone, and git still lists it at %s; \"git strand worktree remove %s\" or \"git worktree prune\" takes it off the list", name, git.Printable(target.path), name)
+	case gone:
+		// As one that is locked, which git keeps on the list.
+		return "", fmt.Errorf("git lists the worktree '%s' at %s, and no directory is there", name, git.Printable(target.path))
+	case err == nil && !info.IsDir():
+		// No command is named: Remove looks at what a worktree has, and
+		// this is none.
+		return "", fmt.Errorf("git lists the worktree '%s' at %s, and what is there is no directory", name, git.Printable(target.path))
+	case target.prunable:
+		// The directory is there, with whatever is in it, and is no
+		// worktree: a git command in it is one in the worktree above.
+		return "", fmt.Errorf("git lists the worktree '%s' at %s, and finds none there: %s", name, git.Printable(target.path), git.Printable(target.why))
+	}
+	return target.path, nil
 }
 
 // entry is one record of "git worktree list --porcelain".
 type entry struct {
 	path string
 	bare bool
-	// prunable says that git finds nothing of the worktree where it was.
+	// prunable says that git finds nothing of the worktree where it was, and
+	// why is what git says of that.
 	prunable bool
+	why      string
 }
 
 // layout is where the worktrees of the repository are.
@@ -271,7 +293,7 @@ func worktreesOf(ctx context.Context, g git.Git) ([]entry, error) {
 		case label == "bare" && len(entries) > 0:
 			entries[len(entries)-1].bare = true
 		case label == "prunable" && len(entries) > 0:
-			entries[len(entries)-1].prunable = true
+			entries[len(entries)-1].prunable, entries[len(entries)-1].why = true, value
 		}
 	}
 	if len(entries) == 0 {

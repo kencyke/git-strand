@@ -1674,14 +1674,15 @@ func TestPath(t *testing.T) {
 		}
 	})
 
-	// git still lists it, and Remove takes it off the list.
+	// git still lists it, and there is nothing to open. Remove takes it off
+	// the list.
 	t.Run("of a worktree whose directory is gone", func(t *testing.T) {
 		if err := os.RemoveAll(added); err != nil {
 			t.Fatal(err)
 		}
 		path, err := worktree.Path(t.Context(), gitIn(repo.Dir), "topic")
-		if err != nil || path != added {
-			t.Errorf("Path = %q, %v; want %q, which git lists", path, err, added)
+		if err == nil || path != "" || !strings.Contains(err.Error(), "the directory of the worktree 'topic' is gone") {
+			t.Errorf("Path = %q, %v; want no path of a directory that is gone", path, err)
 		}
 		if err := remove(t, repo.Dir, worktree.RemoveOptions{Name: "topic"}); err != nil {
 			t.Fatalf("Remove: %v", err)
@@ -1690,6 +1691,40 @@ func TestPath(t *testing.T) {
 			t.Error("Path after Remove: no error, want that there is no such worktree")
 		}
 	})
+}
+
+// There is nothing to open where the directory is gone, also of a worktree
+// that git keeps on the list as it is locked, and where git finds no worktree
+// in the directory. What is in that one is not said to be gone.
+func TestPathOfAWorktreeThatIsNotThere(t *testing.T) {
+	repo := gittest.NewRepo(t)
+	repo.Commit("first")
+	locked, _ := add(t, repo.Dir, worktree.AddOptions{Name: "locked"})
+	repo.Git("worktree", "lock", locked)
+	unlinked, _ := add(t, repo.Dir, worktree.AddOptions{Name: "unlinked"})
+	if err := os.RemoveAll(locked); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(unlinked, ".git")); err != nil {
+		t.Fatal(err)
+	}
+	file, _ := add(t, repo.Dir, worktree.AddOptions{Name: "file"})
+	if err := os.RemoveAll(file); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(file, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range map[string]string{
+		"file":     "git lists the worktree 'file' at " + file + ", and what is there is no directory",
+		"locked":   "git lists the worktree 'locked' at " + locked + ", and no directory is there",
+		"unlinked": "git lists the worktree 'unlinked' at " + unlinked + ", and finds none there: ",
+	} {
+		path, err := worktree.Path(t.Context(), gitIn(repo.Dir), name)
+		if err == nil || path != "" || !strings.HasPrefix(err.Error(), want) || strings.Contains(err.Error(), "remove") {
+			t.Errorf("Path(%s) = %q, %v; want %q", name, path, err, want)
+		}
+	}
 }
 
 // git lists a worktree by the path that it was made at. The directory of the

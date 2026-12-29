@@ -122,7 +122,7 @@ Where that directory is depends on the configuration of each repository, so a sc
 
     dir=$(git strand worktree path fix-login 2>/dev/null || git strand worktree add fix-login) && cd "$dir"
 
-git also lists a worktree whose directory is gone, until "git worktree prune" or "git strand worktree remove". The path of such a worktree is printed as well.`,
+git also lists a worktree whose directory is gone, until "git worktree prune" or "git strand worktree remove". The command fails for such a worktree as well, and for one where git finds no worktree in the directory: there is nothing to open, and it says so. "git strand worktree add" then fails too: with what git says of a worktree that it lists where the directory is gone, and as for any path that exists where it is there.`,
 		Action: func(ctx context.Context, cmd *cli.Command) error {
 			args := cmd.Args().Slice()
 			if len(args) == 0 {
