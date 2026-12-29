@@ -451,6 +451,26 @@ func TestPushAndFetchLeaveOutWhoAURLIsFor(t *testing.T) {
 	}
 }
 
+// The remote has the commit, by way of a snapshot that comes after it or of a
+// branch. Whether a ref here that it lacks is a snapshot, or a ref that
+// another tool keeps for the commit, nothing says: Push does not guess.
+func TestPushSaysNothingOfACommitThatTheRemoteReaches(t *testing.T) {
+	_, clones, commits := shared(t, 1)
+	repo := clones[0]
+	below := repo.Commit("first try")
+	above := repo.Commit("second try")
+	repo.Git("update-ref", "refs/strand/snapshots/exp/1", below)
+	repo.Git("update-ref", "refs/strand/snapshots/exp/2", above)
+	repo.Git("update-ref", "refs/jj/keep/abc", commits[0])
+	repo.Git("push", "--quiet", "origin", "refs/strand/snapshots/exp/2")
+	for _, commit := range []string{below, above, commits[0]} {
+		add(t, repo, commit, rec(`"n":1`))
+	}
+	if got := push(t, repo); got != "" {
+		t.Errorf("Push says %q", got)
+	}
+}
+
 // Nothing here tells a snapshot that the user has yet to push from one of
 // somebody else that is deleted on the remote. A command to paste would bring
 // back the one, or remove the only ref of the other.

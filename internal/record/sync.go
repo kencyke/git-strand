@@ -422,6 +422,10 @@ func linesOf(text string) map[string]bool {
 // that a ref here is, as a snapshot that is not pushed yet. Any other commit is
 // left out: that of a snapshot that is removed keeps its records for good.
 //
+// A commit that the remote reaches is left out, whether the remote has the
+// snapshot that it is here or not. Which ref here is a snapshot is known to
+// nobody: other tools keep refs of their own for the commits of the user.
+//
 // Nothing tells a snapshot that is not pushed yet from one of somebody else
 // that was fetched and is deleted there since. So the message says what to do
 // about either, and has no command that would take the one for the other. As

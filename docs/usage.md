@@ -333,6 +333,8 @@ refs=$(git ls-remote origin) || exit
 printf '%s\n' "$refs" | while read -r commit ref; do GIT_NO_LAZY_FETCH=1 git cat-file -e "$commit" 2>/dev/null || echo "$ref"; done
 ```
 
+A host lists refs of its own as well, as `refs/pull/` on GitHub for each pull request, and they are printed with the others: a record can be on such a commit, too.
+
 Without `GIT_NO_LAZY_FETCH=1`, git fetches each commit that it is asked about in a partial clone, as one with `--filter=blob:none`, and nothing is missing.
 
 Leave `git notes prune` alone. It takes out the records of every commit that is not in the repository it runs in, also of a snapshot that somebody has not pushed yet, and the next push takes them from everybody.
@@ -379,7 +381,7 @@ From here it is an iteration like the others: push it, run the experiment on `$c
 
 ## Several people in one repository
 
-Everybody here pushes to the remote that they fetch from. Where `remote.<name>.pushurl` names another repository, as a fork, what is pushed goes there and a fetch does not bring it. To share through a fork, give it a name of its own with `git remote add`, and use that name with every command.
+Everybody here pushes to the remote that they fetch from. Where `remote.<name>.pushurl` names another repository, as a fork, what is pushed goes there and a fetch does not bring it. To share through a fork, give it a name of its own with `git remote add`, and use that name with every command. `git strand record push` sends every record that the clone has, also those that were fetched from another remote and, in the history of the ref, those that were taken out: do not push to a public repository from a clone that has the records of a private one.
 
 In the sections above, one person runs the sessions, and `refs/strand/snapshots/exp-a/1` is one snapshot. Several people who push to one remote would make that ref for different commits. The remote takes the first one, and `git strand snapshot push` fails for the others. So each of them makes snapshots below a part of their own, and all of them below `refs/strand/snapshots`:
 
