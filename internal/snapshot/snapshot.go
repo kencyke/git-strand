@@ -211,7 +211,9 @@ func Create(ctx context.Context, g git.Git, o CreateOptions, messages io.Writer)
 	case "":
 		// The empty old value has git refuse a ref that exists: of two
 		// commands that create the same snapshot at once, one fails.
-		if _, err := g.Output(ctx, "update-ref", ref, commit, ""); err != nil {
+		// Without --no-deref, git would make the ref that a symbolic ref
+		// names, which can be a branch: with it, git refuses that one too.
+		if _, err := g.Output(ctx, "update-ref", "--no-deref", ref, commit, ""); err != nil {
 			return "", err
 		}
 	default:
@@ -447,8 +449,10 @@ func Remove(ctx context.Context, g git.Git, refs []string, messages io.Writer) e
 		snapshots = append(snapshots, snapshot{ref: ref, commit: commit})
 	}
 	for _, s := range snapshots {
-		// The old value has git refuse if the ref has changed since.
-		if _, err := g.Output(ctx, "update-ref", "-d", s.ref, s.commit); err != nil {
+		// The old value has git refuse if the ref has changed since. With
+		// --no-deref, a symbolic ref goes itself: without it, the ref that
+		// it names would go, which can be a branch, and it would stay.
+		if _, err := g.Output(ctx, "update-ref", "--no-deref", "-d", s.ref, s.commit); err != nil {
 			return err
 		}
 		if _, err := fmt.Fprintf(messages, "Removed %s (was %s)\n", s.ref, s.commit); err != nil {

@@ -146,6 +146,24 @@ exec git for-each-ref refs/heads/tried refs/pull refs/tried
 ! stdout .
 exec git rev-parse --verify --quiet refs/heads/main
 
+# A symbolic ref is the ref that the command is given, and not the one that
+# it names: no branch is made through one, and none is removed with one.
+exec git symbolic-ref refs/strand/snapshots/link refs/heads/linked
+! exec git strand snapshot create refs/strand/snapshots/link
+stderr 'refs/strand/snapshots/link'
+! stdout .
+exec git for-each-ref refs/heads/linked
+! stdout .
+exec git symbolic-ref refs/strand/snapshots/link
+stdout '^refs/heads/linked$'
+exec git symbolic-ref refs/strand/snapshots/link refs/heads/main
+exec git strand snapshot remove refs/strand/snapshots/link
+stderr '^Removed refs/strand/snapshots/link '
+exec git rev-parse --verify --quiet refs/heads/main
+exec git for-each-ref refs/strand/snapshots/link
+! stdout .
+! exec git symbolic-ref --quiet refs/strand/snapshots/link
+
 -- app/.gitignore --
 .env
 -- app/app.txt --
