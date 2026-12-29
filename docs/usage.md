@@ -313,6 +313,16 @@ git strand record add --schema schemas/train.schema.yaml refs/strand/snapshots/e
 
 Without the `record fetch`, a new clone has no records: `git strand record list` prints nothing there, and that is no failure.
 
+Where the two machines share no remote, a bundle of git carries the snapshot and the records as a file, and the file is the `<remote>` of both `fetch` commands:
+
+```sh
+git bundle create exp-a.bundle refs/strand/snapshots/exp-a/1 refs/notes/strand/records   # here
+git strand snapshot fetch exp-a.bundle refs/strand/snapshots/exp-a/1                      # there
+git strand record fetch exp-a.bundle
+```
+
+Nothing is pushed to a bundle: the way back is a bundle from there.
+
 Both commands put the records of the two sides together, and lose none, also not one that a session adds at that moment. A record that somebody has taken out is gone on both sides. The command that gets the change names the record on standard error, and no other session of the repository is told: if it was added here again in the meantime, add it once more. Do not have git do it with a line such as `fetch = +refs/notes/*:refs/notes/*` in the configuration: each `git fetch`, also the one that an editor runs by itself, then puts the records of the remote in place of those here, and those that were not pushed are gone. `record add` and `record fetch` warn of such a line.
 
 The records of a commit are a set. `git strand record add` adds no record that the commit has, to the letter and with the same schema: it says so, and that is no failure, so a command that is run again leaves no second line. It is the same where the records of two people are put together. A commit with `{"passed":true}` from each of three runs has it once, and nothing says who ran it. So what tells one run from all others belongs in the record, and the schema can ask for it, as the one above does with `run`.
