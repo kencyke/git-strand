@@ -10,7 +10,9 @@ Contributions are licensed under the [MIT License](LICENSE), like the rest of th
 
 git-strand is for running multiple sessions of a coding agent in one repository at once. It is not a collection of git commands that are convenient in general.
 
-A command belongs here if this way of working needs it and git leaves it to the caller. A shorter spelling of something git already does is not taken.
+A command belongs here if this way of working needs it and git leaves it to the caller. The commands are kept few: a shorter spelling of something git already does is not taken.
+
+Work that is lost is worse than one more command, though. Where git can do something, but loses or moves work without a word if an option is left out, if two people do it at once, or if a clone is configured in another way, a command here does it and deals with the danger itself. The caller is not left with a recipe to follow with care. What git refuses by itself needs no such command.
 
 The commands are for people and agents that know git. Each does one thing, and larger tasks are put together from them and from git's own commands, as [docs/usage.md](docs/usage.md) shows. What a command is given goes to git as it is, and git says what it does not take.
 
