@@ -252,67 +252,78 @@ func syntax(err error) error {
 // again. A "git notes" command that writes the ref at the same moment gives
 // no such answer, and can drop what an Add has just written.
 //
+// The records of a commit are a set. If the note has the line already, the
+// same to the letter, Add writes nothing and reports that it has added none.
+// "git notes merge -s cat_sort_uniq" has two such lines as one: with a second
+// line, how many there are would depend on which repository pushed first.
+//
 // Nothing else in the notes changes: the note stays at its path, a new one
 // goes where no file is, and every other file is left where it is.
-func Add(ctx context.Context, g git.Git, commitish, schemaPath, text string) error {
+func Add(ctx context.Context, g git.Git, commitish, schemaPath, text string) (added bool, err error) {
 	if err := CheckSchemaPath(schemaPath); err != nil {
-		return fmt.Errorf("the schema %w", err)
+		return false, fmt.Errorf("the schema %w", err)
 	}
 	record, err := Check(text)
 	if err != nil {
-		return err
+		return false, err
 	}
 	line, err := storedOf(schemaPath, record)
 	if err != nil {
-		return err
+		return false, err
 	}
 	commit, err := g.Output(ctx, "rev-parse", "--verify", "--quiet", "--end-of-options", commitish+"^{commit}")
 	if git.ExitedWith(err, 1) {
-		return fmt.Errorf("'%s' names no commit", commitish)
+		return false, fmt.Errorf("'%s' names no commit", commitish)
 	} else if err != nil {
-		return err
+		return false, err
 	}
 	// Once more for what git warns of the name, as that it is one of two refs
 	// and not the one that the user may mean: --quiet, which has the exit
 	// status say that there is no such commit, leaves the warnings out.
 	if _, err := g.OutputWithWarnings(ctx, "rev-parse", "--verify", "--end-of-options", commitish+"^{commit}"); err != nil {
-		return err
+		return false, err
 	}
 	at := source{commit: commit, path: schemaPath}
 	schemas, err := schemasOf(ctx, g, []source{at})
 	if err != nil {
-		return err
+		return false, err
 	}
 	err = schemas[at].match(ctx, schemaPath, record)
 	if _, unusable := errors.AsType[*SchemaError](err); unusable {
-		return fmt.Errorf("commit %s: %w", commit, err)
+		return false, fmt.Errorf("commit %s: %w", commit, err)
 	} else if err != nil {
-		return err
+		return false, err
 	}
 	// Whoever adds the record is the committer of the commit that records it.
 	committer, err := g.Output(ctx, "var", "GIT_COMMITTER_IDENT")
 	if err != nil {
-		return err
+		return false, err
 	}
 	for range maxTries {
 		tip, err := tipOf(ctx, g)
 		if err != nil {
-			return err
+			return false, err
 		}
 		files, err := treeAt(ctx, g, tip)
 		if err != nil {
-			return err
+			return false, err
 		}
 		existing := files.notes[commit]
 		texts := make([]string, len(existing))
 		for i, n := range existing {
 			// Without its last newline, which a note may also lack.
 			if texts[i], err = g.Output(ctx, "cat-file", "blob", n.blob); err != nil {
-				return err
+				return false, err
 			}
 		}
+		content := joined(texts)
+		// Also the line of an Add that was faster, which this one starts
+		// again for.
+		if slices.Contains(strings.Split(content, "\n"), line) {
+			return false, nil
+		}
 		lines := line + "\n"
-		if content := joined(texts); content != "" {
+		if content != "" {
 			lines = content + "\n" + lines
 		}
 		// The note stays where it is. If the commit has more than one, the
@@ -325,19 +336,19 @@ func Add(ctx context.Context, g git.Git, commitish, schemaPath, text string) err
 				others = append(others, n.path)
 			}
 		} else if at, err = files.placeFor(commit); err != nil {
-			return err
+			return false, err
 		}
 		_, err = g.WithStdin(strings.NewReader(importOf(tip, committer, at, others, lines))).Output(ctx, "fast-import", "--quiet", "--date-format=raw")
 		if err == nil {
-			return nil
+			return true, nil
 		}
 		// fast-import says the same for a ref that has moved as for all else
 		// that keeps it from updating one.
 		if now, tipErr := tipOf(ctx, g); tipErr != nil || now == tip {
-			return err
+			return false, err
 		}
 	}
-	return fmt.Errorf("%s has moved %d times while a record was to be added to it", Ref, maxTries)
+	return false, fmt.Errorf("%s has moved %d times while a record was to be added to it", Ref, maxTries)
 }
 
 // importOf returns what has "git fast-import" make the commit that has lines

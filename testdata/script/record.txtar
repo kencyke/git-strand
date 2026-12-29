@@ -27,6 +27,12 @@ exec git strand record add --schema any.json refs/strand/snapshots/exp-a/1 '{ "m
 exec git strand record add refs/strand/snapshots/exp-a/1 '{"metrics":{"loss":0.10},"seed":2}' --schema=any.json
 exec git strand record add --schema any.json main '{"metrics":{"loss":0.30},"description":"the start"}'
 
+# A record that the commit has is not added a second time, however it is
+# spaced. The command says so, and that is no failure.
+exec git strand record add --schema any.json refs/strand/snapshots/exp-a/1 '{"metrics": {"loss":0.10}, "seed":2}'
+! stdout .
+stderr '^Nothing is added: the commit has this record already, with this schema\.$'
+
 # Each record comes with its commit and the refs that are this commit. A
 # commit has its records in the order they were added.
 exec sh $WORK/list.sh

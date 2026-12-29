@@ -78,7 +78,7 @@ func TestCheckSchemaPathRefusesWhatIsNoPathOfAFile(t *testing.T) {
 			}
 			repo := recorded(t)
 			repo.Commit("first")
-			if err := record.Add(t.Context(), gitIn(repo.Dir), "HEAD", tt.path, rec("")); err == nil || !strings.HasPrefix(err.Error(), "the schema has to be the path of a file in the commit") {
+			if _, err := record.Add(t.Context(), gitIn(repo.Dir), "HEAD", tt.path, rec("")); err == nil || !strings.HasPrefix(err.Error(), "the schema has to be the path of a file in the commit") {
 				t.Errorf("Add with the schema %q: %v, want it refused as no path", tt.path, err)
 			}
 		})
@@ -144,11 +144,11 @@ func TestASchemaIsGivenTheRecordAndNothingElse(t *testing.T) {
 	addWith(t, repo, commit, "sarif.json", document)
 	addWith(t, repo, commit, "any.json", rec(`"schema":"s.json","record":{"schema":1}`))
 
-	err := record.Add(t.Context(), gitIn(repo.Dir), commit, "strict.json", rec(`"$schema":"strict.json","seed":1`))
+	_, err := record.Add(t.Context(), gitIn(repo.Dir), commit, "strict.json", rec(`"$schema":"strict.json","seed":1`))
 	if _, ok := errors.AsType[*record.MismatchError](err); !ok || !strings.Contains(err.Error(), "does not match strict.json: at '': additional properties '$schema' not allowed") {
 		t.Errorf("Add of a record with a name that its schema does not allow: %v, want a MismatchError", err)
 	}
-	err = record.Add(t.Context(), gitIn(repo.Dir), commit, "sarif.json", rec(`"$schema":"sarif.json","version":"2.1.0"`))
+	_, err = record.Add(t.Context(), gitIn(repo.Dir), commit, "sarif.json", rec(`"$schema":"sarif.json","version":"2.1.0"`))
 	if _, ok := errors.AsType[*record.MismatchError](err); !ok || !strings.Contains(err.Error(), "at '/$schema': value must be 'https://example.com/sarif.json'") {
 		t.Errorf("Add of a record with another \"$schema\" than its schema asks for: %v, want a MismatchError", err)
 	}
@@ -180,7 +180,7 @@ func TestAddRefusesARecordThatIsNotWhatItsSchemaSays(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			err := record.Add(t.Context(), gitIn(repo.Dir), commit, train, tt.record)
+			_, err := record.Add(t.Context(), gitIn(repo.Dir), commit, train, tt.record)
 			if _, ok := errors.AsType[*record.MismatchError](err); !ok || !strings.Contains(err.Error(), tt.want) {
 				t.Errorf("Add(%s): %v, want a MismatchError with %q", tt.record, err, tt.want)
 			}
@@ -305,7 +305,7 @@ func TestAddRefusesASchemaThatIsNone(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.path, func(t *testing.T) {
-			err := record.Add(t.Context(), gitIn(repo.Dir), commit, tt.path, rec(""))
+			_, err := record.Add(t.Context(), gitIn(repo.Dir), commit, tt.path, rec(""))
 			if _, ok := errors.AsType[*record.SchemaError](err); !ok || !strings.Contains(err.Error(), tt.want) {
 				t.Errorf("Add: %v, want a SchemaError with %q", err, tt.want)
 			}
@@ -359,7 +359,7 @@ func TestASchemaMeansWhatItsDraftSays(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.path+" "+tt.rest, func(t *testing.T) {
-			err := record.Add(t.Context(), gitIn(repo.Dir), commit, tt.path, rec(tt.rest))
+			_, err := record.Add(t.Context(), gitIn(repo.Dir), commit, tt.path, rec(tt.rest))
 			switch {
 			case tt.want == "" && err != nil:
 				t.Errorf("Add: %v, want the record taken", err)
@@ -407,7 +407,7 @@ func TestASchemaTakesNumbersAsTheyAreWritten(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.path+" "+tt.rest, func(t *testing.T) {
-			err := record.Add(t.Context(), gitIn(repo.Dir), commit, tt.path, rec(tt.rest))
+			_, err := record.Add(t.Context(), gitIn(repo.Dir), commit, tt.path, rec(tt.rest))
 			switch {
 			case tt.want == "" && err != nil:
 				t.Errorf("Add: %v, want the record taken", err)
@@ -463,7 +463,7 @@ func TestANumberThatCannotBeComparedIsInNoRecord(t *testing.T) {
 	}
 	addWith(t, repo, commit, "limit.json", rec(`"y":1`))
 	for _, l := range lines {
-		if err := record.Add(t.Context(), gitIn(repo.Dir), commit, l.path, rec(l.rest)); err == nil || !strings.Contains(err.Error(), "the number 1e1000001 cannot be compared with another") {
+		if _, err := record.Add(t.Context(), gitIn(repo.Dir), commit, l.path, rec(l.rest)); err == nil || !strings.Contains(err.Error(), "the number 1e1000001 cannot be compared with another") {
 			t.Errorf("Add(%s, %.40s): %v, want the number refused", l.path, l.rest, err)
 		}
 		if _, err := gitIn(repo.Dir).WithStdin(strings.NewReader(stored(l.path, rec(l.rest)))).Output(t.Context(), "notes", "--ref=strand/records", "append", "-F", "-", commit); err != nil {
@@ -548,7 +548,7 @@ func TestASchemaIsTheOneOfTheCommitOfTheRecord(t *testing.T) {
 	addWith(t, repo, first, "s.yaml", loss)
 	addWith(t, repo, second, "s.yaml", accuracy)
 	for commit, text := range map[string]string{first: accuracy, second: loss} {
-		err := record.Add(t.Context(), gitIn(repo.Dir), commit, "s.yaml", text)
+		_, err := record.Add(t.Context(), gitIn(repo.Dir), commit, "s.yaml", text)
 		if _, ok := errors.AsType[*record.MismatchError](err); !ok {
 			t.Errorf("Add(%s, %s): %v, want a MismatchError", commit, text, err)
 		}
@@ -736,7 +736,7 @@ func TestAddAndListEndWhenTheUserInterruptsACheckThatDoesNot(t *testing.T) {
 	})
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
 	defer cancel()
-	if err := record.Add(ctx, gitIn(repo.Dir), commit, "s.json", rec("")); !errors.Is(err, context.DeadlineExceeded) {
+	if _, err := record.Add(ctx, gitIn(repo.Dir), commit, "s.json", rec("")); !errors.Is(err, context.DeadlineExceeded) {
 		t.Errorf("Add: %v, want it to end as its context does", err)
 	}
 
@@ -767,7 +767,7 @@ func TestManyNumbersThatAreFarFromThePoint(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
 	defer cancel()
-	if err := record.Add(ctx, gitIn(repo.Dir), commit, "limit.json", many); !errors.Is(err, context.DeadlineExceeded) {
+	if _, err := record.Add(ctx, gitIn(repo.Dir), commit, "limit.json", many); !errors.Is(err, context.DeadlineExceeded) {
 		t.Errorf("Add: %v, want it to end as its context does", err)
 	}
 	// On standard input: an argument of a command is not that long.

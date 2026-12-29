@@ -320,7 +320,7 @@ train | git strand record add \-\-schema schemas/train.schema.yaml refs/strand/s
 .fi
 .RE
 .PP
-The record is stored on one line, without the whitespace between its parts, with <path> next to it. A commit can have any number of records, as one for each run of an experiment. They are lines that git merges: after "git notes merge \-s cat_sort_uniq", which puts the records of two repositories together, two records of a commit that are the same to the letter are one, and the records of a commit are in the order of their text. So have in a record what tells its run from the others, as a seed, a time or an id, and have the schema ask for it.
+The record is stored on one line, without the whitespace between its parts, with <path> next to it. A commit can have any number of records, as one for each run of an experiment, and each of them once. If the commit has the record already, the same to the letter and with the same <path>, the command adds nothing, says so on standard error, and does not fail: run again, it leaves no second line. git has it the same way where it merges the lines: after "git notes merge \-s cat_sort_uniq", which puts the records of two repositories together, two records of a commit that are the same to the letter are one, and the records of a commit are in the order of their text. So have in a record what tells its run from the others, as a seed, a time or an id, and have the schema ask for it.
 .PP
 If <json> is no record, or not what its schema says, the command fails and says why, with the place in the record as a JSON pointer:
 .PP

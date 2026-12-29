@@ -70,7 +70,7 @@ func add(t *testing.T, repo gittest.Repo, commitish, text string) {
 // at path.
 func addWith(t *testing.T, repo gittest.Repo, commitish, path, text string) {
 	t.Helper()
-	if err := record.Add(t.Context(), gitIn(repo.Dir), commitish, path, text); err != nil {
+	if _, err := record.Add(t.Context(), gitIn(repo.Dir), commitish, path, text); err != nil {
 		t.Fatalf("Add(%s, %s, %s): %v", commitish, path, text, err)
 	}
 }
@@ -155,6 +155,51 @@ func TestAddPutsEachRecordOnALineOfTheNoteOfItsCommit(t *testing.T) {
 	// One commit of the notes for each record, by the one who added it.
 	if got := repo.Git("log", "--format=%an: %s", record.Ref); got != strings.TrimSuffix(strings.Repeat("Test Author: Notes added by 'git strand record add'\n", 3), "\n") {
 		t.Errorf("the history of the notes is %q", got)
+	}
+}
+
+// The records of a commit are a set, as "git notes merge -s cat_sort_uniq" has
+// them. With a second line for a record that is added again, how many lines
+// a record has would depend on which repository pushed first.
+func TestAddAddsNoRecordThatTheCommitHas(t *testing.T) {
+	repo := recorded(t)
+	repo.WriteFile("other.json", anySchema)
+	first := repo.Commit("first")
+	second := repo.Commit("second")
+	add(t, repo, second, rec(`"seed":1,"loss":0.1`))
+	add(t, repo, second, rec(`"seed":2`))
+	// A line that "git notes" wrote is one as well.
+	repo.Git("notes", "--ref=strand/records", "append", "-m", kept(`"by":"hand"`), second)
+	tip := repo.Git("rev-parse", record.Ref)
+	note := repo.Git("notes", "--ref=strand/records", "show", second)
+
+	// However it is spaced: a record is stored without the whitespace.
+	for _, text := range []string{rec(`"seed":1,"loss":0.1`), `{ "seed": 1, "loss": 0.1 }`, rec(`"seed":2`), rec(`"by":"hand"`)} {
+		if added, err := record.Add(t.Context(), gitIn(repo.Dir), "HEAD", "any.json", text); added || err != nil {
+			t.Errorf("Add(%s) = %t, %v, want false and no error: the commit has the record", text, added, err)
+		}
+	}
+	if got := repo.Git("rev-parse", record.Ref); got != tip {
+		t.Errorf("%s is at %s, want it left at %s", record.Ref, got, tip)
+	}
+
+	// Another record is one whose text is another one, or its schema, or its commit.
+	for _, tt := range []struct{ commitish, path, text string }{
+		{commitish: second, path: "any.json", text: rec(`"loss":0.1,"seed":1`)},
+		{commitish: second, path: "any.json", text: rec(`"seed":1,"loss":0.10`)},
+		{commitish: second, path: "other.json", text: rec(`"seed":1,"loss":0.1`)},
+		{commitish: first, path: "any.json", text: rec(`"seed":1,"loss":0.1`)},
+	} {
+		if added, err := record.Add(t.Context(), gitIn(repo.Dir), tt.commitish, tt.path, tt.text); !added || err != nil {
+			t.Errorf("Add(%s, %s, %s) = %t, %v, want true and no error", tt.commitish, tt.path, tt.text, added, err)
+		}
+	}
+	want := note + "\n" + kept(`"loss":0.1,"seed":1`) + "\n" + kept(`"seed":1,"loss":0.10`) + "\n" + stored("other.json", rec(`"seed":1,"loss":0.1`))
+	if got := repo.Git("notes", "--ref=strand/records", "show", second); got != want {
+		t.Errorf("the note of the second commit is %q, want %q", got, want)
+	}
+	if got, want := repo.Git("notes", "--ref=strand/records", "show", first), kept(`"seed":1,"loss":0.1`); got != want {
+		t.Errorf("the note of the first commit is %q, want %q", got, want)
 	}
 }
 
@@ -545,7 +590,7 @@ func TestARecordIsNoDeeperThanListCanPrint(t *testing.T) {
 		first, second = second, first
 	}
 	add(t, repo, first, deep(9999))
-	if err := record.Add(t.Context(), gitIn(repo.Dir), first, "any.json", deep(10000)); err == nil || err.Error() != want {
+	if _, err := record.Add(t.Context(), gitIn(repo.Dir), first, "any.json", deep(10000)); err == nil || err.Error() != want {
 		t.Errorf("Add of a record that is 10000 deep: %v, want %q", err, want)
 	}
 	if _, err := gitIn(repo.Dir).WithStdin(strings.NewReader(stored("any.json", deep(10000)))).Output(t.Context(), "notes", "--ref=strand/records", "append", "-F", "-", first); err != nil {
@@ -655,7 +700,7 @@ func TestAddAtOnceLosesNoRecord(t *testing.T) {
 	errs := make([]error, writers)
 	for i := range writers {
 		wg.Go(func() {
-			errs[i] = record.Add(t.Context(), gitIn(repo.Dir), commits[i%len(commits)], "any.json", rec(fmt.Sprintf(`"writer":%d`, i)))
+			_, errs[i] = record.Add(t.Context(), gitIn(repo.Dir), commits[i%len(commits)], "any.json", rec(fmt.Sprintf(`"writer":%d`, i)))
 		})
 	}
 	wg.Wait()
@@ -681,6 +726,39 @@ func TestAddAtOnceLosesNoRecord(t *testing.T) {
 	}
 }
 
+// An Add that was too late starts again, and finds the record that it was to
+// add: those that add one record at once leave it there once. More than one
+// of them can have added it, with the very same commit of the notes, which
+// two make in the same second.
+func TestAddAtOnceOfOneRecordAddsItOnce(t *testing.T) {
+	repo := recorded(t)
+	commit := repo.Commit("one")
+	const writers = 12
+
+	var wg sync.WaitGroup
+	errs := make([]error, writers)
+	added := make([]bool, writers)
+	for i := range writers {
+		wg.Go(func() {
+			added[i], errs[i] = record.Add(t.Context(), gitIn(repo.Dir), commit, "any.json", rec(`"seed":1`))
+		})
+	}
+	wg.Wait()
+	if err := errors.Join(errs...); err != nil {
+		t.Fatal(err)
+	}
+
+	if !slices.Contains(added, true) {
+		t.Errorf("none of %d has added the record", writers)
+	}
+	if got := repo.Git("notes", "--ref=strand/records", "show", commit); got != kept(`"seed":1`) {
+		t.Errorf("the note is %q, want the record once", got)
+	}
+	if got := repo.Git("rev-list", "--count", record.Ref); got != "1" {
+		t.Errorf("the notes have %s commits, want one", got)
+	}
+}
+
 // A snapshot at refs/origin/main has the short name of the remote-tracking
 // branch refs/remotes/origin/main, and git takes the snapshot. It says so to
 // whoever runs "git notes add origin/main", and Add passes that on.
@@ -694,7 +772,7 @@ func TestAddShowsWhatGitWarnsOfTheNameOfTheCommit(t *testing.T) {
 	var warnings bytes.Buffer
 	g := git.New(proc.Runner{Stderr: &warnings}).In(repo.Dir)
 
-	if err := record.Add(t.Context(), g, "origin/main", "any.json", rec(`"seed":1`)); err != nil {
+	if _, err := record.Add(t.Context(), g, "origin/main", "any.json", rec(`"seed":1`)); err != nil {
 		t.Fatal(err)
 	}
 	if got := repo.Git("notes", "--ref=strand/records", "list"); !strings.HasSuffix(got, " "+tried) || strings.Contains(got, "\n") {
@@ -706,10 +784,10 @@ func TestAddShowsWhatGitWarnsOfTheNameOfTheCommit(t *testing.T) {
 
 	// Nothing where git has nothing to say, and nothing twice where it fails.
 	warnings.Reset()
-	if err := record.Add(t.Context(), g, "refs/remotes/origin/main", "any.json", rec(`"seed":2`)); err != nil {
+	if _, err := record.Add(t.Context(), g, "refs/remotes/origin/main", "any.json", rec(`"seed":2`)); err != nil {
 		t.Fatal(err)
 	}
-	if err := record.Add(t.Context(), g, "nosuch", "any.json", rec(`"seed":3`)); err == nil || err.Error() != "'nosuch' names no commit" {
+	if _, err := record.Add(t.Context(), g, "nosuch", "any.json", rec(`"seed":3`)); err == nil || err.Error() != "'nosuch' names no commit" {
 		t.Errorf("Add(nosuch) = %v, want that it names no commit", err)
 	}
 	if got := warnings.String(); got != "" {
@@ -731,7 +809,7 @@ func TestAddRefusesAndWritesNothing(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			err := record.Add(t.Context(), gitIn(repo.Dir), tt.commitish, tt.schema, tt.record)
+			_, err := record.Add(t.Context(), gitIn(repo.Dir), tt.commitish, tt.schema, tt.record)
 			if err == nil || !strings.Contains(err.Error(), tt.want) {
 				t.Errorf("Add(%s, %s, %s): %v, want an error with %q", tt.commitish, tt.schema, tt.record, err, tt.want)
 			}
@@ -883,7 +961,7 @@ func TestANotesRefThatIsNoCommitIsRefused(t *testing.T) {
 	repo.Git("update-ref", record.Ref, repo.Git("rev-parse", "HEAD^{tree}"))
 
 	const want = "refs/notes/strand/records is no commit"
-	if err := record.Add(t.Context(), gitIn(repo.Dir), "HEAD", "any.json", rec("")); err == nil || err.Error() != want {
+	if _, err := record.Add(t.Context(), gitIn(repo.Dir), "HEAD", "any.json", rec("")); err == nil || err.Error() != want {
 		t.Errorf("Add: %v, want %q", err, want)
 	}
 	if _, _, err := list(t, repo); err == nil || err.Error() != want {

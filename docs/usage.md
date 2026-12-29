@@ -325,7 +325,7 @@ git notes --ref=strand/records merge -s cat_sort_uniq FETCH_HEAD
 
 The copy has a name for each shell. Under one name for all, a session whose copy another one has just deleted would merge into nothing, and put the records of the remote in place of those of this repository.
 
-After such a merge the records of a commit are sorted as text, and two that are the same to the letter are one: a commit with `{"passed":true}` from each of three runs has it once. So what tells one run from another, as a seed, a time or an id, belongs in the record. The schema can ask for it, as the one above does with `seed`.
+The records of a commit are a set. `git strand record add` adds no record that the commit has, to the letter and with the same schema: it says so, and that is no failure, so a command that is run again leaves no second line. The merge has it the same way: after it the records of a commit are sorted as text, and two that are the same to the letter are one. A commit with `{"passed":true}` from each of three runs has it once. So what tells one run from another, as a seed, a time or an id, belongs in the record. The schema can ask for it, as the one above does with `seed`.
 
 `git strand record list` prints a record only where the commit of the record is in the repository, as the schema is read from it. The records of commits that are not there are left out, and standard error says how many they are:
 

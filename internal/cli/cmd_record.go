@@ -91,7 +91,7 @@ func recordAddCommand() *cli.Command {
     git strand record add --schema schemas/train.schema.yaml refs/strand/snapshots/exp-a/1 - <metrics.json
     train | git strand record add --schema schemas/train.schema.yaml refs/strand/snapshots/exp-a/1 -
 
-The record is stored on one line, without the whitespace between its parts, with <path> next to it. A commit can have any number of records, as one for each run of an experiment. They are lines that git merges: after "git notes merge -s cat_sort_uniq", which puts the records of two repositories together, two records of a commit that are the same to the letter are one, and the records of a commit are in the order of their text. So have in a record what tells its run from the others, as a seed, a time or an id, and have the schema ask for it.
+The record is stored on one line, without the whitespace between its parts, with <path> next to it. A commit can have any number of records, as one for each run of an experiment, and each of them once. If the commit has the record already, the same to the letter and with the same <path>, the command adds nothing, says so on standard error, and does not fail: run again, it leaves no second line. git has it the same way where it merges the lines: after "git notes merge -s cat_sort_uniq", which puts the records of two repositories together, two records of a commit that are the same to the letter are one, and the records of a commit are in the order of their text. So have in a record what tells its run from the others, as a seed, a time or an id, and have the schema ask for it.
 
 If <json> is no record, or not what its schema says, the command fails and says why, with the place in the record as a JSON pointer:
 
@@ -131,11 +131,15 @@ Commands that add records at once, to the same commit or to different ones, lose
 			if _, err := record.Check(text); err != nil {
 				return newUsageError(cmd, fmt.Errorf("invalid record: %w", err))
 			}
-			err := record.Add(ctx, gitFrom(ctx), args[0], schemaPath, text)
+			added, err := record.Add(ctx, gitFrom(ctx), args[0], schemaPath, text)
 			// The schema is in the commit: only Add knows of this one.
 			if _, ok := errors.AsType[*record.MismatchError](err); ok {
 				return newUsageError(cmd, fmt.Errorf("invalid record: %w", err))
 			}
+			if err != nil || added {
+				return err
+			}
+			_, err = fmt.Fprintln(cmd.Root().ErrWriter, "Nothing is added: the commit has this record already, with this schema.")
 			return err
 		},
 	}
