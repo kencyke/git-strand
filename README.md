@@ -19,7 +19,7 @@ git-strand is for running multiple sessions of a coding agent in one repository 
 
 - **Worktrees that are ready to work in.** `git worktree add` leaves the submodules of a new worktree unpopulated and gives it none of the files that git ignores, such as `.env`. `git strand worktree add` checks out the submodules, recursively, and copies the ignored files that `.worktreeinclude` lists.
 - **Removal that does not lose work.** `git strand worktree remove` lists the changes, untracked files and commits that would go with the worktree, and removes nothing. `--force` removes it all the same.
-- **Snapshots that leave the branch alone.** `git strand snapshot create` records the working tree, with the changes that are not committed and the files that are not tracked, as a commit under `refs/strand/snapshots/`. The branch, `HEAD` and the index stay as they are, and hooks such as `pre-commit` and `commit-msg` do not run.
+- **Snapshots that leave the branch alone.** `git strand snapshot create` records the working tree, with the changes that are not committed and the files that are not tracked, as a commit under a ref that you name, as `refs/strand/snapshots/fix-login`. The branch, `HEAD` and the index stay as they are, and hooks such as `pre-commit` and `commit-msg` do not run.
 - **Records on the commits they are about.** `git strand record add` writes what is known of a commit only after it is made, as the result of an experiment, as a JSON record into a note of that commit, and only if the record is what its schema says. Every record is added with a JSON Schema of yours, a file of that commit in JSON or YAML, so what `git strand record list` prints has been checked. Sessions that add records at once lose none of them. `git strand record list` prints the records of all commits as JSON Lines, one JSON object on each line, for `jq` or a database.
 - **git for everything else.** A snapshot is a commit with a ref, so `git push`, `git merge`, `git cherry-pick` and `git notes` work on it as on any other.
 - **Made to be scripted.** A command prints its result, a path or a commit id, on standard output and everything else on standard error. `--verbose` prints each git command before it runs.
@@ -78,9 +78,8 @@ git strand completion bash   # or zsh, fish; `git strand completion -h` says whe
 | `git strand worktree add <name> [<commit-ish>]` | creates a worktree with its submodules and the ignored files it needs |
 | `git strand worktree path <name>` | prints the path of a worktree |
 | `git strand worktree remove <name>` | removes a worktree unless work would be lost with it |
-| `git strand snapshot create <name>` | makes a commit of the working tree and a ref for it |
-| `git strand snapshot ref <name>` | prints the ref of a snapshot |
-| `git strand snapshot remove <name>...` | removes the refs of snapshots |
+| `git strand snapshot create <ref>` | makes a commit of the working tree and the ref for it |
+| `git strand snapshot remove <ref>...` | removes the refs of snapshots |
 | `git strand record add --schema <path> <commit-ish> <json>` | adds a record to the records of a commit |
 | `git strand record list` | prints the records of all commits as JSON Lines |
 | `git strand completion bash\|zsh\|fish` | prints a shell completion script |
@@ -95,10 +94,9 @@ git strand completion bash   # or zsh, fish; `git strand completion -h` says whe
 | Name | Meaning | Default |
 |---|---|---|
 | `strand.worktreeDir` | git configuration variable: the directory that holds the worktrees. A relative value is relative to the main working tree. | `.worktrees` |
-| `strand.snapshotPrefix` | git configuration variable: the place of the refs of the snapshots | `refs/strand/snapshots` |
 | `.worktreeinclude` | file at the top of the working tree, in the syntax of `.gitignore`: the ignored files that `git strand worktree add` copies into a new worktree | nothing is copied |
 
-[docs/usage.md](docs/usage.md) says why to move the worktrees out of the main working tree, shows a `.worktreeinclude`, and has the places for the snapshots of several people who work in one repository. The manual page has the rules for all three.
+[docs/usage.md](docs/usage.md) says why to move the worktrees out of the main working tree and shows a `.worktreeinclude`. The manual page has the rules for both.
 
 ## Resources
 
