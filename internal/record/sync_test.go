@@ -353,15 +353,20 @@ func TestPushBringsBackWhatTheRemoteHasLost(t *testing.T) {
 	bob.Git("notes", "--ref=strand/records", "merge", "--quiet", "-s", "cat_sort_uniq", "FETCH_HEAD")
 	bob.Git("push", "--quiet", "origin", record.Ref)
 	add(t, alice, commits[0], rec(`"n":3`))
-	for name, change := range map[string][]string{
-		"nothing": {"rev-parse", "HEAD"},
-		"reset":   {"update-ref", record.Ref, first},
-		"deleted": {"update-ref", "-d", record.Ref},
+	// In this order: Alice gets the record of Bob with the first push. She has
+	// nothing to bring back if the remote loses it before that.
+	for _, change := range []struct {
+		name string
+		args []string
+	}{
+		{"nothing", []string{"rev-parse", "HEAD"}},
+		{"reset", []string{"update-ref", record.Ref, first}},
+		{"deleted", []string{"update-ref", "-d", record.Ref}},
 	} {
-		remote.Git(change...)
+		remote.Git(change.args...)
 		push(t, alice)
 		if got, want := remote.Git("notes", "--ref=strand/records", "show", commits[0]), kept(`"n":1`)+"\n"+kept(`"n":2`)+"\n"+kept(`"n":3`); got != want {
-			t.Errorf("%s: the remote has\n%s\nwant\n%s", name, got, want)
+			t.Errorf("%s: the remote has\n%s\nwant\n%s", change.name, got, want)
 		}
 	}
 }
