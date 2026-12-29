@@ -50,7 +50,11 @@ To take out one record, write the other lines back, once the note is read and ha
 
 <line> is the line as "show" prints it, with the schema, and with the record without the whitespace between its parts: any other spelling is no line of the note, and the commands fail and write nothing, as they do if "show" fails. The three belong together: "git notes add -f -F -" removes the whole note if it is given nothing, which is what the last record of a commit needs, and what a "show" that failed would give it. A line that is there more than once goes as often. "git notes" reads the note of the very object that <commit> names, and the records are on the commit: for an annotated tag, write "<tag>^{commit}".
 
-"prune" does not ask why a commit is not here. It also takes out the records of a commit that was only never fetched, and the next push takes them from the remote. So fetch the commits first whose records are to stay.
+"prune" does not ask why a commit is not here. It also takes out the records of a commit that was only never fetched, and the next push takes them from the remote. So fetch the commits first whose records are to stay. This prints the refs of the remote whose commits are not here, wherever they are, as in a place that somebody has named with strand.snapshotPrefix:
+
+    git ls-remote <remote> | while read -r commit ref; do git cat-file -e "$commit" 2>/dev/null || echo "$ref"; done
+
+A commit that nobody has pushed is not among them, and its records go with "prune" as well. So where several people add records, take out those of a snapshot of your own with "git notes --ref=strand/records remove <commit>", and leave "prune" alone.
 
 "git notes" writes without looking whether a record was added since it read the notes, also when it merges. A "git strand record add" at that moment loses its record, and neither command says so. While sessions add records, change a copy of the ref, which git puts in place only if nothing was added:
 

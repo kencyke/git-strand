@@ -98,7 +98,7 @@ git strand completion bash   # or zsh, fish; `git strand completion -h` says whe
 | `strand.snapshotPrefix` | git configuration variable: the place of the refs of the snapshots | `refs/strand/snapshots` |
 | `.worktreeinclude` | file at the top of the working tree, in the syntax of `.gitignore`: the ignored files that `git strand worktree add` copies into a new worktree | nothing is copied |
 
-[docs/usage.md](docs/usage.md) says why to move the worktrees out of the main working tree and shows a `.worktreeinclude`. The manual page has the rules for all three.
+[docs/usage.md](docs/usage.md) says why to move the worktrees out of the main working tree, shows a `.worktreeinclude`, and has the places for the snapshots of several people who work in one repository. The manual page has the rules for all three.
 
 ## Resources
 

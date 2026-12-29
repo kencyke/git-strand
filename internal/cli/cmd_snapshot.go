@@ -34,6 +34,13 @@ The ref of the snapshot <name> is then refs/<prefix>/<name>, and that is what th
 
 The snapshots that exist are not moved to a new place, and "create" and "remove" no longer find them.
 
+Several people who push to one remote each take a place of their own, so that a name is one snapshot, and all of them below one place, so that one fetch brings the snapshots of all:
+
+    git config strand.snapshotPrefix refs/strand/snapshots/<person>
+    git fetch <remote> 'refs/strand/snapshots/*:refs/strand/snapshots/*'
+
+Then nobody makes snapshots in refs/strand/snapshots itself. git has either a ref or refs below it under one name: of a snapshot there with the name of a person, and the snapshots of that person, the remote refuses whichever is pushed second. A place right below refs/, as refs/<person>, has git read "<person>/<name>" as the snapshot <name>, and no longer as a branch of that name or as the branch <name> of a remote <person>.
+
 The place has to be below refs/ and outside of the refs that git, GitHub and GitLab keep for themselves. Those of git are refs/heads, refs/tags, refs/remotes, refs/stash, refs/notes, refs/replace, refs/original, refs/prefetch, refs/bundles, refs/namespaces and refs/git-p4-tmp, and refs/bisect, refs/worktree and refs/rewritten, which each worktree has for itself. That of GitHub is refs/pull, and those of GitLab are refs/merge-requests, refs/keep-around, refs/environments, refs/pipelines, refs/tmp and refs/workloads.
 
 A name has parts separated by '/', which start with a letter or a digit and have only letters, digits, '.', '_' and '-'.`,

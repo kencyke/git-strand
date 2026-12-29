@@ -170,6 +170,17 @@ git push <remote> "$(git strand snapshot ref <name>)"
 .PP
 The snapshots that exist are not moved to a new place, and "create" and "remove" no longer find them.
 .PP
+Several people who push to one remote each take a place of their own, so that a name is one snapshot, and all of them below one place, so that one fetch brings the snapshots of all:
+.PP
+.RS "4"
+.nf
+git config strand.snapshotPrefix refs/strand/snapshots/<person>
+git fetch <remote> 'refs/strand/snapshots/*:refs/strand/snapshots/*'
+.fi
+.RE
+.PP
+Then nobody makes snapshots in refs/strand/snapshots itself. git has either a ref or refs below it under one name: of a snapshot there with the name of a person, and the snapshots of that person, the remote refuses whichever is pushed second. A place right below refs/, as refs/<person>, has git read "<person>/<name>" as the snapshot <name>, and no longer as a branch of that name or as the branch <name> of a remote <person>.
+.PP
 The place has to be below refs/ and outside of the refs that git, GitHub and GitLab keep for themselves. Those of git are refs/heads, refs/tags, refs/remotes, refs/stash, refs/notes, refs/replace, refs/original, refs/prefetch, refs/bundles, refs/namespaces and refs/git\-p4\-tmp, and refs/bisect, refs/worktree and refs/rewritten, which each worktree has for itself. That of GitHub is refs/pull, and those of GitLab are refs/merge\-requests, refs/keep\-around, refs/environments, refs/pipelines, refs/tmp and refs/workloads.
 .PP
 A name has parts separated by '/', which start with a letter or a digit and have only letters, digits, '.', '_' and '\-'.
@@ -289,7 +300,15 @@ lines=$(git notes \-\-ref=strand/records show <commit>) &&
 .PP
 <line> is the line as "show" prints it, with the schema, and with the record without the whitespace between its parts: any other spelling is no line of the note, and the commands fail and write nothing, as they do if "show" fails. The three belong together: "git notes add \-f \-F \-" removes the whole note if it is given nothing, which is what the last record of a commit needs, and what a "show" that failed would give it. A line that is there more than once goes as often. "git notes" reads the note of the very object that <commit> names, and the records are on the commit: for an annotated tag, write "<tag>^{commit}".
 .PP
-"prune" does not ask why a commit is not here. It also takes out the records of a commit that was only never fetched, and the next push takes them from the remote. So fetch the commits first whose records are to stay.
+"prune" does not ask why a commit is not here. It also takes out the records of a commit that was only never fetched, and the next push takes them from the remote. So fetch the commits first whose records are to stay. This prints the refs of the remote whose commits are not here, wherever they are, as in a place that somebody has named with strand.snapshotPrefix:
+.PP
+.RS "4"
+.nf
+git ls\-remote <remote> | while read \-r commit ref; do git cat\-file \-e "$commit" 2>/dev/null || echo "$ref"; done
+.fi
+.RE
+.PP
+A commit that nobody has pushed is not among them, and its records go with "prune" as well. So where several people add records, take out those of a snapshot of your own with "git notes \-\-ref=strand/records remove <commit>", and leave "prune" alone.
 .PP
 "git notes" writes without looking whether a record was added since it read the notes, also when it merges. A "git strand record add" at that moment loses its record, and neither command says so. While sessions add records, change a copy of the ref, which git puts in place only if nothing was added:
 .PP
