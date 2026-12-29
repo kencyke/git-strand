@@ -71,7 +71,7 @@ func recordAddCommand() *cli.Command {
     git strand record add --schema schemas/train.schema.yaml refs/strand/snapshots/exp-a/1 - <metrics.json
     train | git strand record add --schema schemas/train.schema.yaml refs/strand/snapshots/exp-a/1 -
 
-The record is stored on one line, without the whitespace between its parts, with <path> next to it. A commit can have any number of records, as one for each run of an experiment, and each of them once. If the commit has the record already, the same to the letter and with the same <path>, the command adds nothing, says so on standard error, and does not fail: run again, it leaves no second line. The same goes for the records of two people: where "git strand record fetch" puts them together, two records of a commit that are the same to the letter are one. A commit can be that of several people, as a snapshot of a working tree without changes is HEAD itself. So have in a record what tells its run from all others, as an id with the name of whoever runs it, and have the schema ask for it.
+The record is stored on one line, without the whitespace between its parts, with <path> next to it. A control character in a text, and one that turns the direction of the text, is stored as its escape, as \u009b for U+009B: a terminal acts on these, and the record is the same JSON. "git strand record list" prints a line that "git notes" has written in the same way. A commit can have any number of records, as one for each run of an experiment, and each of them once. If the commit has the record already, the same to the letter and with the same <path>, the command adds nothing, says so on standard error, and does not fail: run again, it leaves no second line. The same goes for the records of two people: where "git strand record fetch" puts them together, two records of a commit that are the same to the letter are one. A commit can be that of several people, as a snapshot of a working tree without changes is HEAD itself. So have in a record what tells its run from all others, as an id with the name of whoever runs it, and have the schema ask for it.
 
 If <json> is no record, or not what its schema says, the command fails and says why, with the place in the record as a JSON pointer:
 
@@ -285,7 +285,7 @@ func recordListCommand() *cli.Command {
 
     {"commit":"1a2b3c4...","refs":["refs/strand/snapshots/exp-a/1"],"schema":"schemas/train.schema.yaml","record":{"metrics":{"loss":0.12},"seed":1}}
 
-"commit" is the full id of the commit that the record is on, "refs" are the refs that are this commit, "schema" is the path of the schema that the record was added with, and "record" is the record as it was added. The lines are in the order of the commit ids, and those of one commit in the order of its note. Sorting and choosing are left to the reader:
+"commit" is the full id of the commit that the record is on, "refs" are the refs that are this commit, "schema" is the path of the schema that the record was added with, and "record" is the record as it is stored. The lines are in the order of the commit ids, and those of one commit in the order of its note. Sorting and choosing are left to the reader:
 
     git strand record list | jq -s 'map(select(.record.metrics.loss? | numbers)) | sort_by(.record.metrics.loss)'
 

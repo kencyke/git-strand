@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"unicode"
 
 	"github.com/kencyke/git-strand/internal/git"
 	"github.com/kencyke/git-strand/internal/proc"
@@ -896,6 +897,45 @@ func TestListLeavesOutTheRefsWithOtherNamesThanSnapshotsHave(t *testing.T) {
 	want := fmt.Sprintf("{\"commit\":\"%s\",\"refs\":[\"refs/heads/main\",\"refs/strand/snapshots/exp-a/1\"],\"schema\":\"any.json\",\"record\":{\"seed\":1}}\n", base)
 	if out != want || messages != "" || err != nil {
 		t.Errorf("List printed\n%sand told the user %q, with error %v; want\n%s", out, messages, err, want)
+	}
+}
+
+// JSON takes U+007F and U+0080 to U+009F as they are in a text, and a terminal
+// takes some of them for the start of a command, as U+009B. A record of
+// somebody else can have them.
+func TestControlCharactersAreEscapes(t *testing.T) {
+	repo := recorded(t)
+	commit := repo.Commit("first")
+	// U+202E turns the text around, and the others are controls. A space of
+	// another kind and a letter with an accent are no such characters.
+	const text, shown = "a\u009b2Jb\u007fc\u0085\u202ed 日本語　é", `a\u009b2Jb\u007fc\u0085\u202ed 日本語　é`
+	add(t, repo, commit, rec(`"k":"`+text+`"`))
+	if got, want := repo.Git("notes", "--ref=strand/records", "show", commit), kept(`"k":"`+shown+`"`); got != want {
+		t.Fatalf("the note is %q, want %q", got, want)
+	}
+	// "git notes" writes them as they are.
+	repo.Git("notes", "--ref=strand/records", "append", "-m", kept(`"other":"`+text+`"`), commit)
+	out, messages, err := list(t, repo)
+	if err != nil || messages != "" {
+		t.Fatalf("List: %v, with messages %q", err, messages)
+	}
+	if strings.ContainsFunc(out, func(r rune) bool { return r != '\n' && (unicode.IsControl(r) || r == 0x202e) }) {
+		t.Errorf("List prints %q", out)
+	}
+	// What List prints is what Add has already, and what Remove takes.
+	for _, name := range []string{"k", "other"} {
+		for _, written := range []string{text, shown} {
+			if added, err := record.Add(t.Context(), gitIn(repo.Dir), commit, "any.json", rec(`"`+name+`":"`+written+`"`)); err != nil || added {
+				t.Errorf("Add of %s = %t, %v, want that the commit has the record", name, added, err)
+			}
+		}
+		if !strings.Contains(out, `"record":{"`+name+`":"`+shown+`"}`) {
+			t.Errorf("List prints %q, want %s with %s", out, name, shown)
+		}
+		remove(t, repo, commit, rec(`"`+name+`":"`+shown+`"`))
+	}
+	if got := recordsOf(t, repo); len(got) != 0 {
+		t.Errorf("the records %q are left", got)
 	}
 }
 

@@ -20,6 +20,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/kencyke/git-strand/internal/git"
 	"github.com/kencyke/git-strand/internal/snapshot"
@@ -80,7 +82,8 @@ func checkRecord(value jsontext.Value) (string, error) {
 	if err := checkNumbers(value); err != nil {
 		return "", err
 	}
-	return string(value), nil
+	// In one form, so that what List prints is what Remove takes.
+	return string(escaped(value)), nil
 }
 
 // errTooDeep reports a record that is nested deeper than maxDepth.
@@ -165,7 +168,7 @@ type stored struct {
 // and the path of its schema, without its newline.
 func storedOf(schemaPath, record string) (string, error) {
 	line, err := json.Marshal(stored{Schema: schemaPath, Record: jsontext.Value(record)}, jsontext.PreserveRawStrings(true))
-	return string(line), err
+	return string(escaped(line)), err
 }
 
 // parseLine returns the record that text, a line of a note, has, as Check
@@ -301,7 +304,9 @@ func Add(ctx context.Context, g git.Git, commitish, schemaPath, text string) (ad
 		}
 		// Also the line of an Add that was faster, which this one starts
 		// again for.
-		if slices.Contains(strings.Split(content, "\n"), line) {
+		// A line of "git notes" can have a character as it is that Check
+		// has as an escape.
+		if slices.ContainsFunc(strings.Split(content, "\n"), func(has string) bool { return string(escaped([]byte(has))) == line }) {
 			return nil
 		}
 		lines := line
@@ -683,7 +688,39 @@ type listed struct {
 // lineOf returns the line that List prints for a record of commit, which
 // refs are, without its newline.
 func lineOf(commit string, refs []string, schemaPath, record string) ([]byte, error) {
-	return json.Marshal(listed{Commit: commit, Refs: refs, Schema: schemaPath, Record: jsontext.Value(record)}, jsontext.PreserveRawStrings(true))
+	line, err := json.Marshal(listed{Commit: commit, Refs: refs, Schema: schemaPath, Record: jsontext.Value(record)}, jsontext.PreserveRawStrings(true))
+	return escaped(line), err
+}
+
+// actedOn reports whether a terminal does something with r other than to show
+// it: a control character, or one that turns the direction of the text.
+func actedOn(r rune) bool {
+	return unicode.IsControl(r) || unicode.Is(unicode.Bidi_Control, r)
+}
+
+// escaped returns text, which is JSON, with each character that a terminal
+// acts on written as an escape. That is the same JSON to whoever reads it.
+//
+// JSON has U+007F and U+0080 to U+009F in a string as they are, and a terminal
+// takes some of these for the start of a command, as U+009B: a record of
+// somebody else could clear the screen of whoever lists it, or show its
+// letters in another order. Check returns a record in this form, so Add stores
+// it so, and List prints a line of "git notes" in it as well.
+func escaped(text []byte) []byte {
+	if !bytes.ContainsFunc(text, actedOn) {
+		return text
+	}
+	out := make([]byte, 0, len(text)+16)
+	for len(text) > 0 {
+		r, size := utf8.DecodeRune(text)
+		if actedOn(r) {
+			out = fmt.Appendf(out, `\u%04x`, r)
+		} else {
+			out = append(out, text[:size]...)
+		}
+		text = text[size:]
+	}
+	return out
 }
 
 // refsOf returns the names of the refs of the repository, sorted, by the
