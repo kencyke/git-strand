@@ -118,23 +118,12 @@ func Fetch(ctx context.Context, g git.Git, remote string, patterns []string, mes
 			return err
 		}
 	}
-	there, err := g.RemoteRefs(ctx, remote, patterns...)
+	there, err := snapshotsOf(ctx, g, remote, patterns)
 	if err != nil {
 		return err
 	}
-	// git takes a pattern for the end of a name as well.
-	maps.DeleteFunc(there, func(ref, _ string) bool {
-		return !slices.ContainsFunc(patterns, func(pattern string) bool {
-			place, all := strings.CutSuffix(pattern, patternEnd)
-			return ref == pattern || all && strings.HasPrefix(ref, place+"/")
-		})
-	})
-	for _, pattern := range patterns {
-		if !strings.HasSuffix(pattern, patternEnd) && there[pattern] == "" {
-			return fmt.Errorf("%s has no snapshot %s", git.PrintableRemote(remote), pattern)
-		}
-	}
 	var fetched, before []string
+	changes := 0
 	for unmoved := 0; ; unmoved++ {
 		here, err := refsHere(ctx, g)
 		if err != nil {
@@ -146,8 +135,47 @@ func Fetch(ctx context.Context, g git.Git, remote string, patterns []string, mes
 		}
 		before = missing
 		if slices.ContainsFunc(missing, func(ref string) bool { _, has := slices.BinarySearch(fetched, ref); return !has }) {
-			if err := g.FetchObjects(ctx, remote, false, missing...); err != nil {
-				return err
+			failed := g.FetchObjects(ctx, remote, false, missing...)
+			if ctx.Err() != nil {
+				return failed
+			}
+			// Somebody can have changed the snapshots of the remote since it
+			// was asked. git fails as a whole for one that is deleted, and
+			// gets another commit than the one named for one that is made
+			// again.
+			complete := failed == nil
+			if complete {
+				objects := make([]string, len(missing))
+				for i, ref := range missing {
+					objects[i] = there[ref]
+				}
+				if complete, err = g.HasObjects(ctx, objects); err != nil {
+					return err
+				}
+			}
+			if !complete {
+				now, err := snapshotsOf(ctx, g, remote, patterns)
+				if err != nil {
+					return err
+				}
+				// Only of those that this fetch is about: a fetch that fails
+				// for a reason of its own is not tried again because
+				// somebody has pushed another snapshot.
+				changed := slices.ContainsFunc(missing, func(ref string) bool { return now[ref] != there[ref] })
+				if changes++; changed && changes < maxChanges {
+					there, fetched, before, unmoved = now, nil, nil, -1
+					continue
+				}
+				switch {
+				case failed != nil:
+					return failed
+				case changed:
+					return fmt.Errorf("the snapshots of %s have changed %d times while they were fetched", git.PrintableRemote(remote), changes)
+				default:
+					// Not left to makeRefs, which git refuses then: the
+					// snapshots would be named as ones that have no place.
+					return fmt.Errorf("the fetch from %s has ended without the commits of its snapshots", git.PrintableRemote(remote))
+				}
 			}
 			fetched = missing
 		}
@@ -216,6 +244,32 @@ const (
 	// waitForOthers is how long Fetch waits before that.
 	waitForOthers = 200 * time.Millisecond
 )
+
+// maxChanges bounds how often Fetch starts again because the snapshots of the
+// remote are others than at its last look.
+const maxChanges = 5
+
+// snapshotsOf returns the snapshots of remote that patterns name, with the
+// object that each is.
+func snapshotsOf(ctx context.Context, g git.Git, remote string, patterns []string) (map[string]string, error) {
+	there, err := g.RemoteRefs(ctx, remote, patterns...)
+	if err != nil {
+		return nil, err
+	}
+	// git takes a pattern for the end of a name as well.
+	maps.DeleteFunc(there, func(ref, _ string) bool {
+		return !slices.ContainsFunc(patterns, func(pattern string) bool {
+			place, all := strings.CutSuffix(pattern, patternEnd)
+			return ref == pattern || all && strings.HasPrefix(ref, place+"/")
+		})
+	})
+	for _, pattern := range patterns {
+		if !strings.HasSuffix(pattern, patternEnd) && there[pattern] == "" {
+			return nil, fmt.Errorf("%s has no snapshot %s", git.PrintableRemote(remote), pattern)
+		}
+	}
+	return there, nil
+}
 
 // missingOf returns the refs of there, the snapshots of remote, that can be
 // made next to here, the refs of the repository. Those that cannot are in the

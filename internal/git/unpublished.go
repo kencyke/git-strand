@@ -153,6 +153,20 @@ func (g Git) HasCommit(ctx context.Context, id string) (bool, error) {
 	return err == nil, err
 }
 
+// HasObjects reports whether the repository has all of the objects ids. A
+// partial clone is not asked to fetch one that it lacks.
+func (g Git) HasObjects(ctx context.Context, ids []string) (bool, error) {
+	if len(ids) == 0 {
+		return true, nil
+	}
+	out, err := g.WithEnv(noLazyFetch).WithStdin(strings.NewReader(strings.Join(ids, "\n")+"\n")).Output(ctx, "cat-file", "--batch-check=%(objecttype)")
+	if err != nil {
+		return false, err
+	}
+	// "<id> missing" for one that is not here.
+	return !strings.Contains(out, " missing"), nil
+}
+
 // WithoutLazyFetch returns a Git that asks the repository alone. In a partial
 // clone, git fetches an object that it is asked about and lacks from the
 // remote; here it says that the object is missing, as in any other clone.

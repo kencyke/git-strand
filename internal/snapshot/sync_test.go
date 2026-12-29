@@ -352,6 +352,89 @@ func TestFetchWaitsForALockNextToOneThatStays(t *testing.T) {
 	}
 }
 
+// A fetch that ends well without the commits is no fetch of snapshots that
+// have no place here: they are not named as such, with the status for that.
+func TestFetchFailsWithoutTheCommits(t *testing.T) {
+	_, alice, bob := twoClones(t)
+	alice.Commit("more")
+	alice.Git("push", "--quiet", "origin", "HEAD:"+aliceRef)
+	bin := t.TempDir()
+	script := fmt.Sprintf("#!/bin/sh\nPATH=%q\ncase \" $* \" in *\" fetch \"*) exit 0 ;; esac\nexec git \"$@\"\n", os.Getenv("PATH"))
+	if err := os.WriteFile(filepath.Join(bin, "git"), []byte(script), 0o700); err != nil { //nolint:gosec // G306: a script to run
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	messages, err := fetch(t, bob, all)
+	if _, left := errors.AsType[*snapshot.NotFetchedError](err); left || err == nil || !strings.Contains(err.Error(), "the fetch from origin has ended without the commits of its snapshots") || messages != "" {
+		t.Errorf("Fetch = %v, with %q", err, messages)
+	}
+}
+
+// A fetch that fails for a reason of its own says that reason, also while
+// others push snapshots that it is not about.
+func TestFetchSaysWhyItFailsWhileOthersPush(t *testing.T) {
+	remote, alice, bob := twoClones(t)
+	// Bob lacks the commit, so that there is something to fetch.
+	alice.Commit("more")
+	alice.Git("push", "--quiet", "origin", "HEAD:"+aliceRef)
+	bin := t.TempDir()
+	script := fmt.Sprintf("#!/bin/sh\nPATH=%q\ncase \" $* \" in *\" fetch \"*) n=$(cat %q 2>/dev/null); n=$((n + 1)); echo $n >%q\ngit -C %q update-ref refs/strand/snapshots/other/$n main\necho 'fatal: the reason of this fetch' >&2; exit 128 ;; esac\nexec git \"$@\"\n",
+		os.Getenv("PATH"), filepath.Join(bin, "n"), filepath.Join(bin, "n"), remote.Dir)
+	if err := os.WriteFile(filepath.Join(bin, "git"), []byte(script), 0o700); err != nil { //nolint:gosec // G306: a script to run
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	_, err := fetch(t, bob, all)
+	if err == nil || !strings.Contains(err.Error(), "the reason of this fetch") {
+		t.Errorf("Fetch = %v, want the reason", err)
+	}
+	if n, _ := os.ReadFile(filepath.Join(bin, "n")); strings.TrimSpace(string(n)) != "1" {
+		t.Errorf("git fetched %s times, want once", n)
+	}
+}
+
+// Somebody deletes a snapshot, or makes it again, between the moment that the
+// remote says what it has and the fetch. git then fails for the one, and gets
+// another commit than the one that was named for the other.
+func TestFetchWhileTheRemoteChanges(t *testing.T) {
+	for _, test := range []struct{ name, change, want string }{
+		{name: "deleted", change: "update-ref -d " + aliceRef},
+		{name: "made again", change: "update-ref " + aliceRef + " refs/heads/again", want: "again"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			remote, alice, bob := twoClones(t)
+			// Bob has neither commit of the snapshot of Alice, and the new one
+			// does not come after the old one: a fetch of it brings one only.
+			base := alice.Git("rev-parse", "HEAD")
+			alice.WriteFile("a.txt", "first\n")
+			alice.Commit("first")
+			alice.Git("push", "--quiet", "origin", "HEAD:"+aliceRef, base+":"+bobRef)
+			alice.Git("reset", "--quiet", "--hard", base)
+			alice.WriteFile("a.txt", "again\n")
+			again := alice.Commit("again")
+			alice.Git("push", "--quiet", "origin", "HEAD:refs/heads/again")
+			// A git that changes the remote before its first fetch.
+			bin := t.TempDir()
+			script := fmt.Sprintf("#!/bin/sh\nPATH=%q\ncase \" $* \" in *\" fetch \"*) if [ ! -e %q ]; then : >%q; git -C %q %s || exit; fi ;; esac\nexec git \"$@\"\n",
+				os.Getenv("PATH"), filepath.Join(bin, "done"), filepath.Join(bin, "done"), remote.Dir, test.change)
+			if err := os.WriteFile(filepath.Join(bin, "git"), []byte(script), 0o700); err != nil { //nolint:gosec // G306: a script to run
+				t.Fatal(err)
+			}
+			t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+			if _, err := fetch(t, bob, all); err != nil {
+				t.Fatalf("Fetch: %v", err)
+			}
+			want := bobRef + " " + bob.Git("rev-parse", "main")
+			if test.want != "" {
+				want = aliceRef + " " + again + "\n" + want
+			}
+			if got := bob.Git("for-each-ref", "--format=%(refname) %(objectname)", "refs/strand"); got != want {
+				t.Errorf("the snapshots here are\n%s\nwant\n%s", got, want)
+			}
+		})
+	}
+}
+
 func TestPruningRefspecs(t *testing.T) {
 	const refs = "refs/strand/*:refs/strand/*"
 	for _, test := range []struct {
