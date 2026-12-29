@@ -337,6 +337,8 @@ git strand record add \-\-schema schemas/train.schema.yaml strand/snapshots/exp\
 .fi
 .RE
 .PP
+<commit\-ish> is read as git reads it, and what git warns of it is shown: a name that two refs have is ambiguous, as "origin/main" with snapshots at refs/origin, where git takes the snapshot and not the branch of the remote.
+.PP
 <json> is the record and nothing else. If it is "\-", the record is read from standard input, so what a program has written goes in as it is, whatever its size:
 .PP
 .RS "4"

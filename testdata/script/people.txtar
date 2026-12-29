@@ -102,6 +102,22 @@ stdout -count=4 '^\{"commit"'
 stdout '"refs":\["refs/erin/exp/1"\],"schema":"any\.json","record":\{"by":"erin","rate":0\.1\}\}$'
 ! stderr .
 
+# A place right below refs/ changes what a short name means. With the
+# snapshots at refs/origin, origin/main is the snapshot main, and no longer
+# the branch main of the remote. git warns of that, and the command that is
+# given the name passes it on.
+cd $WORK/carol
+exec git config strand.snapshotPrefix refs/origin
+cp $WORK/alice.txt rate.txt
+exec git strand snapshot create main
+exec git strand record add --schema any.json origin/main '{"by":"carol","rate":0.3}'
+stderr -count=1 'origin/main'
+! stdout .
+exec git strand record list
+stdout '"refs":\["refs/origin/main"\],"schema":"any\.json","record":\{"by":"carol","rate":0\.3\}\}$'
+exec git strand record add --schema any.json refs/remotes/origin/main '{"by":"carol","rate":0}'
+! stderr .
+
 -- seed/rate.txt --
 0
 -- seed/any.json --

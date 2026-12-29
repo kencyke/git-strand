@@ -41,6 +41,28 @@ func TestOutputFailureCarriesExitCodeAndStderr(t *testing.T) {
 	}
 }
 
+func TestOutputWithWarningsShowsStderrOnceTheProgramHasSucceeded(t *testing.T) {
+	var stderr bytes.Buffer
+	r := Runner{Stderr: &stderr}
+
+	out, err := r.OutputWithWarnings(t.Context(), Command{Name: "sh", Args: []string{"-c", "echo out; echo warning >&2"}})
+	if err != nil || string(out) != "out\n" || stderr.String() != "warning\n" {
+		t.Errorf("OutputWithWarnings = %q, %v, and the user was told %q; want the output, and the warning for the user", out, err, stderr.String())
+	}
+
+	// What a program that fails has to say is in the error, and there alone.
+	stderr.Reset()
+	_, err = r.OutputWithWarnings(t.Context(), Command{Name: "sh", Args: []string{"-c", "echo why >&2; exit 3"}})
+	if failed, ok := errors.AsType[*Error](err); !ok || failed.ExitCode != 3 || failed.Stderr != "why\n" || stderr.Len() > 0 {
+		t.Errorf("OutputWithWarnings = %v, and the user was told %q; want an error with the exit code 3 and stderr, and nothing for the user", err, stderr.String())
+	}
+
+	// Without a place for it, a warning is dropped, as Output drops it.
+	if out, err := (Runner{}).OutputWithWarnings(t.Context(), Command{Name: "sh", Args: []string{"-c", "echo out; echo warning >&2"}}); err != nil || string(out) != "out\n" {
+		t.Errorf("without Stderr, OutputWithWarnings = %q, %v, want the output", out, err)
+	}
+}
+
 func TestOutputFailureToStart(t *testing.T) {
 	_, err := Runner{}.Output(t.Context(), Command{Name: "git-strand-no-such-program"})
 	procErr, ok := errors.AsType[*Error](err)

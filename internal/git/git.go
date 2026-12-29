@@ -150,6 +150,17 @@ func (g Git) Output(ctx context.Context, args ...string) (string, error) {
 	return strings.TrimSuffix(string(out), "\n"), nil
 }
 
+// OutputWithWarnings is Output, and shows the user what git wrote to its
+// stderr if it succeeded: a warning, as that the name of a commit is one of
+// two refs.
+func (g Git) OutputWithWarnings(ctx context.Context, args ...string) (string, error) {
+	out, err := g.runner.OutputWithWarnings(ctx, g.read(args))
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSuffix(string(out), "\n"), nil
+}
+
 // OutputZ runs git with arguments that make it print NUL-terminated records,
 // such as -z, and returns the records.
 func (g Git) OutputZ(ctx context.Context, args ...string) ([]string, error) {

@@ -681,6 +681,42 @@ func TestAddAtOnceLosesNoRecord(t *testing.T) {
 	}
 }
 
+// A snapshot at refs/origin/main has the short name of the remote-tracking
+// branch refs/remotes/origin/main, and git takes the snapshot. It says so to
+// whoever runs "git notes add origin/main", and Add passes that on.
+func TestAddShowsWhatGitWarnsOfTheNameOfTheCommit(t *testing.T) {
+	repo := recorded(t)
+	base := repo.Commit("base")
+	repo.Git("update-ref", "refs/remotes/origin/main", base)
+	repo.WriteFile("rate.txt", "0.1\n")
+	tried := repo.Commit("tried")
+	repo.Git("update-ref", "refs/origin/main", tried)
+	var warnings bytes.Buffer
+	g := git.New(proc.Runner{Stderr: &warnings}).In(repo.Dir)
+
+	if err := record.Add(t.Context(), g, "origin/main", "any.json", rec(`"seed":1`)); err != nil {
+		t.Fatal(err)
+	}
+	if got := repo.Git("notes", "--ref=strand/records", "list"); !strings.HasSuffix(got, " "+tried) || strings.Contains(got, "\n") {
+		t.Errorf("the notes are %q, want one, on the commit that git takes origin/main for, %s", got, tried)
+	}
+	if got := warnings.String(); !strings.Contains(got, "origin/main") || strings.Count(got, "\n") != 1 {
+		t.Errorf("the user was told %q, want the one line of git on the name origin/main", got)
+	}
+
+	// Nothing where git has nothing to say, and nothing twice where it fails.
+	warnings.Reset()
+	if err := record.Add(t.Context(), g, "refs/remotes/origin/main", "any.json", rec(`"seed":2`)); err != nil {
+		t.Fatal(err)
+	}
+	if err := record.Add(t.Context(), g, "nosuch", "any.json", rec(`"seed":3`)); err == nil || err.Error() != "'nosuch' names no commit" {
+		t.Errorf("Add(nosuch) = %v, want that it names no commit", err)
+	}
+	if got := warnings.String(); got != "" {
+		t.Errorf("the user was told %q, want nothing", got)
+	}
+}
+
 func TestAddRefusesAndWritesNothing(t *testing.T) {
 	repo := recorded(t)
 	repo.Commit("first")

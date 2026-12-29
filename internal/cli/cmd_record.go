@@ -84,6 +84,8 @@ func recordAddCommand() *cli.Command {
 
     git strand record add --schema schemas/train.schema.yaml strand/snapshots/exp-a/1 '{"metrics":{"loss":0.12},"seed":1}'
 
+<commit-ish> is read as git reads it, and what git warns of it is shown: a name that two refs have is ambiguous, as "origin/main" with snapshots at refs/origin, where git takes the snapshot and not the branch of the remote.
+
 <json> is the record and nothing else. If it is "-", the record is read from standard input, so what a program has written goes in as it is, whatever its size:
 
     git strand record add --schema schemas/train.schema.yaml strand/snapshots/exp-a/1 - <metrics.json

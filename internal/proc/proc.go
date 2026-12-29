@@ -86,15 +86,36 @@ func (e *Error) Unwrap() error { return e.Err }
 // Output runs the program and returns what it wrote to stdout. Its stderr is
 // not shown; it becomes part of the error if the program fails.
 func (r Runner) Output(ctx context.Context, c Command) ([]byte, error) {
-	var stdout, stderr bytes.Buffer
+	stdout, _, err := r.output(ctx, c)
+	return stdout, err
+}
+
+// OutputWithWarnings is Output for a program whose warnings are for the user:
+// once it has succeeded, what it wrote to stderr goes to the Runner's Stderr.
+// If it fails, that is part of the error and nothing else, as with Output.
+func (r Runner) OutputWithWarnings(ctx context.Context, c Command) ([]byte, error) {
+	stdout, stderr, err := r.output(ctx, c)
+	if err != nil || len(stderr) == 0 || r.Stderr == nil {
+		return stdout, err
+	}
+	if _, err := r.Stderr.Write(stderr); err != nil {
+		return nil, err
+	}
+	return stdout, nil
+}
+
+// output runs the program and returns what it wrote to stdout and, if it
+// succeeded, to stderr.
+func (r Runner) output(ctx context.Context, c Command) (stdout, stderr []byte, err error) {
+	var out, errOut bytes.Buffer
 	cmd := r.prepare(ctx, c)
 	cmd.Stdin = c.Stdin
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
+	cmd.Stdout = &out
+	cmd.Stderr = &errOut
 	if err := cmd.Run(); err != nil {
-		return nil, newError(c, cmd, err, stderr.String())
+		return nil, nil, newError(c, cmd, err, errOut.String())
 	}
-	return stdout.Bytes(), nil
+	return out.Bytes(), errOut.Bytes(), nil
 }
 
 // Run runs the program connected to the Runner's streams, so the user sees its

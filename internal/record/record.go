@@ -272,6 +272,12 @@ func Add(ctx context.Context, g git.Git, commitish, schemaPath, text string) err
 	} else if err != nil {
 		return err
 	}
+	// Once more for what git warns of the name, as that it is one of two refs
+	// and not the one that the user may mean: --quiet, which has the exit
+	// status say that there is no such commit, leaves the warnings out.
+	if _, err := g.OutputWithWarnings(ctx, "rev-parse", "--verify", "--end-of-options", commitish+"^{commit}"); err != nil {
+		return err
+	}
 	at := source{commit: commit, path: schemaPath}
 	schemas, err := schemasOf(ctx, g, []source{at})
 	if err != nil {
