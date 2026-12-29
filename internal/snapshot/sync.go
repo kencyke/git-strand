@@ -122,6 +122,25 @@ func Fetch(ctx context.Context, g git.Git, remote string, patterns []string, mes
 	if err != nil {
 		return err
 	}
+	// git takes a pattern that names nothing, and says nothing of it. It can
+	// be one with a mistake in it, and snapshots are missing then.
+	for _, pattern := range patterns {
+		place, all := strings.CutSuffix(pattern, patternEnd)
+		if !all {
+			continue
+		}
+		named := false
+		for ref := range maps.Keys(there) {
+			if named = strings.HasPrefix(ref, place+"/"); named {
+				break
+			}
+		}
+		if !named {
+			if _, err := fmt.Fprintf(messages, "%s has no snapshot below %s\n", git.PrintableRemote(remote), git.Printable(place)); err != nil {
+				return err
+			}
+		}
+	}
 	var fetched, before []string
 	changes := 0
 	for unmoved := 0; ; unmoved++ {

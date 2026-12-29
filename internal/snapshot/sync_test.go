@@ -370,6 +370,20 @@ func TestFetchFailsWithoutTheCommits(t *testing.T) {
 	}
 }
 
+// A pattern that names nothing is taken, as git takes it, and not without a
+// word: it can be one with a mistake in it.
+func TestFetchSaysWhichPatternNamesNothing(t *testing.T) {
+	remote, _, bob := twoClones(t)
+	remote.Git("update-ref", aliceRef, "main")
+	messages, err := fetch(t, bob, "refs/strand/snapshot/*", all, "refs/x/*")
+	want := "origin has no snapshot below refs/strand/snapshot\n" +
+		"origin has no snapshot below refs/x\n" +
+		"Fetched " + aliceRef + " (" + bob.Git("rev-parse", "main") + ")\n"
+	if err != nil || messages != want {
+		t.Errorf("Fetch: %v, with %q, want %q", err, messages, want)
+	}
+}
+
 // A fetch that fails for a reason of its own says that reason, also while
 // others push snapshots that it is not about.
 func TestFetchSaysWhyItFailsWhileOthersPush(t *testing.T) {
@@ -482,8 +496,9 @@ func TestFetchTakesRefsAndPlaces(t *testing.T) {
 	remote.Git("update-ref", aliceRef, "main")
 	// What "git ls-remote" also prints for the pattern.
 	remote.Git("update-ref", "refs/x/"+aliceRef, "main")
-	if messages, err := fetch(t, bob, aliceRef, "refs/strand/*", "refs/none/*"); err != nil || strings.Count(messages, "\n") != 1 {
-		t.Errorf("Fetch: %v, with messages %q, want one snapshot", err, messages)
+	messages, err := fetch(t, bob, aliceRef, "refs/strand/*", "refs/none/*")
+	if want := "origin has no snapshot below refs/none\nFetched " + aliceRef + " (" + bob.Git("rev-parse", "main") + ")\n"; err != nil || messages != want {
+		t.Errorf("Fetch: %v, with messages %q, want %q", err, messages, want)
 	}
 	if _, err := fetch(t, bob, bobRef); err == nil || !strings.Contains(err.Error(), "origin has no snapshot "+bobRef) {
 		t.Errorf("Fetch of one that is not there = %v", err)
