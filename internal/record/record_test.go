@@ -1,0 +1,813 @@
+package record_test
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/kencyke/git-strand/internal/git"
+	"github.com/kencyke/git-strand/internal/proc"
+	"github.com/kencyke/git-strand/internal/record"
+	"github.com/kencyke/git-strand/internal/snapshot"
+	"github.com/kencyke/git-strand/internal/testutil/gittest"
+)
+
+// gitIn is the Git of a command that the user runs in dir.
+func gitIn(dir string) git.Git {
+	return git.New(proc.Runner{}).In(dir)
+}
+
+// anySchema is a schema that takes every record.
+const anySchema = `{"$schema":"https://json-schema.org/draft/2020-12/schema"}`
+
+// recorded returns a repository whose commits have the schema any.json: a
+// record has to name a file of its commit.
+func recorded(t *testing.T) gittest.Repo {
+	t.Helper()
+	repo := gittest.NewRepo(t)
+	repo.WriteFile("any.json", anySchema)
+	return repo
+}
+
+// rec returns the record that has rest between its braces.
+func rec(rest string) string {
+	return "{" + rest + "}"
+}
+
+// stored returns the line of a note that has record with the schema at path.
+func stored(path, record string) string {
+	return fmt.Sprintf(`{"schema":"%s","record":%s}`, strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(path), record)
+}
+
+// kept returns the line of a note that has rec(rest) with the schema
+// any.json, as add writes it.
+func kept(rest string) string {
+	return stored("any.json", rec(rest))
+}
+
+// printed returns what List prints for line, a line of the note of commit,
+// which is no snapshot.
+func printed(commit, line string) string {
+	return fmt.Sprintf("{\"commit\":\"%s\",\"snapshots\":[],%s\n", commit, strings.TrimPrefix(line, "{"))
+}
+
+// add adds a record to the records of a commit of repo, with the schema
+// any.json.
+func add(t *testing.T, repo gittest.Repo, commitish, text string) {
+	t.Helper()
+	addWith(t, repo, commitish, "any.json", text)
+}
+
+// addWith adds a record to the records of a commit of repo, with the schema
+// at path.
+func addWith(t *testing.T, repo gittest.Repo, commitish, path, text string) {
+	t.Helper()
+	if err := record.Add(t.Context(), gitIn(repo.Dir), commitish, path, text); err != nil {
+		t.Fatalf("Add(%s, %s, %s): %v", commitish, path, text, err)
+	}
+}
+
+// list returns what List prints for repo, what it tells the user, and its error.
+func list(t *testing.T, repo gittest.Repo) (out, messages string, err error) {
+	t.Helper()
+	var stdout, stderr bytes.Buffer
+	err = record.List(t.Context(), gitIn(repo.Dir), &stdout, &stderr)
+	return stdout.String(), stderr.String(), err
+}
+
+func TestCheckReturnsTheRecordOnOneLine(t *testing.T) {
+	tests := []struct{ name, text, want string }{
+		{name: "nothing in it", text: `{}`, want: `{}`},
+		{name: "whitespace between the tokens", text: "{\n  \"metrics\": { \"loss\": 0.12 },\n  \"seed\": 1\n}\n", want: `{"metrics":{"loss":0.12},"seed":1}`},
+		// No name means anything here: the schema is no part of the record.
+		{name: "any value under any name", text: `{"metrics":["low",null,1e999],"tags":"result","description":{},"ok":true,"status":null}`, want: `{"metrics":["low",null,1e999],"tags":"result","description":{},"ok":true,"status":null}`},
+		{name: "the names of a line and of a schema", text: `{"$schema":"https://example.com/s.json","schema":1,"record":[]}`, want: `{"$schema":"https://example.com/s.json","schema":1,"record":[]}`},
+		{name: "numbers and strings as they are written", text: `{"metrics":{"loss":0.10},"note":"\u00e9 a b"}`, want: `{"metrics":{"loss":0.10},"note":"\u00e9 a b"}`},
+		{name: "a newline in a string", text: `{"description":"a\nb"}`, want: `{"description":"a\nb"}`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := record.Check(tt.text)
+			if err != nil {
+				t.Fatalf("Check(%s): %v", tt.text, err)
+			}
+			if got != tt.want {
+				t.Errorf("Check(%s) = %s, want %s", tt.text, got, tt.want)
+			}
+			if strings.Contains(got, "\n") {
+				t.Errorf("Check(%s) = %q, which is more than one line", tt.text, got)
+			}
+			if again, err := record.Check(got); err != nil || again != got {
+				t.Errorf("Check(%s) = %s, %v, want the record that it was given", got, again, err)
+			}
+		})
+	}
+}
+
+func TestCheckRefusesWhatIsNoRecord(t *testing.T) {
+	tests := []struct{ name, text, want string }{
+		{name: "no JSON", text: `loss 0.12`, want: "not one JSON value"},
+		{name: "empty", text: ``, want: "not one JSON value"},
+		{name: "two values", text: `{"a":1} {"b":2}`, want: "not one JSON value"},
+		{name: "NaN", text: `{"metrics":{"loss":NaN}}`, want: "not one JSON value"},
+		{name: "a name twice", text: `{"seed":1,"seed":2}`, want: "duplicate"},
+		{name: "an array", text: `[{"metrics":{}}]`, want: "a record is a JSON object, and this is an array"},
+		{name: "a string", text: `"loss"`, want: "a record is a JSON object, and this is a string"},
+		{name: "null", text: `null`, want: "a record is a JSON object, and this is null"},
+		{name: "a name twice further in", text: `{"metrics":{"loss":1,"loss":2}}`, want: "duplicate"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := record.Check(tt.text)
+			if err == nil {
+				t.Fatalf("Check(%s) = %s, want an error", tt.text, got)
+			}
+			if !strings.Contains(err.Error(), tt.want) {
+				t.Errorf("Check(%s): %v, want an error with %q", tt.text, err, tt.want)
+			}
+		})
+	}
+}
+
+func TestAddPutsEachRecordOnALineOfTheNoteOfItsCommit(t *testing.T) {
+	repo := recorded(t)
+	first := repo.Commit("first")
+	second := repo.Commit("second")
+
+	add(t, repo, "HEAD", `{ "metrics": {"loss": 0.2} }`)
+	add(t, repo, second, rec(`"metrics":{"loss":0.1},"seed":2`))
+	add(t, repo, "HEAD^", rec(`"baseline":true`))
+
+	if got, want := repo.Git("notes", "--ref=strand/records", "show", second), kept(`"metrics":{"loss":0.2}`)+"\n"+kept(`"metrics":{"loss":0.1},"seed":2`); got != want {
+		t.Errorf("the note of the second commit is %q, want %q", got, want)
+	}
+	if got, want := repo.Git("notes", "--ref=strand/records", "show", first), kept(`"baseline":true`); got != want {
+		t.Errorf("the note of the first commit is %q, want %q", got, want)
+	}
+	// One commit of the notes for each record, by the one who added it.
+	if got := repo.Git("log", "--format=%an: %s", record.Ref); got != strings.TrimSuffix(strings.Repeat("Test Author: Notes added by 'git strand record add'\n", 3), "\n") {
+		t.Errorf("the history of the notes is %q", got)
+	}
+}
+
+func TestAddGoesOnWhereGitNotesHasWritten(t *testing.T) {
+	repo := recorded(t)
+	commit := repo.Commit("first")
+	// git puts an empty line before what it appends, and none at the end of
+	// a note that it is given without one.
+	repo.Git("notes", "--ref=strand/records", "add", "-m", kept(`"by":"git"`), commit)
+	repo.Git("notes", "--ref=strand/records", "append", "-m", kept(`"by":"git again"`), commit)
+
+	add(t, repo, commit, rec(`"by":"add"`))
+	repo.Git("notes", "--ref=strand/records", "append", "-m", kept(`"by":"git at last"`), commit)
+
+	out, messages, err := list(t, repo)
+	if err != nil || messages != "" {
+		t.Fatalf("List: %v, with messages %q", err, messages)
+	}
+	var want strings.Builder
+	for _, by := range []string{"git", "git again", "add", "git at last"} {
+		want.WriteString(printed(commit, kept(fmt.Sprintf(`"by":"%s"`, by))))
+	}
+	if out != want.String() {
+		t.Errorf("List printed\n%swant\n%s", out, want.String())
+	}
+}
+
+// manyCommits makes count commits that have the schema any.json, on a branch
+// of their own, and returns them. Their ids are the same in every run.
+func manyCommits(t *testing.T, repo gittest.Repo, count int) []string {
+	t.Helper()
+	var stream strings.Builder
+	for i := range count {
+		fmt.Fprintf(&stream, "commit refs/heads/many\ncommitter T <t@example.com> %d +0000\ndata 1\nc\nM 100644 inline any.json\ndata %d\n%s\n", 1700000000+i, len(anySchema), anySchema)
+	}
+	if _, err := gitIn(repo.Dir).WithStdin(strings.NewReader(stream.String())).Output(t.Context(), "fast-import", "--quiet"); err != nil {
+		t.Fatal(err)
+	}
+	return strings.Fields(repo.Git("rev-list", "many"))
+}
+
+// notesTree makes the notes a commit with the files of paths, each with its
+// record and a newline: a tree as another program than git can leave it. more
+// are commands of fast-import for what else the tree has.
+func notesTree(t *testing.T, repo gittest.Repo, paths map[string]string, more ...string) {
+	t.Helper()
+	var stream strings.Builder
+	fmt.Fprintf(&stream, "commit %s\ncommitter T <t@example.com> 1700000000 +0000\ndata 1\nn\n", record.Ref)
+	for path, text := range paths {
+		fmt.Fprintf(&stream, "M 100644 inline %s\ndata %d\n%s\n\n", path, len(text)+1, text)
+	}
+	for _, command := range more {
+		stream.WriteString(command + "\n")
+	}
+	if _, err := gitIn(repo.Dir).WithStdin(strings.NewReader(stream.String())).Output(t.Context(), "fast-import", "--quiet"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// notePaths returns the files of the notes tree that are the note of object.
+func notePaths(repo gittest.Repo, object string) []string {
+	var paths []string
+	for path := range strings.SplitSeq(repo.Git("ls-tree", "-r", "--name-only", record.Ref), "\n") {
+		if strings.EqualFold(strings.ReplaceAll(path, "/", ""), object) {
+			paths = append(paths, path)
+		}
+	}
+	return paths
+}
+
+// git has the notes in directories by the start of the id once they are many:
+// from about 80 of them, by how the ids are spread. Add has a new one there
+// from 256, by their number. A note is found wherever either has put it.
+func TestAddAndListFindANoteAmongMany(t *testing.T) {
+	for _, count := range []int{100, 300} {
+		t.Run(fmt.Sprint(count), func(t *testing.T) {
+			repo := recorded(t)
+			repo.Commit("first")
+			commits := manyCommits(t, repo, count)
+			for _, commit := range commits[1:] {
+				repo.Git("notes", "--ref=strand/records", "add", "-m", kept(`"n":1`), commit)
+			}
+			if paths := repo.Git("ls-tree", "-r", "--name-only", record.Ref); !strings.Contains(paths, "/") {
+				t.Fatalf("git has %d notes in no directories; the test needs more of them", len(commits)-1)
+			}
+
+			add(t, repo, commits[0], rec(`"n":2`))
+			add(t, repo, commits[1], rec(`"n":3`))
+			add(t, repo, commits[1], rec(`"n":4`))
+
+			if paths := notePaths(repo, commits[1]); len(paths) != 1 {
+				t.Errorf("the commit has the notes %q, want one", paths)
+			}
+			if got, want := repo.Git("notes", "--ref=strand/records", "show", commits[1]), kept(`"n":1`)+"\n"+kept(`"n":3`)+"\n"+kept(`"n":4`); got != want {
+				t.Errorf("the note that was there is %q, want %q", got, want)
+			}
+			// git writes all notes anew, and has each record once.
+			repo.Git("notes", "--ref=strand/records", "append", "-m", kept(`"n":5`), commits[2])
+			out, messages, err := list(t, repo)
+			if err != nil || messages != "" {
+				t.Fatalf("List: %v, with messages %q", err, messages)
+			}
+			if got, want := strings.Count(out, "\n"), len(commits)+3; got != want {
+				t.Errorf("List printed %d records, want %d", got, want)
+			}
+			for n := 1; n <= 4; n++ {
+				if line := printed(commits[1], kept(fmt.Sprintf(`"n":%d`, n))); (n != 2) != (strings.Count(out, line) == 1) {
+					t.Errorf("List printed %d times\n%s", strings.Count(out, line), line)
+				}
+			}
+			if got := repo.Git("notes", "--ref=strand/records", "list"); strings.Count(got, "\n")+1 != len(commits) {
+				t.Errorf("git lists %d notes, want %d", strings.Count(got, "\n")+1, len(commits))
+			}
+		})
+	}
+}
+
+// The other way round: more notes than Add has without directories, in a
+// tree that has none.
+func TestAddFindsANoteThatIsLessDeepThanItsNumberSays(t *testing.T) {
+	repo := recorded(t)
+	repo.Commit("first")
+	commits := manyCommits(t, repo, 300)
+	paths := make(map[string]string, len(commits)-1)
+	for _, commit := range commits[1:] {
+		paths[commit] = kept(`"n":1`)
+	}
+	notesTree(t, repo, paths)
+
+	add(t, repo, commits[1], rec(`"n":2`))
+	add(t, repo, commits[1], rec(`"n":3`))
+	add(t, repo, commits[0], rec(`"n":4`))
+
+	if paths := notePaths(repo, commits[1]); len(paths) != 1 {
+		t.Errorf("the commit has the notes %q, want one", paths)
+	}
+	want := kept(`"n":1`) + "\n" + kept(`"n":2`) + "\n" + kept(`"n":3`)
+	if got := repo.Git("notes", "--ref=strand/records", "show", commits[1]); got != want {
+		t.Errorf("git shows %q, want %q", got, want)
+	}
+	out, messages, err := list(t, repo)
+	if err != nil || messages != "" {
+		t.Fatalf("List: %v, with messages %q", err, messages)
+	}
+	if got, want := strings.Count(out, "\n"), len(commits)+2; got != want {
+		t.Errorf("List printed %d records, want %d", got, want)
+	}
+	for n := 1; n <= 3; n++ {
+		if line := printed(commits[1], kept(fmt.Sprintf(`"n":%d`, n))); strings.Count(out, line) != 1 {
+			t.Errorf("List printed %d times\n%s", strings.Count(out, line), line)
+		}
+	}
+}
+
+// A tree can have a note of one commit at more than one depth. git reads
+// them as one note, and so do List and Add, which leaves one.
+func TestTwoNotesOfOneCommitAreOne(t *testing.T) {
+	repo := recorded(t)
+	commit := repo.Commit("first")
+	other := repo.Commit("second")
+	deep, deeper := commit[:2]+"/"+commit[2:], commit[:2]+"/"+commit[2:4]+"/"+commit[4:]
+	// No note to git: a directory of a note has two digits.
+	noNote := other[:3] + "/" + other[3:]
+	notesTree(t, repo, map[string]string{commit: kept(`"at":"top"`), deep: kept(`"at":"deep"`), deeper: kept(`"at":"deeper"`), noNote: "no record"})
+
+	shown := repo.Git("notes", "--ref=strand/records", "show", commit)
+	var want strings.Builder
+	for line := range strings.SplitSeq(shown, "\n") {
+		if line != "" {
+			want.WriteString(printed(commit, line))
+		}
+	}
+	if strings.Count(want.String(), "\n") != 3 {
+		t.Fatalf("git shows %q, want the three notes", shown)
+	}
+	out, messages, err := list(t, repo)
+	if err != nil || messages != "" {
+		t.Fatalf("List: %v, with messages %q", err, messages)
+	}
+	if out != want.String() {
+		t.Errorf("List printed\n%swant, as git shows the note,\n%s", out, want.String())
+	}
+
+	add(t, repo, commit, rec(`"at":"last"`))
+	add(t, repo, other, rec(`"on":"the other"`))
+
+	if paths := notePaths(repo, commit); len(paths) != 1 {
+		t.Errorf("the commit has the notes %q, want one", paths)
+	}
+	if got, want := repo.Git("notes", "--ref=strand/records", "show", commit), shown+"\n"+kept(`"at":"last"`); got != want {
+		t.Errorf("git shows %q, want %q", got, want)
+	}
+	if got := repo.Git("cat-file", "blob", record.Ref+":"+noNote); got != "no record" {
+		t.Errorf("the file that is no note has %q", got)
+	}
+	out, messages, err = list(t, repo)
+	if err != nil || messages != "" {
+		t.Fatalf("List: %v, with messages %q", err, messages)
+	}
+	if want := want.String() + printed(commit, kept(`"at":"last"`)); !strings.Contains(out, want) || strings.Count(out, "\n") != 5 {
+		t.Errorf("List printed\n%swant the four records of the commit, and one more:\n%s", out, want)
+	}
+}
+
+// in is the path of the note of object in a directory by its first two digits.
+func in(object string) string {
+	return object[:2] + "/" + object[2:]
+}
+
+// fast-import moves all notes into directories at 256 of them, if it is told
+// of a note and not of a file. A commit with a note in a directory and one
+// outside then has both at one path, which is one of them.
+func TestAddLosesNoNoteOfAnotherCommitWhereTheNotesGetMany(t *testing.T) {
+	repo := recorded(t)
+	repo.Commit("first")
+	commits := manyCommits(t, repo, 260)
+	twice := commits[0]
+	paths := map[string]string{in(twice): kept(`"at":"deep"`)}
+	for i, commit := range commits[:254] {
+		paths[commit] = kept(fmt.Sprintf(`"n":%d`, i))
+	}
+	notesTree(t, repo, paths)
+	shown := repo.Git("notes", "--ref=strand/records", "show", twice)
+	if strings.Count(shown, `"schema"`) != 2 {
+		t.Fatalf("git shows %q, want the two notes", shown)
+	}
+
+	for _, commit := range commits[254:] {
+		add(t, repo, commit, rec(`"new":true`))
+	}
+
+	if got := repo.Git("notes", "--ref=strand/records", "show", twice); got != shown {
+		t.Errorf("git shows %q for the commit with two notes, want as before %q", got, shown)
+	}
+	out, messages, err := list(t, repo)
+	if err != nil || messages != "" {
+		t.Fatalf("List: %v, with messages %q", err, messages)
+	}
+	if got, want := strings.Count(out, "\n"), len(paths)+len(commits[254:]); got != want {
+		t.Errorf("List printed %d records, want %d", got, want)
+	}
+}
+
+// git takes a file for the note of a commit if it is a regular one and its
+// directories have two digits each. fast-import takes more for one: a
+// symbolic link, a submodule, a directory of four digits. Told of a note, it
+// puts such a file where the note of the commit is, or the note where the
+// file is.
+func TestAddLeavesTheFilesThatAreNoNotes(t *testing.T) {
+	repo := recorded(t)
+	repo.Commit("first")
+	commits := manyCommits(t, repo, 262)
+	// With the four files below, 254 that fast-import takes for notes.
+	const noted = 250
+	paths := make(map[string]string, noted)
+	for i, commit := range commits[:noted] {
+		paths[in(commit)] = kept(fmt.Sprintf(`"n":%d`, i))
+	}
+	link, wide, module, taken := commits[0], commits[1], commits[2], commits[noted]
+	notesTree(t, repo, paths,
+		// Of commits that have a note, where fast-import would look for it.
+		"M 120000 inline "+link+"\ndata 1\nx",
+		"M 100644 inline "+wide[:4]+"/"+wide[4:]+"\ndata 9\nno record",
+		"M 160000 "+module+" "+module,
+		// Of a commit that has none, where its note would go.
+		"M 120000 inline "+taken+"\ndata 1\nx",
+	)
+	others := func() string {
+		var lines []string
+		for line := range strings.SplitSeq(repo.Git("ls-tree", "-r", record.Ref), "\n") {
+			if _, path, _ := strings.Cut(line, "\t"); !strings.HasPrefix(line, "100644 ") || path == wide[:4]+"/"+wide[4:] {
+				lines = append(lines, line)
+			}
+		}
+		return strings.Join(lines, "\n")
+	}
+	before := others()
+	if strings.Count(before, "\n") != 3 {
+		t.Fatalf("the tree has these files that are no notes, want four:\n%s", before)
+	}
+
+	// One to a commit with such a file, one where such a file is in the
+	// way, and the others take the notes past 256.
+	add(t, repo, link, rec(`"new":"link"`))
+	for _, commit := range commits[noted:] {
+		add(t, repo, commit, rec(`"new":true`))
+	}
+
+	if after := others(); after != before {
+		t.Errorf("the files that are no notes are\n%s\nwant as before\n%s", after, before)
+	}
+	for i, commit := range []string{link, wide, module} {
+		want := kept(fmt.Sprintf(`"n":%d`, i))
+		if commit == link {
+			want += "\n" + kept(`"new":"link"`)
+		}
+		if got := repo.Git("notes", "--ref=strand/records", "show", commit); got != want {
+			t.Errorf("git shows %q for commit %d, want %q", got, i, want)
+		}
+	}
+	if got, want := repo.Git("notes", "--ref=strand/records", "show", taken), kept(`"new":true`); got != want {
+		t.Errorf("git shows %q for the commit whose place was taken, want %q", got, want)
+	}
+	out, messages, err := list(t, repo)
+	if err != nil || messages != "" {
+		t.Fatalf("List: %v, with messages %q", err, messages)
+	}
+	if got, want := strings.Count(out, "\n"), noted+1+len(commits[noted:]); got != want {
+		t.Errorf("List printed %d records, want %d", got, want)
+	}
+}
+
+// A new note goes into a directory once the notes are many, and the notes
+// that are there stay where they are: git reads a note at any depth.
+func TestAddPutsANoteIntoADirectoryOnceTheNotesAreMany(t *testing.T) {
+	repo := recorded(t)
+	repo.Commit("first")
+	commits := manyCommits(t, repo, 260)
+	paths := make(map[string]string, 256)
+	for i, commit := range commits[:256] {
+		paths[commit] = kept(fmt.Sprintf(`"n":%d`, i))
+	}
+	// A file where the directory of a note would be.
+	inTheWay := commits[257]
+	notesTree(t, repo, paths, "M 100644 inline "+inTheWay[:2]+"\ndata 9\nno record")
+
+	add(t, repo, commits[0], rec(`"new":true`))
+	add(t, repo, commits[256], rec(`"new":true`))
+	add(t, repo, inTheWay, rec(`"new":true`))
+
+	for commit, want := range map[string]string{commits[0]: commits[0], commits[1]: commits[1], commits[256]: in(commits[256]), inTheWay: inTheWay} {
+		if got := notePaths(repo, commit); len(got) != 1 || got[0] != want {
+			t.Errorf("the note of %s is at %q, want at %s", commit, got, want)
+		}
+	}
+	if got := repo.Git("cat-file", "blob", record.Ref+":"+inTheWay[:2]); got != "no record" {
+		t.Errorf("the file that is no note has %q", got)
+	}
+	if got := repo.Git("notes", "--ref=strand/records", "list"); strings.Count(got, "\n")+1 != 258 {
+		t.Errorf("git lists %d notes, want 258", strings.Count(got, "\n")+1)
+	}
+	out, messages, err := list(t, repo)
+	if err != nil || messages != "" {
+		t.Fatalf("List: %v, with messages %q", err, messages)
+	}
+	if got := strings.Count(out, "\n"); got != 259 {
+		t.Errorf("List printed %d records, want 259", got)
+	}
+}
+
+// A record is one level down in the line of a note and in the line that List
+// prints, and a line is 10000 levels deep at most. A record that List cannot
+// print is none, by Add or in a note.
+func TestARecordIsNoDeeperThanListCanPrint(t *testing.T) {
+	deep := func(levels int) string {
+		return rec(`"x":` + strings.Repeat("[", levels-1) + strings.Repeat("]", levels-1))
+	}
+	const want = "a record is nested 9999 deep at most"
+	if _, err := record.Check(deep(10000)); err == nil || err.Error() != want {
+		t.Errorf("Check of a record that is 10000 deep: %v, want %q", err, want)
+	}
+	repo := recorded(t)
+	first, second := repo.Commit("first"), repo.Commit("second")
+	if first > second {
+		first, second = second, first
+	}
+	add(t, repo, first, deep(9999))
+	if err := record.Add(t.Context(), gitIn(repo.Dir), first, "any.json", deep(10000)); err == nil || err.Error() != want {
+		t.Errorf("Add of a record that is 10000 deep: %v, want %q", err, want)
+	}
+	if _, err := gitIn(repo.Dir).WithStdin(strings.NewReader(stored("any.json", deep(10000)))).Output(t.Context(), "notes", "--ref=strand/records", "append", "-F", "-", first); err != nil {
+		t.Fatal(err)
+	}
+	add(t, repo, second, rec(`"seed":1`))
+
+	out, messages, err := list(t, repo)
+	if invalid, ok := errors.AsType[*record.InvalidError](err); !ok || invalid.Lines != 1 {
+		t.Fatalf("List: %v, want an InvalidError of 1 line", err)
+	}
+	wantOut := printed(first, stored("any.json", deep(9999))) + printed(second, kept(`"seed":1`))
+	if out != wantOut {
+		t.Errorf("List printed %d lines, want the record that is 9999 deep and the one of the other commit", strings.Count(out, "\n"))
+	}
+	// The line is deeper than a JSON value is read.
+	if wantMessages := fmt.Sprintf("refs/notes/strand/records: line 3 of the note of %s: not one JSON value: exceeded max depth\n", first); messages != wantMessages {
+		t.Errorf("List told the user\n%swant\n%s", messages, wantMessages)
+	}
+}
+
+// git takes the digits of an id in a path in either case, so a note can be at
+// a path with capital letters, which another program than git has written.
+// List prints what git shows, and Add leaves one note with all of it.
+func TestANoteAtAPathWithCapitalLettersIsANote(t *testing.T) {
+	// An id with a letter in its first two digits and one after them.
+	letters := func(text string) bool { return strings.ToUpper(text) != text }
+	tests := []struct {
+		name  string
+		paths func(id string) []string
+	}{
+		{"alone", func(id string) []string { return []string{strings.ToUpper(id)} }},
+		{"some of them", func(id string) []string { return []string{strings.ToUpper(id[:20]) + id[20:]} }},
+		{"next to the one in small letters", func(id string) []string { return []string{strings.ToUpper(id), id} }},
+		{"in a directory", func(id string) []string { return []string{strings.ToUpper(in(id))} }},
+		{"in a directory in small letters, next to another", func(id string) []string {
+			return []string{id[:2] + "/" + strings.ToUpper(id[2:]), in(id)}
+		}},
+		{"in a directory of its own, next to another", func(id string) []string {
+			return []string{strings.ToUpper(id[:2]) + "/" + id[2:], in(id)}
+		}},
+		{"at three depths", func(id string) []string {
+			return []string{strings.ToUpper(id), in(id), strings.ToUpper(id[:2] + "/" + id[2:4] + "/" + id[4:])}
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			repo := recorded(t)
+			repo.Commit("first")
+			var commit string
+			for _, id := range manyCommits(t, repo, 40) {
+				if letters(id[:2]) && letters(id[2:20]) && letters(id[20:]) {
+					commit = id
+					break
+				}
+			}
+			if commit == "" {
+				t.Fatal("no commit has letters all over its id; the test needs more commits")
+			}
+			paths := make(map[string]string)
+			for i, path := range tt.paths(commit) {
+				paths[path] = kept(fmt.Sprintf(`"n":%d`, i))
+			}
+			notesTree(t, repo, paths)
+
+			shown := repo.Git("notes", "--ref=strand/records", "show", commit)
+			var want strings.Builder
+			for line := range strings.SplitSeq(shown, "\n") {
+				if line != "" {
+					want.WriteString(printed(commit, line))
+				}
+			}
+			if strings.Count(want.String(), "\n") != len(paths) {
+				t.Fatalf("git shows %q, want the %d notes", shown, len(paths))
+			}
+			out, messages, err := list(t, repo)
+			if err != nil || messages != "" {
+				t.Fatalf("List: %v, with messages %q", err, messages)
+			}
+			if out != want.String() {
+				t.Errorf("List printed\n%swant, as git shows the note,\n%s", out, want.String())
+			}
+
+			add(t, repo, commit, rec(`"at":"last"`))
+
+			if paths := notePaths(repo, commit); len(paths) != 1 {
+				t.Errorf("the commit has the notes %q, want one", paths)
+			}
+			if got, want := repo.Git("notes", "--ref=strand/records", "show", commit), shown+"\n"+kept(`"at":"last"`); got != want {
+				t.Errorf("git shows %q, want %q", got, want)
+			}
+		})
+	}
+}
+
+func TestAddAtOnceLosesNoRecord(t *testing.T) {
+	repo := recorded(t)
+	one := repo.Commit("one")
+	commits := []string{one}
+	for i := range 4 {
+		commits = append(commits, repo.Commit(fmt.Sprintf("other %d", i)))
+	}
+	const writers = 24
+
+	// The first ones find no ref, and all of them the commit of another.
+	var wg sync.WaitGroup
+	errs := make([]error, writers)
+	for i := range writers {
+		wg.Go(func() {
+			errs[i] = record.Add(t.Context(), gitIn(repo.Dir), commits[i%len(commits)], "any.json", rec(fmt.Sprintf(`"writer":%d`, i)))
+		})
+	}
+	wg.Wait()
+	if err := errors.Join(errs...); err != nil {
+		t.Fatal(err)
+	}
+
+	out, messages, err := list(t, repo)
+	if err != nil || messages != "" {
+		t.Fatalf("List: %v, with messages %q", err, messages)
+	}
+	for i := range writers {
+		want := printed(commits[i%len(commits)], kept(fmt.Sprintf(`"writer":%d`, i)))
+		if !strings.Contains(out, want) {
+			t.Errorf("the record of writer %d is lost: List printed\n%s", i, out)
+		}
+	}
+	if got := strings.Count(out, "\n"); got != writers {
+		t.Errorf("List printed %d records, want %d", got, writers)
+	}
+	if got := repo.Git("rev-list", "--count", record.Ref); got != fmt.Sprint(writers) {
+		t.Errorf("the notes have %s commits, want one for each of the %d records", got, writers)
+	}
+}
+
+func TestAddRefusesAndWritesNothing(t *testing.T) {
+	repo := recorded(t)
+	repo.Commit("first")
+	blob := repo.Git("rev-parse", "HEAD:")
+	tests := []struct{ name, commitish, schema, record, want string }{
+		{name: "what is no record", commitish: "HEAD", schema: "any.json", record: `["loss",0.12]`, want: "a record is a JSON object, and this is an array"},
+		{name: "no schema", commitish: "HEAD", schema: "", record: rec(""), want: `the schema has to be the path of a file in the commit, as "schemas/train.schema.json", and is empty`},
+		{name: "a schema that the commit lacks", commitish: "HEAD", schema: "nosuch.json", record: rec(""), want: "schema 'nosuch.json': the commit has no such file"},
+		{name: "a name of nothing", commitish: "nosuch", schema: "any.json", record: rec(""), want: "'nosuch' names no commit"},
+		{name: "a tree", commitish: blob, schema: "any.json", record: rec(""), want: "names no commit"},
+		{name: "an option of git", commitish: "--all", schema: "any.json", record: rec(""), want: "'--all' names no commit"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := record.Add(t.Context(), gitIn(repo.Dir), tt.commitish, tt.schema, tt.record)
+			if err == nil || !strings.Contains(err.Error(), tt.want) {
+				t.Errorf("Add(%s, %s, %s): %v, want an error with %q", tt.commitish, tt.schema, tt.record, err, tt.want)
+			}
+			if refs := repo.Git("for-each-ref", "refs/notes"); refs != "" {
+				t.Errorf("a failed Add left %q", refs)
+			}
+		})
+	}
+}
+
+func TestListNamesTheSnapshotsOfACommit(t *testing.T) {
+	repo := recorded(t)
+	base := repo.Commit("base")
+	var messages bytes.Buffer
+	// Two names for one commit: a snapshot of a working tree without changes
+	// is HEAD itself.
+	for _, name := range []string{"start", "base"} {
+		if _, err := snapshot.Create(t.Context(), gitIn(repo.Dir), snapshot.CreateOptions{Name: name}, &messages); err != nil {
+			t.Fatal(err)
+		}
+	}
+	repo.WriteFile("rate.txt", "0.1\n")
+	tried, err := snapshot.Create(t.Context(), gitIn(repo.Dir), snapshot.CreateOptions{Name: "exp-a/1"}, &messages)
+	if err != nil {
+		t.Fatal(err)
+	}
+	add(t, repo, "strand/snapshots/exp-a/1", rec(`"metrics":{"loss":0.1}`))
+	add(t, repo, base, rec(`"metrics":{"loss":0.3}`))
+
+	out, _, err := list(t, repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := []string{
+		fmt.Sprintf(`{"commit":"%s","snapshots":["exp-a/1"],"schema":"any.json","record":{"metrics":{"loss":0.1}}}`, tried),
+		fmt.Sprintf(`{"commit":"%s","snapshots":["base","start"],"schema":"any.json","record":{"metrics":{"loss":0.3}}}`, base),
+	}
+	// By the id of the commit, as git has the notes.
+	if tried > base {
+		lines[0], lines[1] = lines[1], lines[0]
+	}
+	if want := strings.Join(lines, "\n") + "\n"; out != want {
+		t.Errorf("List printed\n%swant\n%s", out, want)
+	}
+
+	// Where the snapshots are is the user's to say.
+	repo.Git("config", "strand.snapshotPrefix", "refs/tried")
+	repo.Git("update-ref", "refs/tried/first", base)
+	out, _, err = list(t, repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := fmt.Sprintf(`{"commit":"%s","snapshots":["first"],`, base); !strings.Contains(out, want) || strings.Contains(out, "exp-a") {
+		t.Errorf("List printed\n%swant the snapshot below refs/tried alone", out)
+	}
+}
+
+// git takes more in the name of a ref than "snapshot create" does, and a fetch
+// brings such a ref along. A name that is no UTF-8 is none that JSON has.
+func TestListLeavesOutTheRefsThatAreNoSnapshots(t *testing.T) {
+	repo := recorded(t)
+	base := repo.Commit("base")
+	for _, name := range []string{"exp-a/1", "exp-\xff/1", "\xfe", "日本語/1", "x$(id);y"} {
+		repo.Git("update-ref", "refs/strand/snapshots/"+name, base)
+	}
+	add(t, repo, base, rec(`"seed":1`))
+
+	out, messages, err := list(t, repo)
+	want := fmt.Sprintf("{\"commit\":\"%s\",\"snapshots\":[\"exp-a/1\"],\"schema\":\"any.json\",\"record\":{\"seed\":1}}\n", base)
+	if out != want || messages != "" || err != nil {
+		t.Errorf("List printed\n%sand told the user %q, with error %v; want\n%s", out, messages, err, want)
+	}
+}
+
+func TestListPrintsNothingWithoutRecords(t *testing.T) {
+	repo := recorded(t)
+	repo.Commit("first")
+	if out, messages, err := list(t, repo); out != "" || messages != "" || err != nil {
+		t.Errorf("List printed %q and %q, with error %v; want nothing", out, messages, err)
+	}
+}
+
+func TestListNamesTheLinesThatAreNoRecords(t *testing.T) {
+	repo := recorded(t)
+	commit := repo.Commit("first")
+	add(t, repo, commit, rec(`"metrics":{"loss":0.1}`))
+	// As "git notes" has them: with an empty line before each.
+	lines := []struct{ text, why string }{
+		{"loss 0.12", "not one JSON value: invalid character 'l' at start of value"},
+		{kept(`"seed":1,"seed":2`), "not one JSON value: duplicate object member name"},
+		{`{"schema":"any.json","schema":"any.json","record":{}}`, "not one JSON value: duplicate object member name"},
+		// A record alone, and one that names a schema as a file does.
+		{`{"metrics":{"loss":0.15}}`, `a line is {"schema":<path>,"record":<record>}, and this has no "schema"`},
+		{`{"$schema":"any.json","metrics":{"loss":0.15}}`, `a line is {"schema":<path>,"record":<record>}, and this has no "schema"`},
+		{`{"schema":"any.json"}`, `a line is {"schema":<path>,"record":<record>}, and this has no "record"`},
+		{`{"schema":"any.json","record":{},"seed":1}`, `a line is {"schema":<path>,"record":<record>}, and this has "seed" as well`},
+		{`[` + kept("") + `]`, `a line is {"schema":<path>,"record":<record>}, and this is an array`},
+		{`{"schema":["any.json"],"record":{}}`, `"schema" has to be the path of a file in the commit, and is an array`},
+		{`{"schema":"./any.json","record":{}}`, `"schema" has to be the path of a file in the commit, as "schemas/train.schema.json", and has the part '.'`},
+		{`{"schema":"any.json","record":[{}]}`, "a record is a JSON object, and this is an array"},
+		{`{"schema":"any.json","record":null}`, "a record is a JSON object, and this is null"},
+	}
+	arguments := []string{"notes", "--ref=strand/records", "append"}
+	var wantMessages strings.Builder
+	for i, l := range lines {
+		arguments = append(arguments, "-m", l.text)
+		fmt.Fprintf(&wantMessages, "refs/notes/strand/records: line %d of the note of %s: %s\n", 3+2*i, commit, l.why)
+	}
+	// The names in the other order are a line as well.
+	arguments = append(arguments, "-m", `{"record":{"metrics":{"loss":0.15}},"schema":"any.json"}`)
+	repo.Git(append(arguments, commit)...)
+	add(t, repo, commit, rec(`"metrics":{"loss":0.2}`))
+
+	out, messages, err := list(t, repo)
+	invalid, ok := errors.AsType[*record.InvalidError](err)
+	if !ok || invalid.Lines != len(lines) {
+		t.Fatalf("List: %v, want an InvalidError of %d lines", err, len(lines))
+	}
+	if want := fmt.Sprintf("refs/notes/strand/records has %d lines that are no records", len(lines)); err.Error() != want {
+		t.Errorf("the error is %q, want %q", err, want)
+	}
+	wantOut := printed(commit, kept(`"metrics":{"loss":0.1}`)) + printed(commit, kept(`"metrics":{"loss":0.15}`)) + printed(commit, kept(`"metrics":{"loss":0.2}`))
+	if out != wantOut {
+		t.Errorf("List printed\n%swant\n%s", out, wantOut)
+	}
+	if messages != wantMessages.String() {
+		t.Errorf("List told the user\n%swant\n%s", messages, wantMessages.String())
+	}
+}
+
+func TestANotesRefThatIsNoCommitIsRefused(t *testing.T) {
+	repo := recorded(t)
+	repo.Commit("first")
+	repo.Git("update-ref", record.Ref, repo.Git("rev-parse", "HEAD^{tree}"))
+
+	const want = "refs/notes/strand/records is no commit"
+	if err := record.Add(t.Context(), gitIn(repo.Dir), "HEAD", "any.json", rec("")); err == nil || err.Error() != want {
+		t.Errorf("Add: %v, want %q", err, want)
+	}
+	if _, _, err := list(t, repo); err == nil || err.Error() != want {
+		t.Errorf("List: %v, want %q", err, want)
+	}
+}

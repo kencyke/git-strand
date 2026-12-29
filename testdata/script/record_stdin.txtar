@@ -1,0 +1,66 @@
+# "git strand record add" reads the record from standard input where "-" is
+# in its place. An argument of a command has a limit, 128 KiB on Linux, and
+# what a program writes, as the report of a review, is often more.
+
+exec git init --quiet app
+cd app
+exec git add --all
+exec git commit --quiet -m app
+
+# A record that no argument takes.
+exec sh $WORK/large.sh
+stdin $WORK/large.json
+exec git strand record add --schema any.json main -
+! stdout .
+! stderr .
+exec sh -c 'git strand record list | wc -c'
+stdout '^ *300110$'
+
+# What one command prints is the record of the next.
+exec sh -c 'git strand record list | wc -c | sed "s/ *\(.*\)/{\"size\":\1}/" | git strand record add main - --schema=any.json'
+exec git notes --ref=strand/records show main
+stdout '^\{"schema":"any\.json","record":\{"size":300110\}\}$'
+
+# What comes in is checked as an argument is.
+stdin $WORK/array.json
+exec sh $WORK/code.sh 2 add --schema any.json main -
+stderr '^git-strand: invalid record: a record is a JSON object, and this is an array$'
+stdin $WORK/two.json
+exec sh $WORK/code.sh 2 add --schema any.json main -
+stderr '^git-strand: invalid record: not one JSON value: '
+stdin $WORK/strict.json
+exec sh $WORK/code.sh 2 add --schema strict.json main -
+stderr '^git-strand: invalid record: does not match strict\.json: at '''': missing property ''seed''$'
+# Nothing is no record, as where the program before the pipe has failed.
+exec sh -c 'false | git strand record add --schema any.json main -; test $? = 2'
+stderr '^git-strand: invalid record: not one JSON value: '
+
+# None of these wrote anything.
+exec sh -c 'git strand record list | wc -l'
+stdout '^ *2$'
+
+-- app/any.json --
+{"$schema": "https://json-schema.org/draft/2020-12/schema"}
+-- app/strict.json --
+{"$schema": "https://json-schema.org/draft/2020-12/schema", "required": ["seed"]}
+-- large.sh --
+# A record of 300 kB.
+{
+	printf '{"text":"'
+	head -c 300000 /dev/zero | tr '\0' a
+	printf '"}\n'
+} >"$WORK/large.json"
+-- array.json --
+[{"seed": 1}]
+-- two.json --
+{"seed": 1}
+{"seed": 2}
+-- strict.json --
+{"sed": 1}
+-- code.sh --
+# Runs "git strand record" with the arguments after the first, which is the
+# exit status that it has to end with.
+want=$1
+shift
+git strand record "$@"
+test $? = "$want"

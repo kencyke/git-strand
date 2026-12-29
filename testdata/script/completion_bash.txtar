@@ -75,23 +75,23 @@ source try.bash
 try git strand ''
 try git-strand ''
 -- want.txt --
-git-strand <TAB> -> worktree snapshot man help completion
-git strand <TAB> -> worktree snapshot man help completion
+git-strand <TAB> -> worktree snapshot record man help completion
+git strand <TAB> -> worktree snapshot record man help completion
 git strand comp<TAB> -> completion
 git strand completion <TAB> -> bash zsh fish help
 git strand man --<TAB> -> --help --verbose
-git -C / strand <TAB> -> worktree snapshot man help completion
+git -C / strand <TAB> -> worktree snapshot record man help completion
 git -c a.b=c strand completion <TAB> -> bash zsh fish help
 git strand comp<TAB> -> completion  -- print a shell completion script
 refs:heads  -- branches: local
 plain
 a:b:c
 -- want-hostile.txt --
-git-strand $(touch substituted) <TAB> -> worktree snapshot man help completion
-git strand "$(touch substituted)" <TAB> -> worktree snapshot man help completion
+git-strand $(touch substituted) <TAB> -> worktree snapshot record man help completion
+git strand "$(touch substituted)" <TAB> -> worktree snapshot record man help completion
 git-strand completion > redirected <TAB> -> bash zsh fish help
 git strand completion > redirected <TAB> -> bash zsh fish help
 git strand completion > redir<TAB> -> 
 -- want-installed.txt --
-git strand <TAB> -> worktree snapshot man help completion
-git-strand <TAB> -> worktree snapshot man help completion
+git strand <TAB> -> worktree snapshot record man help completion
+git-strand <TAB> -> worktree snapshot record man help completion

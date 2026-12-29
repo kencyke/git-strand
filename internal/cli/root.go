@@ -58,6 +58,7 @@ func New(o Options) *cli.Command {
 		Commands: []*cli.Command{
 			worktreeCommand(),
 			snapshotCommand(),
+			recordCommand(),
 			manCommand(),
 		},
 		EnableShellCompletion:           true,

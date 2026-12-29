@@ -13,13 +13,14 @@
 
 </div>
 
-git-strand is for running multiple sessions of a coding agent in one repository at once, each in a worktree of its own. `git strand worktree` gives a session a worktree that is ready to work in, and `git strand snapshot` records what it made as a commit while its branch stays as it is. Comparing the results and putting the good ones together is left to git.
+git-strand is for running multiple sessions of a coding agent in one repository at once, each in a worktree of its own. `git strand worktree` gives a session a worktree that is ready to work in, `git strand snapshot` records what it made as a commit while its branch stays as it is, and `git strand record` writes down on that commit how it did. Choosing among the results and putting the good ones together is left to git.
 
 ## Features
 
 - **Worktrees that are ready to work in.** `git worktree add` leaves the submodules of a new worktree unpopulated and gives it none of the files that git ignores, such as `.env`. `git strand worktree add` checks out the submodules, recursively, and copies the ignored files that `.worktreeinclude` lists.
 - **Removal that does not lose work.** `git strand worktree remove` lists the changes, untracked files and commits that would go with the worktree, and removes nothing. `--force` removes it all the same.
 - **Snapshots that leave the branch alone.** `git strand snapshot create` records the working tree, with the changes that are not committed and the files that are not tracked, as a commit under `refs/strand/snapshots/`. The branch, `HEAD` and the index stay as they are, and hooks such as `pre-commit` and `commit-msg` do not run.
+- **Records on the commits they are about.** `git strand record add` writes what is known of a commit only after it is made, as the result of an experiment, as a JSON record into a note of that commit, and only if the record is what its schema says. Every record is added with a JSON Schema of yours, a file of that commit in JSON or YAML, so what `git strand record list` prints has been checked. Sessions that add records at once lose none of them. `git strand record list` prints the records of all commits as JSON Lines, one JSON object on each line, for `jq` or a database.
 - **git for everything else.** A snapshot is a commit with a ref, so `git push`, `git merge`, `git cherry-pick` and `git notes` work on it as on any other.
 - **Made to be scripted.** A command prints its result, a path or a commit id, on standard output and everything else on standard error. `--verbose` prints each git command before it runs.
 - **A single binary.** It comes with a manual page and completions for bash, zsh and fish.
@@ -79,6 +80,8 @@ git strand completion bash   # or zsh, fish; `git strand completion -h` says whe
 | `git strand worktree remove <name>` | removes a worktree unless work would be lost with it |
 | `git strand snapshot create <name>` | makes a commit of the working tree and a ref for it |
 | `git strand snapshot remove <name>...` | removes the refs of snapshots |
+| `git strand record add --schema <path> <commit-ish> <json>` | adds a record to the records of a commit |
+| `git strand record list` | prints the records of all commits as JSON Lines |
 | `git strand completion bash\|zsh\|fish` | prints a shell completion script |
 | `git strand man` | prints the manual page |
 

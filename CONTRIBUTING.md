@@ -40,6 +40,7 @@ The commands are for people and agents that know git. Each does one thing, and l
 | `internal/cli` | the command line: one file per command, which only reads flags and arguments |
 | `internal/worktree` | what `git strand worktree` does |
 | `internal/snapshot` | what `git strand snapshot` does |
+| `internal/record` | what `git strand record` does |
 | `internal/git` | running git and splitting its machine-readable output |
 | `internal/proc` | starting processes; the only package that imports `os/exec` |
 | `internal/manpage` | rendering the manual page from the command definitions |

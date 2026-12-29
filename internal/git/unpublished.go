@@ -104,6 +104,13 @@ func (g Git) HasCommit(ctx context.Context, id string) (bool, error) {
 	return err == nil, err
 }
 
+// WithoutLazyFetch returns a Git that asks the repository alone. In a partial
+// clone, git fetches an object that it is asked about and lacks from the
+// remote; here it says that the object is missing, as in any other clone.
+func (g Git) WithoutLazyFetch() Git {
+	return g.WithEnv(noLazyFetch)
+}
+
 // noLazyFetch keeps git from fetching, in a partial clone, an object that the
 // repository lacks.
 const noLazyFetch = "GIT_NO_LAZY_FETCH=1"
