@@ -56,8 +56,10 @@ type Error struct {
 	Dir  string
 	// ExitCode is -1 if the program did not start or was ended by a signal.
 	ExitCode int
-	// Stderr is what the program wrote to stderr. It is empty for Run, which
-	// lets the program write to the user directly.
+	// Stdout and Stderr are what the program wrote there. They are empty for
+	// Run, which lets the program write to the user directly. Only Stderr is
+	// in the message.
+	Stdout string
 	Stderr string
 	Err    error
 }
@@ -113,7 +115,9 @@ func (r Runner) output(ctx context.Context, c Command) (stdout, stderr []byte, e
 	cmd.Stdout = &out
 	cmd.Stderr = &errOut
 	if err := cmd.Run(); err != nil {
-		return nil, nil, newError(c, cmd, err, errOut.String())
+		failed := newError(c, cmd, err, errOut.String())
+		failed.Stdout = out.String()
+		return nil, nil, failed
 	}
 	return out.Bytes(), errOut.Bytes(), nil
 }

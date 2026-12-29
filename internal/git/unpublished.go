@@ -2,6 +2,7 @@ package git
 
 import (
 	"context"
+	"slices"
 	"strings"
 )
 
@@ -92,6 +93,54 @@ func (g Git) Unreached(ctx context.Context, ids []string) ([]string, error) {
 		}
 	}
 	return left, nil
+}
+
+// UnreachedFrom returns those of the commits ids, in their order, that the
+// repository has and that nothing of a remote reaches: none of tips, the
+// objects that its refs are, and no remote-tracking branch of remote.
+//
+// Of the tips, the repository knows only those that it has. A commit that a
+// ref of the remote reaches by way of one that was not fetched is returned as
+// well. If git cannot tell, because a part of the history is not here, none
+// is returned.
+func (g Git) UnreachedFrom(ctx context.Context, ids, tips []string, remote string) ([]string, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	// A partial clone would fetch the objects that it is asked about.
+	g = g.WithEnv(noLazyFetch)
+	asked := strings.Join(slices.Concat(ids, tips), "\n") + "\n"
+	out, err := g.WithStdin(strings.NewReader(asked)).Output(ctx, "cat-file", "--batch-check=%(objectname) %(objecttype)")
+	if err != nil {
+		return nil, err
+	}
+	var revisions strings.Builder
+	present := make(map[string]bool)
+	for i, line := range strings.Split(out, "\n") {
+		// "<id> <type>", or "<id> missing"
+		id, kind, _ := strings.Cut(line, " ")
+		switch {
+		case i < len(ids) && kind == "commit":
+			present[id] = true
+			revisions.WriteString(id + "\n")
+		case i >= len(ids) && (kind == "commit" || kind == "tag"):
+			revisions.WriteString("^" + id + "\n")
+		}
+	}
+	if len(present) == 0 {
+		return nil, nil
+	}
+	out, err = g.WithStdin(strings.NewReader(revisions.String())).Output(ctx, "rev-list", "--stdin", "--not", "--remotes="+remote)
+	if ExitedWith(err, 128) && ctx.Err() == nil {
+		return nil, nil
+	} else if err != nil {
+		return nil, err
+	}
+	unreached := make(map[string]bool)
+	for id := range strings.FieldsSeq(out) {
+		unreached[id] = present[id]
+	}
+	return slices.DeleteFunc(slices.Clone(ids), func(id string) bool { return !unreached[id] }), nil
 }
 
 // HasCommit reports whether the repository has the commit id.

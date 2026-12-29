@@ -1,72 +1,103 @@
 # Sessions of one repository push the records to one ref of the remote, and
-# another machine has records of its own. A push that git refuses has
-# published nothing, and no record is lost by what docs/usage.md says to do
-# then: push again, and merge on a copy of the ref.
+# another machine has records of its own. "git strand record push" starts again
+# if somebody else was faster, and no record is lost.
 
 exec git init --quiet --bare remote.git
 exec git init --quiet app
 cd app
 exec git add --all
 exec git commit --quiet -m app
-exec git remote add origin $WORK/remote.git
+exec git remote add origin file://$WORK/remote.git
 exec git push --quiet origin main
-exec git strand record add --schema any.json main '{"seed":1}'
-exec git push --quiet origin refs/notes/strand/records
 
-# One session adds a record and pushes. While that push is on its way, the
-# remote takes the push of another session, which had the records from before:
-# a hook of the remote stands in for that session. The remote rejects the
-# first push, and the record is not published.
+# There is nothing to push, and nothing to fetch, yet.
+exec git strand record push origin
+! stderr .
+exec git strand record fetch origin
+! stderr .
+! exec git rev-parse --verify --quiet refs/notes/strand/records
+
+exec git strand record add --schema any.json main '{"seed":1}'
+exec git strand record push origin
+! stdout .
+! stderr .
+
+# While a push is on its way, the remote takes the push of another session,
+# which had the records from before: a hook of the remote stands in for that
+# session. The remote rejects the first push, and the command goes on by itself.
 exec git strand record add --schema any.json main '{"seed":2}'
 exec git rev-parse refs/notes/strand/records
 cp stdout $WORK/before
 cp $WORK/pre-receive $WORK/remote.git/hooks/pre-receive
 chmod 755 $WORK/remote.git/hooks/pre-receive
 exec git strand record add --schema any.json main '{"seed":3}'
-! exec git push origin refs/notes/strand/records
-stderr 'remote rejected.*incorrect old value provided'
+exec git strand --verbose record push origin
+stderr -count=2 '^\+ git push '
+exists $WORK/remote.git/crossed
 exec git -C $WORK/remote.git notes --ref=strand/records show main
-! stdout '"seed":3'
+stdout -count=3 '^\{'
 
-# The second push carries it.
-exec git push --quiet origin refs/notes/strand/records
-exec git -C $WORK/remote.git notes --ref=strand/records show main
-stdout '"seed":3'
-
-# Another machine has added a record, so the remote has one that this
-# repository lacks: git refuses every push until the records are merged.
-exec git clone --quiet $WORK/remote.git $WORK/other
+# Another machine adds a record, and each one gets that of the other.
+exec git clone --quiet file://$WORK/remote.git $WORK/other
 cd $WORK/other
-exec git fetch --quiet origin refs/notes/strand/records:refs/notes/strand/records
+exec git strand record fetch origin
 exec git strand record add --schema any.json main '{"seed":4}'
-exec git push --quiet origin refs/notes/strand/records
+exec git strand record push origin
 cd $WORK/app
 exec git strand record add --schema any.json main '{"seed":5}'
-! exec git push origin refs/notes/strand/records
-stderr 'rejected.*fetch first'
-! exec git push origin refs/notes/strand/records
-
-# The merge is made on a copy of the ref. A record that a session adds while
-# it runs is not lost: git does not put the copy in place.
-exec git fetch --quiet origin refs/notes/strand/records
-exec sh $WORK/merge.sh
-exec git notes --ref=strand/records show main
-stdout -count=5 '^\{'
-stdout '"seed":6'
-! stdout '"seed":4'
-exec git for-each-ref refs/notes
-stdout -count=1 'refs'
-
-# Run again, the merge goes in, and so does the push.
-exec sh $WORK/merge.sh none
-exec git for-each-ref refs/notes
-stdout -count=1 'refs'
-exec git push --quiet origin refs/notes/strand/records
+exec git strand record push origin
 exec git -C $WORK/remote.git notes --ref=strand/records show main
 cmp stdout $WORK/all.txt
+exec git for-each-ref refs/notes
+stdout -count=1 'refs'
+
+# A record is taken out for everybody, also where another was added to the
+# same commit since.
+exec git strand record remove --schema any.json main '{ "seed": 2 }'
+exec git strand record push origin
+cd $WORK/other
+exec git strand record add --schema any.json main '{"seed":6}'
+exec git strand record push origin
+exec git strand record list
+stdout -count=5 '^\{'
+! stdout '"seed":2'
+
+# A plain "git fetch" takes the records away that are not pushed, if the
+# configuration has it write them. The commands say so, and do not do it.
+exec git config --add remote.origin.fetch +refs/notes/*:refs/notes/*
+exec git strand record add --schema any.json main '{"seed":7}'
+stderr '^Warning: remote\.origin\.fetch is ''\+refs/notes/\*:refs/notes/\*'', so every "git fetch" from there replaces the records here'
+exec git strand record fetch origin
+stderr '^Warning: remote\.origin\.fetch is '
+exec git strand record list
+stdout '"seed":7'
+exec git fetch --quiet origin
+exec git strand record list
+! stdout '"seed":7'
+
+# A remote that takes no push is a failure, with what it says.
+cp $WORK/refuse $WORK/remote.git/hooks/pre-receive
+chmod 755 $WORK/remote.git/hooks/pre-receive
+exec git config --unset remote.origin.fetch notes
+exec git strand record add --schema any.json main '{"seed":8}'
+! exec git strand record push origin
+stderr '^git-strand: origin does not take the records, which are in this repository as before: \[remote rejected\] \(pre-receive hook declined\)$'
+
+# So is one that does not answer, and a command line without a remote.
+! exec git strand record push nowhere
+stderr 'nowhere'
+! exec git strand record fetch nowhere
+stderr 'nowhere'
+! exec git strand record fetch
+stderr '^git-strand: missing <remote>$'
+! exec git strand record push origin main
+stderr '^git-strand: unexpected argument ''main''$'
 
 -- app/any.json --
 {"$schema": "https://json-schema.org/draft/2020-12/schema"}
+-- refuse --
+#!/bin/sh
+exit 1
 -- pre-receive --
 #!/bin/sh
 # Once, while the push that runs this hook waits: another session pushes the
@@ -76,25 +107,9 @@ touch crossed
 before=$(cat ../before)
 unset GIT_QUARANTINE_PATH $(git rev-parse --local-env-vars)
 git -C ../app push --quiet origin "$before:refs/notes/strand/records"
--- merge.sh --
-# Merges the records that were fetched into those of this repository, as
-# docs/usage.md has it, while a session adds a record unless $1 is given.
-copy=refs/notes/strand/records-merge-$$
-old=$(git rev-parse refs/notes/strand/records) &&
-  git update-ref "$copy" "$old" &&
-  git notes --ref="$copy" merge --quiet -s cat_sort_uniq FETCH_HEAD || exit
-if test -z "$1"; then
-	git strand record add --schema any.json main '{"seed":6}' || exit
-fi
-git update-ref refs/notes/strand/records "$copy" "$old"
-status=$?
-git update-ref -d "$copy" || exit
-# It fails where a record was added, and only there.
-if test -z "$1"; then test "$status" != 0; else test "$status" = 0; fi
 -- all.txt --
 {"schema":"any.json","record":{"seed":1}}
 {"schema":"any.json","record":{"seed":2}}
 {"schema":"any.json","record":{"seed":3}}
 {"schema":"any.json","record":{"seed":4}}
 {"schema":"any.json","record":{"seed":5}}
-{"schema":"any.json","record":{"seed":6}}

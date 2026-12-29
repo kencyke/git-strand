@@ -1,0 +1,367 @@
+package record_test
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"maps"
+	"math/rand/v2"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/kencyke/git-strand/internal/record"
+	"github.com/kencyke/git-strand/internal/testutil/gittest"
+)
+
+// shared returns the bare repository that several people push to, and a clone
+// for each of them. All have the commits first and second, with any.json.
+func shared(t *testing.T, people int) (remote gittest.Repo, clones []gittest.Repo, commits []string) {
+	t.Helper()
+	seed := recorded(t)
+	commits = []string{seed.Commit("first"), seed.Commit("second")}
+	remote = gittest.InitRepo(t)
+	remote.Git("config", "core.bare", "true")
+	seed.Git("push", "--quiet", remote.Dir, "main:refs/heads/main")
+	for range people {
+		clones = append(clones, cloneOf(t, remote))
+	}
+	return remote, clones, commits
+}
+
+// cloneOf returns a clone that has what a fetch brings, and not all objects
+// of the remote, as one from a path has.
+func cloneOf(t *testing.T, remote gittest.Repo) gittest.Repo {
+	t.Helper()
+	clone := gittest.InitRepo(t)
+	clone.Git("remote", "add", "origin", "file://"+remote.Dir)
+	clone.Git("fetch", "--quiet", "origin")
+	clone.Git("checkout", "--quiet", "main")
+	return clone
+}
+
+func fetch(t *testing.T, repo gittest.Repo) {
+	t.Helper()
+	if err := record.Fetch(t.Context(), gitIn(repo.Dir), "origin"); err != nil {
+		t.Fatalf("Fetch: %v", err)
+	}
+}
+
+// push returns what Push tells the user.
+func push(t *testing.T, repo gittest.Repo) string {
+	t.Helper()
+	var messages bytes.Buffer
+	if err := record.Push(t.Context(), gitIn(repo.Dir), "origin", &messages); err != nil {
+		t.Fatalf("Push: %v", err)
+	}
+	return messages.String()
+}
+
+// Whatever several people do, and in which order, everybody has the same
+// records in the end: all that were added, and none that was taken out.
+func TestPeopleEndUpWithTheSameRecords(t *testing.T) {
+	for seed := range uint64(6) {
+		t.Run(fmt.Sprint(seed), func(t *testing.T) {
+			random := rand.New(rand.NewPCG(seed, 1)) //nolint:gosec // G404: a test that can be run again
+			_, clones, commits := shared(t, 3)
+			want := make(map[string]bool)
+			for step := range 40 {
+				repo := clones[random.IntN(len(clones))]
+				switch random.IntN(6) {
+				case 0, 1, 2:
+					commit, text := commits[random.IntN(len(commits))], rec(fmt.Sprintf(`"step":%d`, step))
+					add(t, repo, commit, text)
+					want[commit+" "+text] = true
+				case 3:
+					if has := recordsOf(t, repo); len(has) > 0 {
+						one := has[random.IntN(len(has))]
+						commit, text, _ := strings.Cut(one, " ")
+						remove(t, repo, commit, text)
+						delete(want, one)
+					}
+				case 4:
+					fetch(t, repo)
+				case 5:
+					push(t, repo)
+				}
+			}
+			for _, repo := range clones {
+				push(t, repo)
+			}
+			for i, repo := range clones {
+				fetch(t, repo)
+				if got, want := recordsOf(t, repo), slices.Sorted(maps.Keys(want)); !slices.Equal(got, want) {
+					t.Errorf("clone %d has\n%s\nwant\n%s", i, strings.Join(got, "\n"), strings.Join(want, "\n"))
+				}
+				if refs := repo.Git("for-each-ref", "--format=%(refname)", "refs/notes"); refs != record.Ref {
+					t.Errorf("clone %d has the refs %q", i, refs)
+				}
+			}
+		})
+	}
+}
+
+// Sessions of one repository and people with clones of their own push at once.
+func TestPushAtOnceLosesNoRecord(t *testing.T) {
+	remote, clones, commits := shared(t, 3)
+	// The first clone has four sessions.
+	sessions := slices.Concat(clones, []gittest.Repo{clones[0], clones[0], clones[0]})
+	const rounds = 5
+	var wg sync.WaitGroup
+	errs := make([]error, len(sessions))
+	for i, repo := range sessions {
+		wg.Go(func() {
+			for round := range rounds {
+				g := gitIn(repo.Dir)
+				_, err := record.Add(t.Context(), g, commits[round%2], "any.json", rec(fmt.Sprintf(`"session":%d,"round":%d`, i, round)))
+				errs[i] = errors.Join(errs[i], err, record.Push(t.Context(), g, "origin", &bytes.Buffer{}))
+			}
+		})
+	}
+	wg.Wait()
+	if err := errors.Join(errs...); err != nil {
+		t.Fatal(err)
+	}
+	reader := cloneOf(t, remote)
+	fetch(t, reader)
+	if got := len(recordsOf(t, reader)); got != len(sessions)*rounds {
+		t.Errorf("the remote has %d records, want %d", got, len(sessions)*rounds)
+	}
+}
+
+// "git notes merge -s cat_sort_uniq" brings the record back.
+func TestARecordThatWasTakenOutStaysOutWhereOthersWereAdded(t *testing.T) {
+	_, clones, commits := shared(t, 2)
+	alice, bob := clones[0], clones[1]
+	add(t, alice, commits[0], rec(`"n":1`))
+	add(t, alice, commits[0], rec(`"n":2`))
+	push(t, alice)
+	fetch(t, bob)
+	remove(t, alice, commits[0], rec(`"n":1`))
+	push(t, alice)
+	add(t, bob, commits[0], rec(`"n":3`))
+	push(t, bob)
+	fetch(t, alice)
+	want := []string{commits[0] + " " + rec(`"n":2`), commits[0] + " " + rec(`"n":3`)}
+	for _, repo := range clones {
+		if got := recordsOf(t, repo); !slices.Equal(got, want) {
+			t.Errorf("the records are %q, want %q", got, want)
+		}
+	}
+}
+
+// The configuration of the user is for the fetches and pushes of branches.
+func TestFetchAndPushGoByNoConfiguration(t *testing.T) {
+	remote, clones, commits := shared(t, 2)
+	alice, bob := clones[0], clones[1]
+	bob.Git("config", "--add", "remote.origin.fetch", "+refs/notes/*:refs/notes/*")
+	bob.Git("config", "fetch.prune", "true")
+	bob.Git("config", "push.followTags", "true")
+	bob.Git("config", "notes.mergeStrategy", "ours")
+	bob.Git("tag", "-a", "-m", "mine", "v1")
+	add(t, bob, commits[0], rec(`"by":"bob"`))
+	fetch(t, bob) // the remote has no records yet
+	add(t, alice, commits[0], rec(`"by":"alice"`))
+	push(t, alice)
+	fetch(t, bob)
+	if got := recordsOf(t, bob); len(got) != 2 {
+		t.Errorf("after Fetch, the records are %q, want both", got)
+	}
+	push(t, bob)
+	if got := remote.Git("for-each-ref", "--format=%(refname)"); got != "refs/heads/main\n"+record.Ref {
+		t.Errorf("the remote has the refs %q", got)
+	}
+	if got := bob.Git("for-each-ref", "--format=%(refname)", "refs/notes", "refs/tags"); got != record.Ref+"\nrefs/tags/v1" {
+		t.Errorf("the clone has the refs %q", got)
+	}
+}
+
+func TestRiskyRefspecs(t *testing.T) {
+	const notes = "refs/notes/*:refs/notes/*"
+	for _, test := range []struct {
+		name, refspec, prune, want string
+	}{
+		{name: "none"},
+		{name: "forced", refspec: "+" + notes, want: "replaces"},
+		{name: "a mirror", refspec: "+refs/*:refs/*", want: "replaces"},
+		{name: "git refuses", refspec: notes},
+		{name: "pruned", refspec: notes, prune: "true", want: "removes"},
+		{name: "kept elsewhere", refspec: "+refs/notes/*:refs/remotes/origin/notes/*"},
+		{name: "other notes", refspec: "+refs/notes/commits:refs/notes/commits"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			repo := gittest.NewRepo(t)
+			repo.Git("remote", "add", "origin", "gone")
+			if test.refspec != "" {
+				repo.Git("config", "--add", "remote.origin.fetch", test.refspec)
+			}
+			if test.prune != "" {
+				repo.Git("config", "remote.origin.prune", test.prune)
+			}
+			got, err := record.RiskyRefspecs(t.Context(), gitIn(repo.Dir))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if test.want == "" && len(got) != 0 || test.want != "" && (len(got) != 1 || !strings.Contains(got[0], test.want)) {
+				t.Errorf("RiskyRefspecs = %q, want %q", got, test.want)
+			}
+		})
+	}
+}
+
+func TestPushWarnsOfARecordWhoseCommitTheRemoteLacks(t *testing.T) {
+	_, clones, commits := shared(t, 1)
+	repo := clones[0]
+	add(t, repo, commits[0], rec(`"n":1`))
+	if got := push(t, repo); got != "" {
+		t.Errorf("Push says %q of a commit that a branch of the remote reaches", got)
+	}
+	const ref = "refs/strand/snapshots/exp/1"
+	commit := repo.Commit("mine")
+	repo.Git("update-ref", ref, commit)
+	add(t, repo, commit, rec(`"n":2`))
+	got := push(t, repo)
+	if !strings.Contains(got, commit+" "+ref+"\n") || !strings.Contains(got, "git strand snapshot push origin "+ref+"\n") {
+		t.Errorf("Push says %q, want the commit and how to publish it", got)
+	}
+	repo.Git("push", "--quiet", "origin", ref)
+	add(t, repo, commit, rec(`"n":3`))
+	if got := push(t, repo); got != "" {
+		t.Errorf("Push says %q of a commit that the remote has", got)
+	}
+}
+
+// A remote that does not answer, and one that takes no push, are failures,
+// and the records stay.
+func TestPushFails(t *testing.T) {
+	remote, clones, commits := shared(t, 1)
+	repo := clones[0]
+	add(t, repo, commits[0], rec(`"n":1`))
+	g := gitIn(repo.Dir)
+	for _, name := range []string{"file://" + filepath.Join(remote.Dir, "gone"), "--upload-pack=true", ""} {
+		if err := record.Push(t.Context(), g, name, &bytes.Buffer{}); err == nil {
+			t.Errorf("Push to %q succeeded", name)
+		}
+		if err := record.Fetch(t.Context(), g, name); err == nil {
+			t.Errorf("Fetch from %q succeeded", name)
+		}
+	}
+	remote.Git("config", "transfer.hideRefs", "refs/notes")
+	if err := record.Push(t.Context(), g, "origin", &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), "hidden ref") {
+		t.Errorf("Push = %v, want what the remote says", err)
+	}
+	if got := recordsOf(t, repo); len(got) != 1 {
+		t.Errorf("the records are %q, want the one as before", got)
+	}
+}
+
+// The notes of the two sides are at different depths, and files that are no
+// notes are among them.
+func TestFetchMergesManyNotes(t *testing.T) {
+	remote, clones, _ := shared(t, 2)
+	alice, bob := clones[0], clones[1]
+	commits := manyCommits(t, alice, 300)
+	alice.Git("push", "--quiet", "origin", commits[0]+":refs/heads/many")
+	bob.Git("fetch", "--quiet", "origin")
+	flat, deep := make(map[string]string), make(map[string]string)
+	for i, commit := range commits {
+		if i < 200 {
+			flat[commit] = kept(fmt.Sprintf(`"alice":%d`, i))
+		}
+		if i >= 100 {
+			deep[in(commit)] = kept(fmt.Sprintf(`"bob":%d`, i))
+		}
+	}
+	notesTree(t, alice, flat, "M 100644 inline README\ndata 2\na\n", "M 100644 inline \"a\\nb\"\ndata 2\na\n")
+	notesTree(t, bob, deep, "M 100644 inline README\ndata 2\nb\n", "M 100644 inline dir/bob file\ndata 2\nb\n")
+	push(t, alice)
+	push(t, bob)
+	fetch(t, alice)
+	if a, b := alice.Git("rev-parse", record.Ref), bob.Git("rev-parse", record.Ref); a != b || a != remote.Git("rev-parse", record.Ref) {
+		t.Errorf("the notes are at %s and %s, want one commit everywhere", a, b)
+	}
+	for i, commit := range commits {
+		var want []string
+		if i < 200 {
+			want = append(want, kept(fmt.Sprintf(`"alice":%d`, i)))
+		}
+		if i >= 100 {
+			want = append(want, kept(fmt.Sprintf(`"bob":%d`, i)))
+		}
+		if i%50 != 0 && i != 299 {
+			continue // git takes a while for each
+		}
+		if got := bob.Git("notes", "--ref=strand/records", "show", commit); got != strings.Join(want, "\n") {
+			t.Errorf("git shows %q for commit %d, want %q", got, i, want)
+		}
+	}
+	if out, messages, err := list(t, bob); err != nil || messages != "" || strings.Count(out, "\n") != 400 {
+		t.Errorf("List: %v, with messages %q and %d records, want 400", err, messages, strings.Count(out, "\n"))
+	}
+	for path, want := range map[string]string{"README": "b", "dir/bob file": "b", "a\nb": "a"} {
+		if got := bob.Git("cat-file", "blob", record.Ref+":"+path); got != want {
+			t.Errorf("%q has %q, want %q", path, got, want)
+		}
+	}
+}
+
+// A clone that has a part of the history, or of the files, loses no record.
+func TestFetchInAPartOfAClone(t *testing.T) {
+	remote, clones, commits := shared(t, 1)
+	alice := clones[0]
+	remote.Git("config", "uploadpack.allowFilter", "true")
+	for i := range 3 {
+		add(t, alice, commits[1], rec(fmt.Sprintf(`"alice":%d`, i)))
+	}
+	push(t, alice)
+	for name, options := range map[string][]string{"shallow": {"--depth=1"}, "partial": {"--filter=blob:none"}, "treeless": {"--filter=tree:0"}} {
+		t.Run(name, func(t *testing.T) {
+			repo := gittest.InitRepo(t)
+			repo.Git(slices.Concat([]string{"clone", "--quiet"}, options, []string{"file://" + remote.Dir, "clone"})...)
+			repo.Dir = filepath.Join(repo.Dir, "clone")
+			add(t, repo, commits[1], rec(fmt.Sprintf(`"by":"%s"`, name)))
+			fetch(t, repo)
+			remove(t, repo, commits[1], rec(`"alice":0`))
+			push(t, repo)
+			got := strings.Join(recordsOf(t, repo), "\n")
+			if strings.Contains(got, `"alice":0`) || !strings.Contains(got, `"alice":1`) || !strings.Contains(got, name) {
+				t.Errorf("the records are\n%s", got)
+			}
+			add(t, repo, commits[1], rec(`"alice":0`))
+			push(t, repo)
+		})
+	}
+	fetch(t, alice)
+	if got := recordsOf(t, alice); len(got) != 6 {
+		t.Errorf("the records are %q, want six", got)
+	}
+}
+
+// Somebody merges with "git notes", somebody puts the records of the remote
+// back to where they were, and somebody deletes them there: the records that a
+// clone has are pushed again.
+func TestPushBringsBackWhatTheRemoteHasLost(t *testing.T) {
+	remote, clones, commits := shared(t, 2)
+	alice, bob := clones[0], clones[1]
+	add(t, alice, commits[0], rec(`"n":1`))
+	push(t, alice)
+	first := remote.Git("rev-parse", record.Ref)
+	add(t, bob, commits[0], rec(`"n":2`))
+	bob.Git("fetch", "--quiet", "origin", record.Ref)
+	bob.Git("notes", "--ref=strand/records", "merge", "--quiet", "-s", "cat_sort_uniq", "FETCH_HEAD")
+	bob.Git("push", "--quiet", "origin", record.Ref)
+	add(t, alice, commits[0], rec(`"n":3`))
+	for name, change := range map[string][]string{
+		"nothing": {"rev-parse", "HEAD"},
+		"reset":   {"update-ref", record.Ref, first},
+		"deleted": {"update-ref", "-d", record.Ref},
+	} {
+		remote.Git(change...)
+		push(t, alice)
+		if got, want := remote.Git("notes", "--ref=strand/records", "show", commits[0]), kept(`"n":1`)+"\n"+kept(`"n":2`)+"\n"+kept(`"n":3`); got != want {
+			t.Errorf("%s: the remote has\n%s\nwant\n%s", name, got, want)
+		}
+	}
+}

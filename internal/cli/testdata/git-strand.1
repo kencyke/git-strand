@@ -6,7 +6,7 @@ git\-strand \- git commands for coding agent sessions that work in parallel
 \fBgit strand\fR [<options>] <command> [<args>]
 \fBgit strand worktree\fR add|path|remove
 \fBgit strand snapshot\fR create|remove|push|fetch
-\fBgit strand record\fR add|list|remove
+\fBgit strand record\fR add|list|remove|push|fetch
 \fBgit strand man\fR
 \fBgit strand completion\fR bash|zsh|fish
 .fi
@@ -229,7 +229,7 @@ The remote takes a snapshot only if it has no ref of that name. If it has the sa
 .PP
 If a submodule of a snapshot is at a commit that was not pushed, as far as git can tell in the submodules of the working tree, git refuses the push.
 .PP
-The records of a snapshot are not pushed with it. Push the snapshot first, as nobody can list the records of a commit that they do not have.
+The records of a snapshot are not pushed with it: "git strand record push" does that. Push the snapshot first, as nobody can list the records of a commit that they do not have.
 .SS "snapshot fetch <remote> <ref>..."
 Get the snapshots of a remote, and leave those here alone.
 .PP
@@ -271,46 +271,22 @@ The records of a commit are the lines of its note in refs/notes/strand/records, 
 .fi
 .RE
 .PP
-Every worktree of the repository has them, and git does the rest. That includes printing the records of one commit, which no command here does:
+Every worktree of the repository has them. No push, fetch or clone of git carries them unless it names that ref. "git strand record push" publishes them to a remote, "git strand record fetch" gets those of others, and neither loses a record of anybody. "git strand record remove" takes one out. git shows them:
 .PP
 .RS "4"
 .nf
-git log \-\-notes=strand/records                    shows the records with the commits
-git notes \-\-ref=strand/records show <commit>      prints those of one commit, checked by nothing
-git notes \-\-ref=strand/records edit <commit>      changes them
-git notes \-\-ref=strand/records prune              takes out those of all commits that are not in this repository
-git push <remote> refs/notes/strand/records       publishes them
+git log \-\-notes=strand/records                    with the commits
+git notes \-\-ref=strand/records show <commit>      those of one commit, checked by nothing
 .fi
 .RE
 .PP
-"git strand record remove" takes one record out, and leaves those of others on the same commit. "git notes" reads the note of the very object that <commit> names, and the records are on the commit: for an annotated tag, write "<tag>^{commit}".
+"git notes" reads the note of the very object that <commit> names, and the records are on the commit: for an annotated tag, write "<tag>^{commit}".
 .PP
-"prune" does not ask why a commit is not here. It also takes out the records of a commit that was only never fetched, and the next push takes them from the remote. So fetch the commits first whose records are to stay. This prints the refs of the remote whose commits are not here, wherever they are, as those of snapshots that somebody keeps outside of refs/strand/snapshots:
+Leave the writing to the commands here. "git notes" can write the ref as well, as with "edit" for a line that is no record, and does not look whether a record was added since it read the notes: that record is gone then, and neither command says so. "git notes merge" brings back what was taken out. "git notes prune" takes out the records of every commit that is not in this repository, also of one that was only never fetched, and the next push takes them from everybody. There is no need for it: "git strand record list" leaves such records out.
 .PP
-.RS "4"
-.nf
-git ls\-remote <remote> | while read \-r commit ref; do git cat\-file \-e "$commit" 2>/dev/null || echo "$ref"; done
-.fi
-.RE
+An ordinary "git fetch" takes records away if remote.<name>.fetch in the configuration writes that ref, as '+refs/notes/*:refs/notes/*' does: it puts those of the remote in place of those here. "add" and "fetch" warn of such a setting.
 .PP
-A commit that nobody has pushed is not among them, and its records go with "prune" as well. So where several people add records, take out those of a snapshot of your own with "git strand record remove", and leave "prune" alone.
-.PP
-"git notes" writes without looking whether a record was added since it read the notes, also when it merges. A "git strand record add" at that moment loses its record, and neither command says so. While sessions add records, merge those that were fetched from a remote into a copy of the ref, which git puts in place only if nothing was added:
-.PP
-.RS "4"
-.nf
-copy=refs/notes/strand/records\-merge\-$$
-old=$(git rev\-parse refs/notes/strand/records) &&
-  git update\-ref "$copy" "$old" &&
-  git notes \-\-ref="$copy" merge \-s cat_sort_uniq FETCH_HEAD &&
-  git update\-ref refs/notes/strand/records "$copy" "$old"
-git update\-ref \-d "$copy"
-.fi
-.RE
-.PP
-If the last command but one fails, a record was added: run them all again. "$$" gives the copy a name for each shell, so run all of the commands in one. Under one name for all, another session can reset or delete the copy in between: records are gone then, and no command says so.
-.PP
-A record that was taken out is still in the commits of refs/notes/strand/records, here and where they were pushed. A push carries the change to the remote, and a repository that fetches from there and merges with "git notes merge \-s cat_sort_uniq" has the record no longer, unless it has added a record to the same commit in the meantime: then the merge brings the record back.
+A record that was taken out is still in the commits of refs/notes/strand/records, here and where they were pushed, and "git log \-p refs/notes/strand/records" shows it.
 .SS "record add \-\-schema <path> <commit\-ish> <json>"
 Add a record to the records of a commit.
 .PP
@@ -333,7 +309,7 @@ train | git strand record add \-\-schema schemas/train.schema.yaml refs/strand/s
 .fi
 .RE
 .PP
-The record is stored on one line, without the whitespace between its parts, with <path> next to it. A commit can have any number of records, as one for each run of an experiment, and each of them once. If the commit has the record already, the same to the letter and with the same <path>, the command adds nothing, says so on standard error, and does not fail: run again, it leaves no second line. git has it the same way where it merges the lines: after "git notes merge \-s cat_sort_uniq", which puts the records of two repositories together, two records of a commit that are the same to the letter are one, and the records of a commit are in the order of their text. So have in a record what tells its run from the others, as a seed, a time or an id, and have the schema ask for it.
+The record is stored on one line, without the whitespace between its parts, with <path> next to it. A commit can have any number of records, as one for each run of an experiment, and each of them once. If the commit has the record already, the same to the letter and with the same <path>, the command adds nothing, says so on standard error, and does not fail: run again, it leaves no second line. The same goes for the records of two people: where "git strand record fetch" puts them together, two records of a commit that are the same to the letter are one. A commit can be that of several people, as a snapshot of a working tree without changes is HEAD itself. So have in a record what tells its run from all others, as an id with the name of whoever runs it, and have the schema ask for it.
 .PP
 If <json> is no record, or not what its schema says, the command fails and says why, with the place in the record as a JSON pointer:
 .PP
@@ -346,6 +322,8 @@ invalid record: does not match schemas/train.schema.yaml: at '/metrics': missing
 It also fails without \-\-schema, if <commit\-ish> has no such file, or if the file is no schema.
 .PP
 Commands that add records at once, to the same commit or to different ones, lose none of them. A "git notes" command that writes refs/notes/strand/records at the same moment can still drop one.
+.PP
+The record is in this repository alone until "git strand record push" publishes it.
 .TP
 \fB\-\-schema\fR=\fI<path>\fR
 Check the record against the schema at path in the commit, which has to be given.
@@ -372,7 +350,7 @@ The refs are all refs of the repository that are the commit, by their full names
 .PP
 "git notes" writes any text into a note. A line that is none as "git strand record add" writes them is named on standard error and left out, and so is a record that is not what its schema says, or whose schema cannot be read, as a file that is no schema. The other records are printed, and the exit status is 1.
 .PP
-A record whose commit is not in the repository is left out as well, as its schema is gone with the commit, and standard error says how many such records there are. That is no failure, and the exit status is not 1 for it: nothing is wrong with these records. A commit is not in the repository if the records were fetched and the commit was not, or if it was that of a snapshot that is removed and git has pruned it since, as "git gc" does by itself. Fetch the commits in the first case. In the second, "git notes \-\-ref=strand/records prune" takes the records out. It does so for every commit that is not in the repository, so not before the commits of the first case are fetched: their records would be gone as well.
+A record whose commit is not in the repository is left out as well, as its schema is gone with the commit, and standard error says how many such records there are. That is no failure, and the exit status is not 1 for it: nothing is wrong with these records. A commit is not in the repository if the records were fetched and the commit was not, or if it was that of a snapshot that is removed and git has pruned it since, as "git gc" does by itself. "git strand snapshot fetch" gets the snapshots of others in the first case. In the second, the records can stay as they are.
 .SS "record remove \-\-schema <path> <commit\-ish> <json>"
 Take a record out of the records of a commit.
 .PP
@@ -388,10 +366,38 @@ The whitespace between the parts of <json> makes no difference, and all else doe
 .PP
 All other records stay, also those that somebody else has on the same commit, and those that are added at the same moment. If the commit has no such record, the command fails and writes nothing. If the repository does not have the commit any more, write its full id for <commit\-ish>.
 .PP
-The commits of refs/notes/strand/records still have the record, here and where they were pushed.
+"git strand record push" publishes the change: whoever fetches the records then has the record no longer, also if they have added others to the same commit. The commits of refs/notes/strand/records still have it, here and where they were pushed.
 .TP
 \fB\-\-schema\fR=\fI<path>\fR
 The path of the schema that the record was added with, which has to be given.
+.SS "record push <remote>"
+Publish the records to a remote, together with those that it has.
+.PP
+Publishes the records of this repository to <remote>, which is a name or a URL, as git takes it. It gets the records of the remote first, as "git strand record fetch" does, so this repository has those of everybody afterwards.
+.PP
+.RS "4"
+.nf
+git strand record push origin
+.fi
+.RE
+.PP
+If somebody else pushes at the same moment, the command starts again by itself. If it fails, it has published nothing, and the records are in this repository as before: run it again.
+.PP
+The commits are not pushed with the records, and nobody can list the records of a commit that they do not have. So push a snapshot first, with "git strand snapshot push". The command warns of each commit with new records that no ref of the remote reaches, as far as this repository knows, and does not fail for it.
+.SS "record fetch <remote>"
+Get the records of a remote, together with those that are here.
+.PP
+Puts the records of <remote>, which is a name or a URL, as git takes it, together with those of this repository. Nothing is written to the remote, and a remote without records is no failure.
+.PP
+.RS "4"
+.nf
+git strand record fetch origin
+.fi
+.RE
+.PP
+No record is lost, on either side, also not one that is added while the command runs. A record that somebody has taken out is gone here as well. Where both sides have changed the records of one commit since they last were the same, these are in the order of their text afterwards, and two that are the same to the letter are one. Only a record that was taken out on both sides, and then added to one of them again, is taken for one that is to go.
+.PP
+"git strand record list" prints the records whose commits are here. "git strand snapshot fetch" gets the snapshots of others.
 .SS "man"
 Print the manual page.
 .PP

@@ -133,7 +133,7 @@ The remote takes a snapshot only if it has no ref of that name. If it has the sa
 
 If a submodule of a snapshot is at a commit that was not pushed, as far as git can tell in the submodules of the working tree, git refuses the push.
 
-The records of a snapshot are not pushed with it. Push the snapshot first, as nobody can list the records of a commit that they do not have.`,
+The records of a snapshot are not pushed with it: "git strand record push" does that. Push the snapshot first, as nobody can list the records of a commit that they do not have.`,
 		Action: func(ctx context.Context, cmd *cli.Command) error {
 			remote, refs, err := remoteAndRefs(cmd, snapshot.CheckRef)
 			if err != nil {

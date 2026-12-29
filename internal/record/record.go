@@ -255,7 +255,8 @@ func syntax(err error) error {
 //
 // The records of a commit are a set. If the note has the line already, the
 // same to the letter, Add writes nothing and reports that it has added none.
-// "git notes merge -s cat_sort_uniq" has two such lines as one: with a second
+// Fetch, which puts the records of two repositories together, has two such
+// lines as one, as "git notes merge -s cat_sort_uniq" has them: with a second
 // line, how many there are would depend on which repository pushed first.
 //
 // Nothing else in the notes changes: the note stays at its path, a new one

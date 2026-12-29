@@ -2,7 +2,10 @@ package git
 
 import (
 	"context"
+	"errors"
 	"strings"
+
+	"github.com/kencyke/git-strand/internal/proc"
 )
 
 // RemoteRefs returns the refs that remote has, by their full names, with the
@@ -38,4 +41,23 @@ func (g Git) FetchObjects(ctx context.Context, remote string, refs ...string) er
 		"--no-prune", "--no-tags", "--no-write-fetch-head",
 		"--stdin", "--", remote)
 	return err
+}
+
+// PushRejection returns what the remote says of the ref that a "git push
+// --porcelain", which failed with err, has not updated: that it has another
+// commit there than this repository knows of, or that it takes no such push. It
+// is empty if the push did not get that far, as to a remote that does not
+// answer.
+func PushRejection(err error) string {
+	failed, ok := errors.AsType[*proc.Error](err)
+	if !ok {
+		return ""
+	}
+	for line := range strings.Lines(failed.Stdout) {
+		// "!\t<from>:<to>\t<summary> (<reason>)"
+		if fields := strings.Split(strings.TrimSuffix(line, "\n"), "\t"); len(fields) == 3 && fields[0] == "!" {
+			return Printable(fields[2])
+		}
+	}
+	return ""
 }
