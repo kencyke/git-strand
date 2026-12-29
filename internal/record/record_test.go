@@ -749,14 +749,14 @@ func TestListNamesTheRefsOfACommit(t *testing.T) {
 	// Two names for one commit: a snapshot of a working tree without changes
 	// is HEAD itself.
 	for _, name := range []string{"start", "base"} {
-		if _, err := snapshot.Create(t.Context(), gitIn(repo.Dir), snapshot.CreateOptions{Name: name}, &messages); err != nil {
+		if _, err := snapshot.Create(t.Context(), gitIn(repo.Dir), snapshot.CreateOptions{Ref: "refs/strand/snapshots/" + name}, &messages); err != nil {
 			t.Fatal(err)
 		}
 	}
 	// An annotated tag is another object than its commit.
 	repo.Git("tag", "-a", "-m", "the start", "v1", base)
 	repo.WriteFile("rate.txt", "0.1\n")
-	tried, err := snapshot.Create(t.Context(), gitIn(repo.Dir), snapshot.CreateOptions{Name: "exp-a/1"}, &messages)
+	tried, err := snapshot.Create(t.Context(), gitIn(repo.Dir), snapshot.CreateOptions{Ref: "refs/strand/snapshots/exp-a/1"}, &messages)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -785,29 +785,23 @@ func TestListNamesTheRefsOfACommit(t *testing.T) {
 	}
 }
 
-// Each person has a place for snapshots, and all of them read the same
-// records: a line says the same to each.
-func TestListPrintsTheSameWhereverTheSnapshotsOfTheUserAre(t *testing.T) {
+// Each person keeps snapshots somewhere, and all of them read the same
+// records: a line names a snapshot by its ref, wherever it is.
+func TestListNamesTheSnapshotsOfEverybodyByTheirRefs(t *testing.T) {
 	repo := recorded(t)
 	base := repo.Commit("base")
 	repo.Git("update-ref", "refs/strand/snapshots/alice/exp/1", base)
 	repo.Git("update-ref", "refs/bob/exp/1", base)
 	add(t, repo, base, rec(`"seed":1`))
-	want := fmt.Sprintf("{\"commit\":\"%s\",\"refs\":[\"refs/bob/exp/1\",\"refs/heads/main\",\"refs/strand/snapshots/alice/exp/1\"],\"schema\":\"any.json\",\"record\":{\"seed\":1}}\n", base)
 
-	// The last one is no place for snapshots: List does not ask for it.
-	for _, place := range []string{"", "refs/strand/snapshots/alice", "refs/bob", "refs/strand/snapshots/carol", "refs/heads"} {
-		if place != "" {
-			repo.Git("config", "strand.snapshotPrefix", place)
-		}
-		if out, messages, err := list(t, repo); out != want || messages != "" || err != nil {
-			t.Errorf("with the snapshots at %q, List printed\n%sand told the user %q, with error %v; want\n%s", place, out, messages, err, want)
-		}
+	want := fmt.Sprintf("{\"commit\":\"%s\",\"refs\":[\"refs/bob/exp/1\",\"refs/heads/main\",\"refs/strand/snapshots/alice/exp/1\"],\"schema\":\"any.json\",\"record\":{\"seed\":1}}\n", base)
+	if out, messages, err := list(t, repo); out != want || messages != "" || err != nil {
+		t.Errorf("List printed\n%sand told the user %q, with error %v; want\n%s", out, messages, err, want)
 	}
 }
 
-// git takes more in the name of a ref than "snapshot create" does in that of a
-// snapshot, and a fetch brings such a ref along. A name that is no UTF-8 is
+// git takes more in the name of a ref than "snapshot create" does, and a
+// fetch brings such a ref along. A name that is no UTF-8 is
 // none that JSON has.
 func TestListLeavesOutTheRefsWithOtherNamesThanSnapshotsHave(t *testing.T) {
 	repo := recorded(t)

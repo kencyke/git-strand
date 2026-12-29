@@ -155,13 +155,13 @@ exec git worktree add --quiet -b plain .worktrees/plain
 ! exists .worktrees/plain/vendor/lib/lib.txt
 cp $WORK/note.txt .worktrees/plain/note.txt
 cd .worktrees/plain
-exec git strand snapshot create plain
+exec git strand snapshot create refs/strand/snapshots/plain
 ! stderr Warning
-exec git ls-tree strand/snapshots/plain vendor/lib
+exec git ls-tree refs/strand/snapshots/plain vendor/lib
 cp stdout $WORK/snapshot-lib
 exec git ls-tree HEAD vendor/lib
 cmp stdout $WORK/snapshot-lib
-exec git show strand/snapshots/plain:note.txt
+exec git show refs/strand/snapshots/plain:note.txt
 stdout '^not committed$'
 cd $WORK/app
 
@@ -173,13 +173,13 @@ exec git strand worktree add exp-a
 cp $WORK/note.txt .worktrees/exp-a/note.txt
 exec git -C .worktrees/exp-a/vendor/lib commit --quiet --allow-empty -m 'tried in exp-a'
 cd .worktrees/exp-a
-exec git strand snapshot create exp-a
-exec git reset --quiet strand/snapshots/exp-a
+exec git strand snapshot create refs/strand/snapshots/exp-a
+exec git reset --quiet refs/strand/snapshots/exp-a
 exec git status --porcelain
 ! stdout .
 cd $WORK/app
-exec git cherry-pick strand/snapshots/exp-a
-exec git strand snapshot remove exp-a
+exec git cherry-pick refs/strand/snapshots/exp-a
+exec git strand snapshot remove refs/strand/snapshots/exp-a
 exec sh -c 'git strand worktree remove exp-a; test $? -eq 3'
 stderr '^  commit [0-9a-f]+ in vendor/lib, which only this worktree has: tried in exp-a$'
 ! stderr note\.txt

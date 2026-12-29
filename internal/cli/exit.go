@@ -75,7 +75,7 @@ func report(err error, stderr io.Writer) int {
 		message += fmt.Sprintf("To start again, first: %sgit strand worktree remove --force %s\n", unlock, incomplete.Name)
 	}
 	if exists, ok := errors.AsType[*snapshot.ExistsError](err); ok {
-		message += fmt.Sprintf("To take the name again, first: git strand snapshot remove %s\n", exists.Name)
+		message += fmt.Sprintf("To use the ref again, first: git strand snapshot remove %s\n", exists.Ref)
 	}
 	// The only exit code urfave/cli picks itself is 3, for "help <unknown topic>".
 	// A program that was run has an exit code as well, which says nothing of

@@ -69,11 +69,11 @@ cmp stdout $WORK/want.txt
 # the record that main refuses is taken there, and the one that main takes is
 # refused.
 cp $WORK/wider.yaml schemas/train.schema.yaml
-exec git strand snapshot create exp-a/1
+exec git strand snapshot create refs/strand/snapshots/exp-a/1
 ! exec git strand record add --schema schemas/train.schema.yaml main '{"metrics":{"loss":0.12,"accuracy":0.9},"seed":2}'
 stderr '^git-strand: invalid record: does not match schemas/train.schema.yaml: at ''/metrics'': additional properties ''accuracy'' not allowed$'
-exec git strand record add --schema schemas/train.schema.yaml strand/snapshots/exp-a/1 '{"metrics":{"loss":0.12,"accuracy":0.9},"seed":2}'
-! exec git strand record add --schema schemas/train.schema.yaml strand/snapshots/exp-a/1 '{"metrics":{"loss":0.12},"seed":2}'
+exec git strand record add --schema schemas/train.schema.yaml refs/strand/snapshots/exp-a/1 '{"metrics":{"loss":0.12,"accuracy":0.9},"seed":2}'
+! exec git strand record add --schema schemas/train.schema.yaml refs/strand/snapshots/exp-a/1 '{"metrics":{"loss":0.12},"seed":2}'
 stderr '^git-strand: invalid record: does not match schemas/train.schema.yaml: at ''/metrics'': missing property ''accuracy''$'
 
 # What is in the working tree and in no commit does not count.
@@ -87,10 +87,10 @@ cmp stdout $WORK/both.txt
 # What a program has written goes in as it is, on one line: "-" for the
 # record has it read from standard input.
 stdin $WORK/report.json
-exec git strand record add --schema schemas/eval.schema.json strand/snapshots/exp-a/1 -
+exec git strand record add --schema schemas/eval.schema.json refs/strand/snapshots/exp-a/1 -
 ! stdout .
 ! stderr .
-exec git notes --ref=strand/records show strand/snapshots/exp-a/1
+exec git notes --ref=strand/records show refs/strand/snapshots/exp-a/1
 stdout '^\{"schema":"schemas/eval\.schema\.json","record":\{"metrics":\{"accuracy":0\.7\},"runs":\[1,2\]\}\}$'
 
 # Another machine has the snapshot and the records from the remote. It reads
@@ -102,7 +102,7 @@ cd $WORK/other
 exec git fetch --quiet origin refs/strand/snapshots/exp-a/1:refs/strand/snapshots/exp-a/1 refs/notes/strand/records:refs/notes/strand/records
 exec sh $WORK/list.sh
 cmp stdout $WORK/all.txt
-! exec git strand record add --schema schemas/train.schema.yaml strand/snapshots/exp-a/1 '{"metrics":{"loss":0.12},"seed":4}'
+! exec git strand record add --schema schemas/train.schema.yaml refs/strand/snapshots/exp-a/1 '{"metrics":{"loss":0.12},"seed":4}'
 stderr 'missing property ''accuracy''$'
 
 # In a repository that has the records and not the commits, no record can be
@@ -191,7 +191,7 @@ test $? = "$want"
 -- list.sh --
 # The records of the snapshot and then those of main, with names for the ids.
 git strand record list >"$WORK/listed" || exit
-sed -e "s/$(git rev-parse --verify --quiet strand/snapshots/exp-a/1 || echo none)/TRIED/" -e "s/$(git rev-parse origin/main)/MAIN/" "$WORK/listed" >"$WORK/named"
+sed -e "s/$(git rev-parse --verify --quiet refs/strand/snapshots/exp-a/1 || echo none)/TRIED/" -e "s/$(git rev-parse origin/main)/MAIN/" "$WORK/listed" >"$WORK/named"
 grep TRIED "$WORK/named"
 grep MAIN "$WORK/named"
 -- want.txt --

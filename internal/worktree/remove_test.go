@@ -235,12 +235,12 @@ func TestRemoveLeavesAWorktreeWithCommitsThatOnlyASubmoduleOfItHas(t *testing.T)
 			work: func(t *testing.T, path string) {
 				middle := filepath.Join(path, "vendor", "middle")
 				write(t, filepath.Join(middle, "middle.txt"), "tried")
-				if _, err := snapshot.Create(t.Context(), gitIn(middle), snapshot.CreateOptions{Name: "keep"}, io.Discard); err != nil {
+				if _, err := snapshot.Create(t.Context(), gitIn(middle), snapshot.CreateOptions{Ref: "refs/strand/snapshots/keep"}, io.Discard); err != nil {
 					t.Fatal(err)
 				}
 				run(t, middle, "restore", "middle.txt")
 			},
-			submodule: "vendor/middle", want: []string{"Snapshot keep"},
+			submodule: "vendor/middle", want: []string{"Snapshot refs/strand/snapshots/keep"},
 		},
 		{
 			// Only the newest entry is what a ref is at. The others go as well.
@@ -599,7 +599,7 @@ func TestRemoveGoesOnWithACommitThatARefReachesOrWithForce(t *testing.T) {
 			work: func(t *testing.T, path string) {
 				run(t, path, "switch", "--quiet", "--detach")
 				run(t, path, "commit", "--quiet", "--allow-empty", "-m", "in a snapshot")
-				if _, err := snapshot.Create(t.Context(), gitIn(path), snapshot.CreateOptions{Name: "kept"}, io.Discard); err != nil {
+				if _, err := snapshot.Create(t.Context(), gitIn(path), snapshot.CreateOptions{Ref: "refs/strand/snapshots/kept"}, io.Discard); err != nil {
 					t.Fatal(err)
 				}
 			},

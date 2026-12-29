@@ -22,13 +22,8 @@ import (
 	"github.com/kencyke/git-strand/internal/git"
 )
 
-const (
-	// prefixConfig names what the refs of the snapshots are below.
-	prefixConfig  = "strand.snapshotPrefix"
-	defaultPrefix = "refs/strand/snapshots"
-	// maxPathsListed bounds how many paths of a snapshot Create names.
-	maxPathsListed = 20
-)
+// maxPathsListed bounds how many paths of a snapshot Create names.
+const maxPathsListed = 20
 
 // takenRefs name, below refs/, the refs that are no place for snapshots: all
 // that git 2.56 and the commands that come with it keep refs of their own in,
@@ -57,82 +52,70 @@ var takenRefs = slices.Concat([]string{
 // A name is parts that git and a shell take as they are, separated by slashes.
 var validName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*(/[A-Za-z0-9][A-Za-z0-9._-]*)*$`)
 
-// CheckName reports why name cannot be the name of a snapshot. It asks git
-// nothing; Create and Remove also ask git whether it takes the name in a ref.
-func CheckName(name string) error {
-	if !validName.MatchString(name) {
-		return fmt.Errorf("invalid snapshot name '%s': a name has parts separated by '/', which start with a letter or a digit and have only letters, digits, '.', '_' and '-'", name)
+// PlainName reports whether name has only the parts that the ref of a
+// snapshot has: those that start with a letter or a digit and have only
+// letters, digits, '.', '_' and '-'. git takes more in the name of a ref, as
+// bytes that are no UTF-8.
+func PlainName(name string) bool {
+	return validName.MatchString(name)
+}
+
+// CheckRef reports why ref cannot be the ref of a snapshot. It asks git
+// nothing; Create and Remove also ask git whether it takes the ref.
+//
+// A snapshot is named by its ref in full, as git is given it, and by nothing
+// shorter: no setting says what a name stands for, so the same words name the
+// same snapshot to every command, in every repository.
+func CheckRef(ref string) error {
+	rest, belowRefs := strings.CutPrefix(ref, "refs/")
+	first, _, more := strings.Cut(rest, "/")
+	if !belowRefs || !more || !validName.MatchString(rest) {
+		example := "refs/strand/snapshots/exp-a/1"
+		if !belowRefs && validName.MatchString(ref) {
+			example = "refs/strand/snapshots/" + ref
+		}
+		return fmt.Errorf("invalid snapshot ref '%s': a snapshot is named by its ref, as %s, which has two or more parts below refs/, separated by '/', that start with a letter or a digit and have only letters, digits, '.', '_' and '-'", ref, example)
+	}
+	// Whatever the case of its letters: where the file system ignores it,
+	// refs/Heads/main is the file of the branch main.
+	if slices.ContainsFunc(takenRefs, func(of string) bool { return strings.EqualFold(first, of) }) {
+		return fmt.Errorf("invalid snapshot ref '%s': a snapshot is outside of refs/%s", ref, strings.Join(takenRefs, ", refs/"))
 	}
 	return nil
 }
 
-// readPrefix returns what the refs of the snapshots are below, with a slash at
-// its end.
-func readPrefix(ctx context.Context, g git.Git) (string, error) {
-	value, err := g.Output(ctx, "config", "--default", defaultPrefix, "--get", prefixConfig)
-	if err != nil {
-		return "", err
+// checkRef is CheckRef, and asks git as well.
+func checkRef(ctx context.Context, g git.Git, ref string) error {
+	if err := CheckRef(ref); err != nil {
+		return err
 	}
-	prefix := strings.TrimSuffix(value, "/") + "/"
-	rest, belowRefs := strings.CutPrefix(prefix, "refs/")
-	first, _, _ := strings.Cut(rest, "/")
-	// Whatever the case of its letters: where the file system ignores it,
-	// refs/Heads/main is the file of the branch main.
-	if !belowRefs || slices.ContainsFunc(takenRefs, func(of string) bool { return strings.EqualFold(first, of) }) {
-		return "", fmt.Errorf("%s is '%s'; it must be below refs/ and outside of refs/%s", prefixConfig, value, strings.Join(takenRefs, ", refs/"))
-	}
-	if _, err := g.Output(ctx, "check-ref-format", strings.TrimSuffix(prefix, "/")); git.ExitedWith(err, 1) {
-		return "", fmt.Errorf("%s is '%s', which git does not take in the name of a ref", prefixConfig, value)
-	} else if err != nil {
-		return "", err
-	}
-	return prefix, nil
-}
-
-// checkedRef returns the ref of the snapshot name, which can only be one
-// below prefix, as readPrefix returns it.
-func checkedRef(ctx context.Context, g git.Git, prefix, name string) (string, error) {
-	if err := CheckName(name); err != nil {
-		return "", err
-	}
-	ref := prefix + name
 	// What the pattern lets through and git does not, such as "a..b" and "a.lock".
 	if _, err := g.Output(ctx, "check-ref-format", ref); git.ExitedWith(err, 1) {
-		return "", fmt.Errorf("invalid snapshot name '%s': git does not take %s as the name of a ref", name, ref)
+		return fmt.Errorf("invalid snapshot ref '%s': git does not take it as the name of a ref", ref)
 	} else if err != nil {
-		return "", err
+		return err
 	}
-	return ref, nil
-}
-
-// Ref returns the ref of the snapshot name, whether there is such a snapshot
-// or not: a ref is also what a fetch is asked for, and what brings a snapshot
-// back that was removed.
-func Ref(ctx context.Context, g git.Git, name string) (string, error) {
-	prefix, err := readPrefix(ctx, g)
-	if err != nil {
-		return "", err
-	}
-	return checkedRef(ctx, g, prefix, name)
+	return nil
 }
 
 // CreateOptions say which snapshot Create makes.
 type CreateOptions struct {
-	Name string
-	// Message is the message of the commit. Empty means "Snapshot <name>".
+	// Ref is the ref of the snapshot, as CheckRef takes it.
+	Ref string
+	// Message is the message of the commit. Empty means "Snapshot <ref>".
 	Message string
 }
 
 // ExistsError reports that Create left a snapshot alone: it is another commit
 // than the one asked for, and a snapshot is not moved.
 type ExistsError struct {
-	Name string
+	Ref string
 	// Commit is what the snapshot is.
 	Commit string
 }
 
 func (e *ExistsError) Error() string {
-	return fmt.Sprintf("the snapshot '%s' exists and is another commit, %s; a snapshot is not moved", e.Name, e.Commit)
+	return fmt.Sprintf("the snapshot %s exists and is another commit, %s; a snapshot is not moved", e.Ref, e.Commit)
 }
 
 // Create makes a commit of the working tree g runs in, on top of HEAD, and
@@ -153,12 +136,8 @@ func (e *ExistsError) Error() string {
 // the working tree, HEAD, the merge in progress and the message are the same,
 // and an ExistsError otherwise.
 func Create(ctx context.Context, g git.Git, o CreateOptions, messages io.Writer) (string, error) {
-	prefix, err := readPrefix(ctx, g)
-	if err != nil {
-		return "", err
-	}
-	ref, err := checkedRef(ctx, g, prefix, o.Name)
-	if err != nil {
+	ref := o.Ref
+	if err := checkRef(ctx, g, ref); err != nil {
 		return "", err
 	}
 	top, err := g.Output(ctx, "rev-parse", "--show-toplevel")
@@ -209,7 +188,7 @@ func Create(ctx context.Context, g git.Git, o CreateOptions, messages io.Writer)
 	commit := head
 	if tree != headTree || len(merged) > 0 {
 		parents := slices.Concat([]string{head}, merged)
-		message := cmp.Or(o.Message, "Snapshot "+o.Name)
+		message := cmp.Or(o.Message, "Snapshot "+ref)
 		if existing == "" {
 			if commit, err = commitTree(ctx, g, tree, parents, message); err != nil {
 				return "", err
@@ -222,7 +201,7 @@ func Create(ctx context.Context, g git.Git, o CreateOptions, messages io.Writer)
 				return "", err
 			}
 			if !same {
-				return "", &ExistsError{Name: o.Name, Commit: existing}
+				return "", &ExistsError{Ref: ref, Commit: existing}
 			}
 			commit = existing
 		}
@@ -236,7 +215,7 @@ func Create(ctx context.Context, g git.Git, o CreateOptions, messages io.Writer)
 			return "", err
 		}
 	default:
-		return "", &ExistsError{Name: o.Name, Commit: existing}
+		return "", &ExistsError{Ref: ref, Commit: existing}
 	}
 	if err := describe(ctx, g, messages, description{ref: ref, commit: commit, head: head, merged: merged, existed: existing != ""}); err != nil {
 		return commit, err
@@ -447,20 +426,15 @@ func describe(ctx context.Context, g git.Git, messages io.Writer, d description)
 // It does not look for work that is lost with a snapshot: one that was not
 // merged is what an experiment that failed leaves behind. Until git prunes
 // it, the commit is still there for whoever has its id.
-func Remove(ctx context.Context, g git.Git, names []string, messages io.Writer) error {
-	type snapshot struct{ name, ref, commit string }
-	prefix, err := readPrefix(ctx, g)
-	if err != nil {
-		return err
-	}
+func Remove(ctx context.Context, g git.Git, refs []string, messages io.Writer) error {
+	type snapshot struct{ ref, commit string }
 	var snapshots []snapshot
 	// All of them are looked up before the first one is removed.
-	for _, name := range names {
-		if slices.ContainsFunc(snapshots, func(s snapshot) bool { return s.name == name }) {
+	for _, ref := range refs {
+		if slices.ContainsFunc(snapshots, func(s snapshot) bool { return s.ref == ref }) {
 			continue
 		}
-		ref, err := checkedRef(ctx, g, prefix, name)
-		if err != nil {
+		if err := checkRef(ctx, g, ref); err != nil {
 			return err
 		}
 		commit, err := g.RefValue(ctx, ref)
@@ -468,9 +442,9 @@ func Remove(ctx context.Context, g git.Git, names []string, messages io.Writer) 
 			return err
 		}
 		if commit == "" {
-			return fmt.Errorf("there is no snapshot '%s': the repository has no %s", name, ref)
+			return fmt.Errorf("there is no snapshot %s", ref)
 		}
-		snapshots = append(snapshots, snapshot{name: name, ref: ref, commit: commit})
+		snapshots = append(snapshots, snapshot{ref: ref, commit: commit})
 	}
 	for _, s := range snapshots {
 		// The old value has git refuse if the ref has changed since.

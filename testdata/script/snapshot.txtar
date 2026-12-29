@@ -18,8 +18,8 @@ cp $WORK/new.txt .env
 exec git rev-parse topic
 cp stdout $WORK/branch
 
-# Standard output has the commit alone, for commit=$(git strand snapshot create topic).
-exec git strand snapshot create topic -m 'Change the app'
+# Standard output has the commit alone, for commit=$(git strand snapshot create refs/strand/snapshots/topic).
+exec git strand snapshot create refs/strand/snapshots/topic -m 'Change the app'
 stdout '^[0-9a-f]+$'
 ! stdout '\n.'
 stderr '^Created refs/strand/snapshots/topic at [0-9a-f]+, which is HEAD and:$'
@@ -36,33 +36,30 @@ exec git status --porcelain
 cmp stdout $WORK/status.txt
 
 # Asked again, it is the same commit.
-exec git strand snapshot create topic -m 'Change the app'
+exec git strand snapshot create refs/strand/snapshots/topic -m 'Change the app'
 cmp stdout $WORK/commit
 stderr '^refs/strand/snapshots/topic is already '
 
 # A snapshot is not moved.
 cp $WORK/newer.txt app.txt
-! exec git strand snapshot create topic -m 'Change the app'
+! exec git strand snapshot create refs/strand/snapshots/topic -m 'Change the app'
 ! stdout .
-stderr '^git-strand: the snapshot ''topic'' exists and is another commit, [0-9a-f]+; a snapshot is not moved$'
-stderr '^To take the name again, first: git strand snapshot remove topic$'
+stderr '^git-strand: the snapshot refs/strand/snapshots/topic exists and is another commit, [0-9a-f]+; a snapshot is not moved$'
+stderr '^To use the ref again, first: git strand snapshot remove refs/strand/snapshots/topic$'
 
 # git signs the commit if commit.gpgSign says so, as it signs one of "git
 # commit". Here that is said for one command, and a program stands in for gpg.
 chmod 755 $WORK/sign
-exec git -c commit.gpgSign=true -c gpg.program=$WORK/sign strand snapshot create signed
+exec git -c commit.gpgSign=true -c gpg.program=$WORK/sign strand snapshot create refs/strand/snapshots/signed
 exec git cat-file commit refs/strand/snapshots/signed
 stdout '^gpgsig -----BEGIN PGP SIGNATURE-----$'
 exec git cat-file commit refs/strand/snapshots/topic
 ! stdout gpgsig
-exec git strand snapshot remove signed
+exec git strand snapshot remove refs/strand/snapshots/signed
 
 # git publishes it: an experiment that runs elsewhere fetches the commit from
-# there. "ref" prints what git is given, for a script that has the name alone.
-exec git strand snapshot ref topic
-stdout '^refs/strand/snapshots/topic$'
-! stderr .
-exec sh -c 'git push --quiet origin "$(git strand snapshot ref topic)"'
+# there. git is given the ref that the snapshot was made with.
+exec git push --quiet origin refs/strand/snapshots/topic
 exec git -C $WORK/remote.git rev-parse refs/strand/snapshots/topic
 cmp stdout $WORK/commit
 exec git -C $WORK/remote.git for-each-ref refs/heads
@@ -72,7 +69,7 @@ exec git -C $WORK/remote.git for-each-ref refs/heads
 cd $WORK/app
 exec git for-each-ref --format=%(refname) refs/strand/snapshots
 stdout '^refs/strand/snapshots/topic$'
-exec git cherry-pick strand/snapshots/topic
+exec git cherry-pick refs/strand/snapshots/topic
 exec git log -1 --format=%s
 stdout '^Change the app$'
 cmp app.txt $WORK/new.txt
@@ -80,7 +77,7 @@ exists untracked.txt
 ! exists .env
 
 # Then the snapshot goes, here and on the remote, and the worktree with it.
-exec git strand snapshot remove topic
+exec git strand snapshot remove refs/strand/snapshots/topic
 ! stdout .
 stderr '^Removed refs/strand/snapshots/topic \(was [0-9a-f]+\)$'
 exec git push --quiet origin --delete refs/strand/snapshots/topic
@@ -90,28 +87,24 @@ exec git strand worktree remove --force topic
 exec git for-each-ref refs/strand/snapshots
 ! stdout .
 
-! exec git strand snapshot remove topic
-stderr '^git-strand: there is no snapshot ''topic'': the repository has no refs/strand/snapshots/topic$'
+! exec git strand snapshot remove refs/strand/snapshots/topic
+stderr '^git-strand: there is no snapshot refs/strand/snapshots/topic$'
 
-# The name has its ref without the snapshot as well, and with the id of the
-# commit that brings the snapshot back.
-exec sh -c 'git update-ref "$(git strand snapshot ref topic)" "$(cat "$WORK/commit")"'
-exec git strand snapshot remove topic
+# With the id of the commit, git brings the snapshot back.
+exec sh -c 'git update-ref refs/strand/snapshots/topic "$(cat "$WORK/commit")"'
+exec git strand snapshot remove refs/strand/snapshots/topic
 stderr '^Removed refs/strand/snapshots/topic '
 
-# In another place for the snapshots, a name has another ref.
-exec git config strand.snapshotPrefix refs/strand/snapshots/alice/
-exec git strand snapshot ref topic
-stdout '^refs/strand/snapshots/alice/topic$'
-! exec git strand snapshot ref topic/
-stderr '^git-strand: invalid snapshot name ''topic/'': '
-! stdout .
-exec git config --unset strand.snapshotPrefix
+# Where a snapshot is is said with its ref, anywhere that nothing else has.
+exec git strand snapshot create refs/tried/alice/topic
+stderr '^Created refs/tried/alice/topic at '
+exec git strand snapshot remove refs/tried/alice/topic
+stderr '^Removed refs/tried/alice/topic '
 
-# "help" and "h" are names like any other; help is -h.
-exec git strand snapshot create h
+# "help" and "h" are parts of a ref like any other; help is -h.
+exec git strand snapshot create refs/strand/snapshots/h
 stdout '^[0-9a-f]+$'
-exec git strand snapshot remove h
+exec git strand snapshot remove refs/strand/snapshots/h
 stderr '^Removed refs/strand/snapshots/h '
 
 # The paths that git was given are relative to where it was started, and the
@@ -125,7 +118,7 @@ cp $WORK/newer.txt note.txt
 cp $WORK/newer.txt local.txt
 cp $WORK/include.txt ../.worktreeinclude
 cp $WORK/include.txt ../.git/info/exclude
-exec git --git-dir=../.git --work-tree=.. strand snapshot create relative
+exec git --git-dir=../.git --work-tree=.. strand snapshot create refs/strand/snapshots/relative
 stderr '^  A	docs/note\.txt$'
 exec git rev-parse --verify --quiet refs/strand/snapshots/relative
 exec git -C $WORK/outer for-each-ref refs/strand
@@ -134,10 +127,23 @@ exec git --git-dir=../.git --work-tree=.. strand worktree add relative
 exists ../.worktrees/relative/docs/local.txt
 cd $WORK/app
 
-# A name is not a ref.
-! exec git strand snapshot remove ../heads/main
-stderr '^git-strand: invalid snapshot name ''\.\./heads/main'': '
+# A snapshot is named by its ref and by nothing shorter, and the refs that
+# git and the hosts keep for themselves are none of snapshots: no branch is
+# made or removed.
+! exec git strand snapshot create topic
+stderr '^git-strand: invalid snapshot ref ''topic'': a snapshot is named by its ref, as refs/strand/snapshots/topic, '
+stderr '^See ''git-strand snapshot create -h''\.$'
+! stdout .
+! exec git strand snapshot remove refs/heads/main
+stderr '^git-strand: invalid snapshot ref ''refs/heads/main'': a snapshot is outside of refs/heads, refs/tags, refs/remotes, '
 stderr '^See ''git-strand snapshot remove -h''\.$'
+! exec git strand snapshot create refs/heads/tried
+! exec git strand snapshot create refs/pull/1/head
+! exec git strand snapshot create refs/tried
+! exec git strand snapshot remove refs/strand/../heads/main
+stderr '^git-strand: invalid snapshot ref ''refs/strand/\.\./heads/main'': '
+exec git for-each-ref refs/heads/tried refs/pull refs/tried
+! stdout .
 exec git rev-parse --verify --quiet refs/heads/main
 
 -- app/.gitignore --

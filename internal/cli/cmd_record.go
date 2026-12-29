@@ -50,7 +50,7 @@ To take out one record, write the other lines back, once the note is read and ha
 
 <line> is the line as "show" prints it, with the schema, and with the record without the whitespace between its parts: any other spelling is no line of the note, and the commands fail and write nothing, as they do if "show" fails. The three belong together: "git notes add -f -F -" removes the whole note if it is given nothing, which is what the last record of a commit needs, and what a "show" that failed would give it. A line that is there more than once goes as often. "git notes" reads the note of the very object that <commit> names, and the records are on the commit: for an annotated tag, write "<tag>^{commit}".
 
-"prune" does not ask why a commit is not here. It also takes out the records of a commit that was only never fetched, and the next push takes them from the remote. So fetch the commits first whose records are to stay. This prints the refs of the remote whose commits are not here, wherever they are, as in a place that somebody has named with strand.snapshotPrefix:
+"prune" does not ask why a commit is not here. It also takes out the records of a commit that was only never fetched, and the next push takes them from the remote. So fetch the commits first whose records are to stay. This prints the refs of the remote whose commits are not here, wherever they are, as those of snapshots that somebody keeps outside of refs/strand/snapshots:
 
     git ls-remote <remote> | while read -r commit ref; do git cat-file -e "$commit" 2>/dev/null || echo "$ref"; done
 
@@ -82,14 +82,14 @@ func recordAddCommand() *cli.Command {
 		ArgsUsage: "--schema <path> <commit-ish> <json>",
 		Description: `Adds the record <json> to those of the commit that <commit-ish> names, which need not be a snapshot, if it is what the schema at <path> in that commit says:
 
-    git strand record add --schema schemas/train.schema.yaml strand/snapshots/exp-a/1 '{"metrics":{"loss":0.12},"seed":1}'
+    git strand record add --schema schemas/train.schema.yaml refs/strand/snapshots/exp-a/1 '{"metrics":{"loss":0.12},"seed":1}'
 
-<commit-ish> is read as git reads it, and what git warns of it is shown: a name that two refs have is ambiguous, as "origin/main" with snapshots at refs/origin, where git takes the snapshot and not the branch of the remote.
+<commit-ish> is read as git reads it, and what git warns of it is shown: a name that two refs have is ambiguous, as "origin/main" with a snapshot refs/origin/main, where git takes the snapshot and not the branch of the remote.
 
 <json> is the record and nothing else. If it is "-", the record is read from standard input, so what a program has written goes in as it is, whatever its size:
 
-    git strand record add --schema schemas/train.schema.yaml strand/snapshots/exp-a/1 - <metrics.json
-    train | git strand record add --schema schemas/train.schema.yaml strand/snapshots/exp-a/1 -
+    git strand record add --schema schemas/train.schema.yaml refs/strand/snapshots/exp-a/1 - <metrics.json
+    train | git strand record add --schema schemas/train.schema.yaml refs/strand/snapshots/exp-a/1 -
 
 The record is stored on one line, without the whitespace between its parts, with <path> next to it. A commit can have any number of records, as one for each run of an experiment. They are lines that git merges: after "git notes merge -s cat_sort_uniq", which puts the records of two repositories together, two records of a commit that are the same to the letter are one, and the records of a commit are in the order of their text. So have in a record what tells its run from the others, as a seed, a time or an id, and have the schema ask for it.
 
@@ -178,7 +178,7 @@ func recordListCommand() *cli.Command {
 
     git strand record list | jq -s 'sort_by(.record.metrics.loss)'
 
-The refs are all refs of the repository that are the commit, by their full names and in the order of these: a snapshot wherever its ref is, as one that somebody else has made in a place of their own, and a branch, a remote-tracking branch and a tag as well. An annotated tag is the commit that it names. Where the snapshots of the user are, as strand.snapshotPrefix has it, makes no difference, so the lines are the same in every repository that has the same refs, and git takes a name as it is printed, as in "git merge refs/strand/snapshots/exp-a/1". A ref is not named if a part of its name is none that the name of a snapshot can have, as one with a letter that is not of ASCII: git takes more in the name of a ref, and a fetch brings such a ref along.
+The refs are all refs of the repository that are the commit, by their full names and in the order of these: a snapshot wherever its ref is, and a branch, a remote-tracking branch and a tag as well. An annotated tag is the commit that it names. So the lines are the same in every repository that has the same refs, and a ref goes to git, or to "git strand snapshot remove", as it is printed, as in "git merge refs/strand/snapshots/exp-a/1". A ref is not named if a part of its name is none that the name of a snapshot can have, as one with a letter that is not of ASCII: git takes more in the name of a ref, and a fetch brings such a ref along.
 
 "git notes" writes any text into a note. A line that is none as "git strand record add" writes them is named on standard error and left out, and so is a record that is not what its schema says, or whose schema cannot be read, as a file that is no schema. The other records are printed, and the exit status is 1.
 

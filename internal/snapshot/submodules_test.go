@@ -38,7 +38,7 @@ func TestCreateRecordsASubmoduleAsItsCommit(t *testing.T) {
 	two := upstream.Commit("two")
 	inSubmodule(t, repo, "pull", "--quiet", "origin", "main")
 
-	commit, messages := create(t, repo.Dir, snapshot.CreateOptions{Name: "exp"})
+	commit, messages := create(t, repo.Dir, snapshot.CreateOptions{Ref: "refs/strand/snapshots/exp"})
 
 	if got, want := repo.Git("ls-tree", commit, "vendor/sub"), "160000 commit "+two+"\tvendor/sub"; got != want {
 		t.Errorf("vendor/sub in the snapshot = %q, want %q", got, want)
@@ -72,7 +72,7 @@ func TestCreateRecordsASubmoduleThatGitIsToldToIgnore(t *testing.T) {
 			local := inSubmodule(t, repo, "rev-parse", "HEAD")
 			index := repo.Git("ls-files", "--stage")
 
-			commit, messages := create(t, repo.Dir, snapshot.CreateOptions{Name: "exp"})
+			commit, messages := create(t, repo.Dir, snapshot.CreateOptions{Ref: "refs/strand/snapshots/exp"})
 
 			if got, want := repo.Git("ls-tree", commit, "vendor/sub"), "160000 commit "+local+"\tvendor/sub"; got != want {
 				t.Errorf("vendor/sub in the snapshot = %q, want %q", got, want)
@@ -115,7 +115,7 @@ func TestCreateRecordsASubmoduleAtACommitThatNoRemoteHas(t *testing.T) {
 
 			// Asked again, it warns again.
 			for range 2 {
-				commit, messages := create(t, repo.Dir, snapshot.CreateOptions{Name: "exp"})
+				commit, messages := create(t, repo.Dir, snapshot.CreateOptions{Ref: "refs/strand/snapshots/exp"})
 
 				if got, want := repo.Git("ls-tree", commit, "vendor/sub"), "160000 commit "+local+"\tvendor/sub"; got != want {
 					t.Errorf("vendor/sub in the snapshot = %q, want %q", got, want)
@@ -141,7 +141,7 @@ func TestCreateDoesNotWarnOfASubmoduleThatIsAsInHead(t *testing.T) {
 	repo.Git("add", "vendor/sub")
 	repo.Git("commit", "--quiet", "-m", "record vendor/sub at v1")
 
-	_, messages := create(t, repo.Dir, snapshot.CreateOptions{Name: "exp"})
+	_, messages := create(t, repo.Dir, snapshot.CreateOptions{Ref: "refs/strand/snapshots/exp"})
 
 	if strings.Contains(messages, "Warning: ") {
 		t.Errorf("messages = %q, want no warning", messages)
@@ -155,7 +155,7 @@ func TestCreateRecordsASubmoduleThatIsNotCheckedOutAsHeadDoes(t *testing.T) {
 	recorded := repo.Git("ls-tree", "HEAD", "vendor/sub")
 	repo.Git("submodule", "--quiet", "deinit", "--force", "vendor/sub")
 
-	commit, messages := create(t, repo.Dir, snapshot.CreateOptions{Name: "exp"})
+	commit, messages := create(t, repo.Dir, snapshot.CreateOptions{Ref: "refs/strand/snapshots/exp"})
 
 	if got := repo.Git("ls-tree", commit, "vendor/sub"); got != recorded {
 		t.Errorf("vendor/sub in the snapshot = %q, want it as in HEAD, %q", got, recorded)
@@ -178,7 +178,7 @@ func TestCreateRecordsASubmoduleWithoutADirectoryAsHeadDoes(t *testing.T) {
 	}
 	repo.Git("update-index", "--skip-worktree", "vendor/sub")
 
-	commit, _ := create(t, repo.Dir, snapshot.CreateOptions{Name: "exp"})
+	commit, _ := create(t, repo.Dir, snapshot.CreateOptions{Ref: "refs/strand/snapshots/exp"})
 
 	if got := repo.Git("ls-tree", commit, "vendor/sub"); got != recorded {
 		t.Errorf("vendor/sub in the snapshot = %q, want it as in HEAD, %q", got, recorded)
@@ -192,7 +192,7 @@ func TestCreateRecordsThatTheDirectoryOfASubmoduleIsGone(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	commit, messages := create(t, repo.Dir, snapshot.CreateOptions{Name: "exp"})
+	commit, messages := create(t, repo.Dir, snapshot.CreateOptions{Ref: "refs/strand/snapshots/exp"})
 
 	if got := repo.Git("ls-tree", commit, "vendor/sub"); got != "" {
 		t.Errorf("vendor/sub in the snapshot = %q, want it gone", got)
@@ -207,7 +207,7 @@ func TestCreateRecordsASubmoduleThatMovedToAnotherPath(t *testing.T) {
 	repo, upstream := repoWithSubmodule(t)
 	repo.Git("mv", "vendor/sub", "vendor/renamed")
 
-	commit, _ := create(t, repo.Dir, snapshot.CreateOptions{Name: "exp"})
+	commit, _ := create(t, repo.Dir, snapshot.CreateOptions{Ref: "refs/strand/snapshots/exp"})
 
 	if got, want := repo.Git("ls-tree", commit, "vendor/renamed"), "160000 commit "+upstream.Git("rev-parse", "HEAD")+"\tvendor/renamed"; got != want {
 		t.Errorf("vendor/renamed in the snapshot = %q, want %q", got, want)
@@ -240,7 +240,7 @@ func TestCreateRefusesWhatASubmoduleWouldLose(t *testing.T) {
 			repo, _ := repoWithSubmodule(t)
 			want := tt.prepare(t, repo)
 
-			err := createError(t, repo, "exp")
+			err := createError(t, repo, "refs/strand/snapshots/exp")
 
 			if err.Error() != want {
 				t.Errorf("error = %q, want %q", err, want)
@@ -259,7 +259,7 @@ func TestCreateQuotesThePathOfASubmoduleThatItCannotLookAt(t *testing.T) {
 	repo.Git("update-index", "--skip-worktree", path)
 	repo.WriteFile(path, "")
 
-	err := createError(t, repo, "exp")
+	err := createError(t, repo, "refs/strand/snapshots/exp")
 
 	if !errors.Is(err, syscall.ENOTDIR) {
 		t.Fatalf("error = %v, want %v", err, syscall.ENOTDIR)

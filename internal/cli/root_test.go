@@ -127,7 +127,7 @@ func TestGitFailureIsReportedOnce(t *testing.T) {
 }
 
 // The library gives every command a "help" command with the alias "h". Where
-// a command takes a name, the first argument is the user's.
+// a command takes a name or a ref, the first argument is the user's.
 func TestHelpIsANameLikeAnyOther(t *testing.T) {
 	for _, name := range []string{"help", "h"} {
 		t.Run(name, func(t *testing.T) {
@@ -136,12 +136,20 @@ func TestHelpIsANameLikeAnyOther(t *testing.T) {
 			head := repo.Commit("first")
 			t.Chdir(repo.Dir)
 
-			stdout, stderr, code := run(t, "snapshot", "create", name)
+			// No ref, and so a mistake in the command line: not a request for help.
+			for _, command := range []string{"create", "remove"} {
+				stdout, stderr, code := run(t, "snapshot", command, name)
+				if want := "git-strand: invalid snapshot ref '" + name + "': a snapshot is named by its ref, as refs/strand/snapshots/" + name + ", "; code != exitUsage || stdout != "" || !strings.HasPrefix(stderr, want) {
+					t.Errorf("snapshot %s: exit code = %d, stdout = %q, stderr = %q, want a usage error that starts with %q", command, code, stdout, stderr, want)
+				}
+			}
+			ref := "refs/strand/" + name
+			stdout, stderr, code := run(t, "snapshot", "create", ref)
 			if code != exitOK || stdout != head+"\n" {
 				t.Errorf("snapshot create: exit code = %d, stdout = %q, stderr = %q, want the commit %q alone", code, stdout, stderr, head)
 			}
-			if got := repo.Git("rev-parse", "refs/strand/snapshots/"+name); got != head {
-				t.Errorf("refs/strand/snapshots/%s = %q, want %q", name, got, head)
+			if got := repo.Git("rev-parse", ref); got != head {
+				t.Errorf("%s = %q, want %q", ref, got, head)
 			}
 
 			path := filepath.Join(repo.Dir, ".worktrees", name)
@@ -153,7 +161,7 @@ func TestHelpIsANameLikeAnyOther(t *testing.T) {
 			if stdout, stderr, code = run(t, "worktree", "remove", name); code != exitOK || stdout != "" {
 				t.Errorf("worktree remove: exit code = %d, stdout = %q, stderr = %q", code, stdout, stderr)
 			}
-			if stdout, stderr, code = run(t, "snapshot", "remove", name); code != exitOK || stdout != "" {
+			if stdout, stderr, code = run(t, "snapshot", "remove", ref); code != exitOK || stdout != "" {
 				t.Errorf("snapshot remove: exit code = %d, stdout = %q, stderr = %q", code, stdout, stderr)
 			}
 		})

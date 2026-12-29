@@ -548,7 +548,7 @@ func refsOf(ctx context.Context, g git.Git) (map[string][]string, error) {
 	refs := make(map[string][]string)
 	for line := range strings.Lines(out) {
 		at, ref, _ := strings.CutLast(strings.TrimSuffix(line, "\n"), " ")
-		if snapshot.CheckName(ref) != nil {
+		if !snapshot.PlainName(ref) {
 			continue
 		}
 		if _, named, tag := strings.Cut(at, " "); tag && named != "" {

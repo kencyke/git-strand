@@ -17,14 +17,14 @@ exec git strand record list
 ! stderr .
 
 cp $WORK/tried.txt rate.txt
-exec git strand snapshot create exp-a/1
+exec git strand snapshot create refs/strand/snapshots/exp-a/1
 
 # A record goes in without a word, on one line, whatever commit is named. Its
 # schema is an option, before or after the rest.
-exec git strand record add --schema any.json strand/snapshots/exp-a/1 '{ "metrics": {"loss": 0.12}, "tags": ["result"], "seed": 1 }'
+exec git strand record add --schema any.json refs/strand/snapshots/exp-a/1 '{ "metrics": {"loss": 0.12}, "tags": ["result"], "seed": 1 }'
 ! stdout .
 ! stderr .
-exec git strand record add strand/snapshots/exp-a/1 '{"metrics":{"loss":0.10},"seed":2}' --schema=any.json
+exec git strand record add refs/strand/snapshots/exp-a/1 '{"metrics":{"loss":0.10},"seed":2}' --schema=any.json
 exec git strand record add --schema any.json main '{"metrics":{"loss":0.30},"description":"the start"}'
 
 # Each record comes with its commit and the refs that are this commit. A
@@ -34,8 +34,8 @@ cmp stdout $WORK/want.txt
 ! stderr .
 
 # git shows the records with the commits, each with its schema next to it.
-exec git log --no-walk --notes=strand/records --format=%s:%N strand/snapshots/exp-a/1
-stdout '^Snapshot exp-a/1:\{"schema":"any\.json","record":\{"metrics":\{"loss":0\.12\},"tags":\["result"\],"seed":1\}\}$'
+exec git log --no-walk --notes=strand/records --format=%s:%N refs/strand/snapshots/exp-a/1
+stdout '^Snapshot refs/strand/snapshots/exp-a/1:\{"schema":"any\.json","record":\{"metrics":\{"loss":0\.12\},"tags":\["result"\],"seed":1\}\}$'
 stdout '^\{"schema":"any\.json","record":\{"metrics":\{"loss":0\.10\},"seed":2\}\}$'
 
 # What is no record is refused as a mistake in the command line.
@@ -69,11 +69,11 @@ exec git push --quiet origin refs/strand/snapshots/exp-a/1 refs/notes/strand/rec
 exec git clone --quiet $WORK/remote.git $WORK/other
 cd $WORK/other
 exec git fetch --quiet origin refs/strand/snapshots/exp-a/1:refs/strand/snapshots/exp-a/1 refs/notes/strand/records:refs/notes/strand/records
-exec git strand record add --schema any.json strand/snapshots/exp-a/1 '{"metrics":{"loss":0.11},"seed":3}'
+exec git strand record add --schema any.json refs/strand/snapshots/exp-a/1 '{"metrics":{"loss":0.11},"seed":3}'
 
 # Meanwhile the first one has published one more.
 cd $WORK/app
-exec git strand record add --schema any.json strand/snapshots/exp-a/1 '{"metrics":{"loss":0.09},"seed":4}'
+exec git strand record add --schema any.json refs/strand/snapshots/exp-a/1 '{"metrics":{"loss":0.09},"seed":4}'
 exec git push --quiet origin refs/notes/strand/records
 
 # git refuses the push of the other machine, and merges the records by their
@@ -111,7 +111,7 @@ test $? = 1
 -- list.sh --
 # The records of the snapshot and then those of main, with names for the ids.
 git strand record list >"$WORK/listed" || exit
-sed -e "s/$(git rev-parse strand/snapshots/exp-a/1)/TRIED/" -e "s/$(git rev-parse origin/main)/MAIN/" "$WORK/listed" >"$WORK/named"
+sed -e "s/$(git rev-parse refs/strand/snapshots/exp-a/1)/TRIED/" -e "s/$(git rev-parse origin/main)/MAIN/" "$WORK/listed" >"$WORK/named"
 grep TRIED "$WORK/named"
 grep MAIN "$WORK/named"
 -- want.txt --

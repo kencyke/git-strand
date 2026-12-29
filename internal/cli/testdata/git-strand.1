@@ -5,7 +5,7 @@ git\-strand \- git commands for coding agent sessions that work in parallel
 .nf
 \fBgit strand\fR [<options>] <command> [<args>]
 \fBgit strand worktree\fR add|path|remove
-\fBgit strand snapshot\fR create|ref|remove
+\fBgit strand snapshot\fR create|remove
 \fBgit strand record\fR add|list
 \fBgit strand man\fR
 \fBgit strand completion\fR bash|zsh|fish
@@ -142,52 +142,41 @@ Record a working tree as a commit, without moving its branch.
 .PP
 "git commit" moves a branch, rewrites the index and runs hooks. "git strand snapshot create" records the working tree as it is, with the changes that are not committed and the files that are not tracked, as a commit that a ref of its own names. The branch, HEAD and the index stay as they are, so the work goes on while something else, such as an experiment on another machine, runs on the commit.
 .PP
-The ref of the snapshot <name> is refs/strand/snapshots/<name>. Every worktree of the repository has it, so a snapshot made in one worktree is merged or picked in another:
+A snapshot is named by its ref, in full, as git is given it:
 .PP
 .RS "4"
 .nf
-git cherry\-pick strand/snapshots/<name>
+git strand snapshot create refs/strand/snapshots/fix\-login
 .fi
 .RE
 .PP
-A snapshot is not moved once it is made. git does the rest: "git push <remote> refs/strand/snapshots/<name>" publishes one, "git push <remote> \-\-delete refs/strand/snapshots/<name>" takes it back, and "git for\-each\-ref refs/strand/snapshots" lists them.
-.PP
-The configuration variable strand.snapshotPrefix names another place for the refs than refs/strand/snapshots:
+Every worktree of the repository has the ref, so a snapshot made in one worktree is merged or picked in another:
 .PP
 .RS "4"
 .nf
-git config strand.snapshotPrefix refs/<prefix>
+git cherry\-pick refs/strand/snapshots/fix\-login
 .fi
 .RE
 .PP
-The ref of the snapshot <name> is then refs/<prefix>/<name>, and that is what the git commands here are given. "git strand snapshot ref <name>" prints the ref wherever the place is, for a script that is to run with any:
+A snapshot is not moved once it is made. git does the rest: "git push <remote> <ref>" publishes one, "git push <remote> \-\-delete <ref>" takes it back, and "git for\-each\-ref refs/strand/snapshots" lists those below refs/strand/snapshots.
+.PP
+Where a snapshot is is yours to say, with each ref. No setting says it, and no name stands for a ref: the same words name the same snapshot to every command, here and to git, in every repository. The examples have the snapshots below refs/strand/snapshots. Several people who push to one remote each take a place of their own below it, as refs/strand/snapshots/<person>/exp\-a/1, so that no two of them make the same ref, and one fetch brings the snapshots of all:
 .PP
 .RS "4"
 .nf
-git push <remote> "$(git strand snapshot ref <name>)"
-.fi
-.RE
-.PP
-The snapshots that exist are not moved to a new place, and "create" and "remove" no longer find them.
-.PP
-Several people who push to one remote each take a place of their own, so that a name is one snapshot, and all of them below one place, so that one fetch brings the snapshots of all:
-.PP
-.RS "4"
-.nf
-git config strand.snapshotPrefix refs/strand/snapshots/<person>
 git fetch <remote> 'refs/strand/snapshots/*:refs/strand/snapshots/*'
 .fi
 .RE
 .PP
-Then nobody makes snapshots in refs/strand/snapshots itself. git has either a ref or refs below it under one name: of a snapshot there with the name of a person, and the snapshots of that person, the remote refuses whichever is pushed second. A place right below refs/, as refs/<person>, has git read "<person>/<name>" as the snapshot <name>, and no longer as a branch of that name or as the branch <name> of a remote <person>.
+A ref has two or more parts below refs/, separated by '/', which start with a letter or a digit and have only letters, digits, '.', '_' and '\-'.
 .PP
-The place has to be below refs/ and outside of the refs that git, GitHub and GitLab keep for themselves. Those of git are refs/heads, refs/tags, refs/remotes, refs/stash, refs/notes, refs/replace, refs/original, refs/prefetch, refs/bundles, refs/namespaces and refs/git\-p4\-tmp, and refs/bisect, refs/worktree and refs/rewritten, which each worktree has for itself. That of GitHub is refs/pull, and those of GitLab are refs/merge\-requests, refs/keep\-around, refs/environments, refs/pipelines, refs/tmp and refs/workloads.
+A ref is outside of the refs that git, GitHub and GitLab keep for themselves: neither "create" nor "remove" takes one there. Those of git are refs/heads, refs/tags, refs/remotes, refs/stash, refs/notes, refs/replace, refs/original, refs/prefetch, refs/bundles, refs/namespaces and refs/git\-p4\-tmp, and refs/bisect, refs/worktree and refs/rewritten, which each worktree has for itself. That of GitHub is refs/pull, and those of GitLab are refs/merge\-requests, refs/keep\-around, refs/environments, refs/pipelines, refs/tmp and refs/workloads.
 .PP
-A name has parts separated by '/', which start with a letter or a digit and have only letters, digits, '.', '_' and '\-'.
-.SS "snapshot create <name>"
+git has either a ref or refs below it under one name. With a snapshot refs/strand/snapshots/alice/exp\-a/1, there is none at refs/strand/snapshots/alice, and a remote refuses whichever of the two is pushed second. A snapshot with one part before its name, as refs/alice/main, has git read "alice/main" as this snapshot, and no longer as a branch of that name or as the branch main of a remote alice.
+.SS "snapshot create <ref>"
 Make a commit of the working tree and a ref for it.
 .PP
-Makes a commit of the working tree on top of HEAD, and the ref of the snapshot <name> for it, which is refs/strand/snapshots/<name> unless strand.snapshotPrefix names another place. The commit has what "git add \-\-all" would add: the changes, staged or not, and the untracked files, but no file that git ignores and no change to one that is marked skip\-worktree or assume\-unchanged. It is made in the user's name and signed if commit.gpgSign says so, as "git commit" makes one, but the hooks pre\-commit, prepare\-commit\-msg, commit\-msg and post\-commit do not run. Those that git runs for a change of any index or ref, post\-index\-change and reference\-transaction, do. If the working tree has nothing that HEAD lacks, the snapshot is HEAD itself.
+Makes a commit of the working tree on top of HEAD, and the ref <ref> for it, as refs/strand/snapshots/fix\-login. The commit has what "git add \-\-all" would add: the changes, staged or not, and the untracked files, but no file that git ignores and no change to one that is marked skip\-worktree or assume\-unchanged. It is made in the user's name and signed if commit.gpgSign says so, as "git commit" makes one, but the hooks pre\-commit, prepare\-commit\-msg, commit\-msg and post\-commit do not run. Those that git runs for a change of any index or ref, post\-index\-change and reference\-transaction, do. If the working tree has nothing that HEAD lacks, the snapshot is HEAD itself.
 .PP
 During a merge that is not committed yet, the commit is that merge: its parents are HEAD and what is being merged. The merge stays in progress.
 .PP
@@ -195,7 +184,7 @@ The id of the commit is printed on standard output and everything else on standa
 .PP
 .RS "4"
 .nf
-commit=$(git strand snapshot create fix\-login)
+commit=$(git strand snapshot create refs/strand/snapshots/fix\-login)
 .fi
 .RE
 .PP
@@ -209,41 +198,22 @@ Whoever checks the snapshot out has to fetch the commits of its submodules. The 
 .PP
 .RS "4"
 .nf
-git push \-\-recurse\-submodules=check origin "$(git strand snapshot ref <name>)"
+git push \-\-recurse\-submodules=check origin <ref>
 .fi
 .RE
 .TP
 \fB\-m\fR \fI<message>\fR, \fB\-\-message\fR=\fI<message>\fR
-Use message as the message of the commit instead of "Snapshot <name>".
-.SS "snapshot ref <name>"
-Print the ref of a snapshot.
-.PP
-Prints the ref of the snapshot <name> on standard output: refs/strand/snapshots/<name>, or <name> below the place that strand.snapshotPrefix names.
-.PP
-Where the refs are depends on the configuration of each repository, so a script that is given a name asks for the ref, and gives it to git:
-.PP
-.RS "4"
-.nf
-ref=$(git strand snapshot ref exp\-a/1)
-git push origin "$ref"                publishes the snapshot
-git fetch origin "$ref:$ref"          brings it to another repository, under the same ref
-git push origin \-\-delete "$ref"       takes it back
-git update\-ref "$ref" <commit>        brings back a snapshot that was removed
-git show\-ref \-\-verify "$ref"          says whether the snapshot is here, and which commit it is
-.fi
-.RE
-.PP
-The command does not look whether there is such a snapshot: as above, the ref is also what brings one here, or back. It fails, and prints no ref, if <name> is no name of a snapshot, or if strand.snapshotPrefix names no place for snapshots.
-.SS "snapshot remove <name>..."
+Use message as the message of the commit instead of "Snapshot <ref>".
+.SS "snapshot remove <ref>..."
 Remove the refs of snapshots.
 .PP
-Removes the ref of each snapshot <name>, and says on standard error which ref and which commit it was. If one of them does not exist, none is removed.
+Removes the ref of each snapshot, and says on standard error which commit it was. If one of them does not exist, none is removed.
 .PP
 The command does not look whether a snapshot was merged: one that was not is what an experiment that failed leaves behind. git prunes a commit that nothing names, but not at once. Until then the id brings the snapshot back:
 .PP
 .RS "4"
 .nf
-git update\-ref "$(git strand snapshot ref <name>)" <commit>
+git update\-ref <ref> <commit>
 .fi
 .RE
 .PP
@@ -300,7 +270,7 @@ lines=$(git notes \-\-ref=strand/records show <commit>) &&
 .PP
 <line> is the line as "show" prints it, with the schema, and with the record without the whitespace between its parts: any other spelling is no line of the note, and the commands fail and write nothing, as they do if "show" fails. The three belong together: "git notes add \-f \-F \-" removes the whole note if it is given nothing, which is what the last record of a commit needs, and what a "show" that failed would give it. A line that is there more than once goes as often. "git notes" reads the note of the very object that <commit> names, and the records are on the commit: for an annotated tag, write "<tag>^{commit}".
 .PP
-"prune" does not ask why a commit is not here. It also takes out the records of a commit that was only never fetched, and the next push takes them from the remote. So fetch the commits first whose records are to stay. This prints the refs of the remote whose commits are not here, wherever they are, as in a place that somebody has named with strand.snapshotPrefix:
+"prune" does not ask why a commit is not here. It also takes out the records of a commit that was only never fetched, and the next push takes them from the remote. So fetch the commits first whose records are to stay. This prints the refs of the remote whose commits are not here, wherever they are, as those of snapshots that somebody keeps outside of refs/strand/snapshots:
 .PP
 .RS "4"
 .nf
@@ -333,18 +303,18 @@ Adds the record <json> to those of the commit that <commit\-ish> names, which ne
 .PP
 .RS "4"
 .nf
-git strand record add \-\-schema schemas/train.schema.yaml strand/snapshots/exp\-a/1 '{"metrics":{"loss":0.12},"seed":1}'
+git strand record add \-\-schema schemas/train.schema.yaml refs/strand/snapshots/exp\-a/1 '{"metrics":{"loss":0.12},"seed":1}'
 .fi
 .RE
 .PP
-<commit\-ish> is read as git reads it, and what git warns of it is shown: a name that two refs have is ambiguous, as "origin/main" with snapshots at refs/origin, where git takes the snapshot and not the branch of the remote.
+<commit\-ish> is read as git reads it, and what git warns of it is shown: a name that two refs have is ambiguous, as "origin/main" with a snapshot refs/origin/main, where git takes the snapshot and not the branch of the remote.
 .PP
 <json> is the record and nothing else. If it is "\-", the record is read from standard input, so what a program has written goes in as it is, whatever its size:
 .PP
 .RS "4"
 .nf
-git strand record add \-\-schema schemas/train.schema.yaml strand/snapshots/exp\-a/1 \- <metrics.json
-train | git strand record add \-\-schema schemas/train.schema.yaml strand/snapshots/exp\-a/1 \-
+git strand record add \-\-schema schemas/train.schema.yaml refs/strand/snapshots/exp\-a/1 \- <metrics.json
+train | git strand record add \-\-schema schemas/train.schema.yaml refs/strand/snapshots/exp\-a/1 \-
 .fi
 .RE
 .PP
@@ -383,7 +353,7 @@ git strand record list | jq \-s 'sort_by(.record.metrics.loss)'
 .fi
 .RE
 .PP
-The refs are all refs of the repository that are the commit, by their full names and in the order of these: a snapshot wherever its ref is, as one that somebody else has made in a place of their own, and a branch, a remote\-tracking branch and a tag as well. An annotated tag is the commit that it names. Where the snapshots of the user are, as strand.snapshotPrefix has it, makes no difference, so the lines are the same in every repository that has the same refs, and git takes a name as it is printed, as in "git merge refs/strand/snapshots/exp\-a/1". A ref is not named if a part of its name is none that the name of a snapshot can have, as one with a letter that is not of ASCII: git takes more in the name of a ref, and a fetch brings such a ref along.
+The refs are all refs of the repository that are the commit, by their full names and in the order of these: a snapshot wherever its ref is, and a branch, a remote\-tracking branch and a tag as well. An annotated tag is the commit that it names. So the lines are the same in every repository that has the same refs, and a ref goes to git, or to "git strand snapshot remove", as it is printed, as in "git merge refs/strand/snapshots/exp\-a/1". A ref is not named if a part of its name is none that the name of a snapshot can have, as one with a letter that is not of ASCII: git takes more in the name of a ref, and a fetch brings such a ref along.
 .PP
 "git notes" writes any text into a note. A line that is none as "git strand record add" writes them is named on standard error and left out, and so is a record that is not what its schema says, or whose schema cannot be read, as a file that is no schema. The other records are printed, and the exit status is 1.
 .PP
