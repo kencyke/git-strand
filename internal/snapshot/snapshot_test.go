@@ -761,6 +761,7 @@ func TestTheRefsThatAreTakenAreNoPlaceForSnapshots(t *testing.T) {
 		"refs/bundles/exp", "refs/namespaces/team/refs/snapshots/exp", "refs/git-p4-tmp/exp",
 		"refs/pull/1/head", "refs/Pull/snapshots/exp", "refs/merge-requests/1/head", "refs/keep-around/snapshots/exp", "refs/environments/exp",
 		"refs/pipelines/1", "refs/tmp/exp", "refs/TMP/snapshots/exp", "refs/workloads/exp",
+		"refs/for/main", "refs/for/main/topic", "refs/For/main/x", "refs/changes/01/1/1", "refs/meta/config", "refs/pull-requests/1/from",
 		"refs/exps/ab/cdef/exp", "refs/exps/stash", "refs/exps/exec/EXEC_HEAD", "refs/Exps/snapshots/exp",
 		"refs/bisect/bad", "refs/worktree/snapshots/exp", "refs/rewritten/exp", "refs/Worktree/exp",
 	} {

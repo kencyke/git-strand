@@ -27,7 +27,8 @@ const maxPathsListed = 20
 
 // takenRefs name, below refs/, the refs that are no place for snapshots: all
 // that git 2.56 and the commands that come with it keep refs of their own in,
-// and all that GitHub, GitLab and DVC do.
+// and all that GitHub, GitLab and DVC do, and the refs at which a host does
+// something else with a push than to keep it.
 //
 // Outside of the first three, a snapshot is not listed as a branch, neither an
 // ordinary fetch nor an ordinary push carries it, and Remove cannot remove a
@@ -42,6 +43,11 @@ const maxPathsListed = 20
 // refuse a push there or use the refs as their own, so a snapshot there is not
 // published as the others are.
 //
+// A push to refs/for/<branch> opens a change in Gerrit, and a pull request in
+// Gitea and Forgejo, with all that the commit has. refs/changes and refs/meta
+// are those of Gerrit, which has the settings of a project in refs/meta/config,
+// and refs/pull-requests is where Bitbucket has the pull requests.
+//
 // refs/exps is where DVC has the experiments of "dvc exp", their queue and the
 // refs that it runs them with: the one place that DVC makes and removes refs
 // of its own in, as of 2026-12.
@@ -51,6 +57,7 @@ var takenRefs = slices.Concat([]string{
 }, git.WorktreeRefs, []string{
 	"pull",
 	"merge-requests", "keep-around", "environments", "pipelines", "tmp", "workloads",
+	"for", "changes", "meta", "pull-requests",
 	"exps",
 })
 

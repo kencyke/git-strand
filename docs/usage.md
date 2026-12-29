@@ -130,7 +130,7 @@ commit=$(git strand snapshot create "$ref") &&
   git strand snapshot push origin "$ref"   # the experiment runs on $commit, fetched from origin
 ```
 
-A snapshot is named by its ref, in full, as git is given it. Where the ref is is yours to say each time: no setting says it, and no shorter name stands for a ref, so the same words name the same snapshot here, to git, and in every clone. The examples keep the snapshots below `refs/strand/snapshots`. A ref has two or more parts below `refs/`, and is outside of the refs that git, GitHub, GitLab and DVC keep for themselves, as `refs/heads`, `refs/tags`, `refs/notes`, `refs/pull` and `refs/exps`: no command of `git strand snapshot` takes a ref there, so none makes, removes or publishes a branch.
+A snapshot is named by its ref, in full, as git is given it. Where the ref is is yours to say each time: no setting says it, and no shorter name stands for a ref, so the same words name the same snapshot here, to git, and in every clone. The examples keep the snapshots below `refs/strand/snapshots`. A ref has two or more parts below `refs/`, and is outside of the refs that git, the hosts and DVC keep for themselves, as `refs/heads`, `refs/tags`, `refs/notes`, `refs/pull`, `refs/for` and `refs/exps`: no command of `git strand snapshot` takes a ref there, so none makes, removes or publishes a branch.
 
 Files that git ignores are not in the snapshot. All others are, whatever their size, so have git ignore checkpoints and data.
 
