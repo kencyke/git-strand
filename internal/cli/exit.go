@@ -78,6 +78,9 @@ func report(err error, stderr io.Writer) int {
 		message += fmt.Sprintf("To use the ref again, first: git strand snapshot remove %s\n", exists.Ref)
 		message += "Take another ref if the snapshot was pushed: whoever has fetched it keeps the commit that it was.\n"
 	}
+	if left, ok := errors.AsType[*snapshot.NotFetchedError](err); ok {
+		message += fmt.Sprintf("All others are fetched. To take these, first remove what is here, if it is not needed: %s\n", left.RemoveCommand())
+	}
 	// The only exit code urfave/cli picks itself is 3, for "help <unknown topic>".
 	// A program that was run has an exit code as well, which says nothing of
 	// the command line: a hook of git can exit with 3.

@@ -26,22 +26,24 @@ Every worktree of the repository has the ref, so a snapshot made in one worktree
 
     git cherry-pick refs/strand/snapshots/fix-login
 
-A snapshot is not moved once it is made. git does the rest: "git push <remote> <ref>" publishes one, "git push <remote> --delete <ref>" takes it back, and "git for-each-ref refs/strand/snapshots" lists those below refs/strand/snapshots.
+No command here moves a snapshot once it is made, in this repository or on a remote. "git strand snapshot push" publishes one, and "git strand snapshot fetch" gets those of others. git does the rest: "git push <remote> --delete <ref>" takes a snapshot back, and "git for-each-ref refs/strand/snapshots" lists those below refs/strand/snapshots.
 
-Where a snapshot is is yours to say, with each ref. No setting says it, and no name stands for a ref: the same words name the same snapshot to every command, here and to git, in every repository. The examples have the snapshots below refs/strand/snapshots. Several people who push to one remote each take a place of their own below it, as refs/strand/snapshots/<person>/exp-a/1, so that no two of them make the same ref, and one fetch brings the snapshots of all:
+Where a snapshot is is yours to say, with each ref. No setting says it, and no name stands for a ref: the same words name the same snapshot to every command, here and to git, in every repository. The examples have the snapshots below refs/strand/snapshots. Several people who push to one remote each take a place of their own below it, as refs/strand/snapshots/<person>/exp-a/1, so that no two of them make the same ref, and one command gets the snapshots of all:
 
-    git fetch --no-prune <remote> 'refs/strand/snapshots/*:refs/strand/snapshots/*'
+    git strand snapshot fetch <remote> 'refs/strand/snapshots/*'
 
-Keep the --no-prune. Where fetch.prune or remote.<name>.prune is set, the fetch without it removes every snapshot here that the remote does not have, as one that is not pushed yet, and prints its ref without its commit.
+A ref that was pushed is not used again: whoever has fetched the snapshot keeps the commit that it was. Take another ref, as with the next number.
 
 A ref has two or more parts below refs/, separated by '/', which start with a letter or a digit and have only letters, digits, '.', '_' and '-'.
 
-A ref is outside of the refs that git, GitHub, GitLab and DVC keep for themselves: neither "create" nor "remove" takes one there. Those of git are refs/heads, refs/tags, refs/remotes, refs/stash, refs/notes, refs/replace, refs/original, refs/prefetch, refs/bundles, refs/namespaces and refs/git-p4-tmp, and refs/bisect, refs/worktree and refs/rewritten, which each worktree has for itself. That of GitHub is refs/pull, those of GitLab are refs/merge-requests, refs/keep-around, refs/environments, refs/pipelines, refs/tmp and refs/workloads, and that of DVC is refs/exps.
+A ref is outside of the refs that git, GitHub, GitLab and DVC keep for themselves: no command here takes one there. Those of git are refs/heads, refs/tags, refs/remotes, refs/stash, refs/notes, refs/replace, refs/original, refs/prefetch, refs/bundles, refs/namespaces and refs/git-p4-tmp, and refs/bisect, refs/worktree and refs/rewritten, which each worktree has for itself. That of GitHub is refs/pull, those of GitLab are refs/merge-requests, refs/keep-around, refs/environments, refs/pipelines, refs/tmp and refs/workloads, and that of DVC is refs/exps.
 
 git has either a ref or refs below it under one name. With a snapshot refs/strand/snapshots/alice/exp-a/1, there is none at refs/strand/snapshots/alice, and a remote refuses whichever of the two is pushed second. A snapshot with one part before its name, as refs/alice/main, has git read "alice/main" as this snapshot, and no longer as a branch of that name or as the branch main of a remote alice.`,
 		Commands: []*cli.Command{
 			snapshotCreateCommand(),
 			snapshotRemoveCommand(),
+			snapshotPushCommand(),
+			snapshotFetchCommand(),
 		},
 	}
 }
@@ -65,9 +67,7 @@ Asked again for a snapshot that exists, the command prints the same commit if th
 
 A commit records a submodule as the commit that the submodule is at. So the command fails if a submodule has changes of its own, and if the working tree has a git repository that .gitmodules does not declare. A submodule that is not checked out is recorded as the index records it. The command also fails while a path is unmerged.
 
-Whoever checks the snapshot out has to fetch the commits of its submodules. The command warns if the snapshot moves a submodule to a commit that none of its remote-tracking branches reaches. git looks as well when the snapshot is pushed, in the submodules of the working tree that the push is run in, and refuses the push if it finds such a commit:
-
-    git push --recurse-submodules=check origin <ref>`,
+Whoever checks the snapshot out has to fetch the commits of its submodules. The command warns if the snapshot moves a submodule to a commit that none of its remote-tracking branches reaches. "git strand snapshot push" has git look as well, in the submodules of the working tree that it is run in, and git refuses the push if it finds such a commit.`,
 		Flags: []cli.Flag{
 			&cli.StringFlag{Name: flagMessage, Aliases: []string{"m"}, Usage: "use `message` as the message of the commit instead of \"Snapshot <ref>\""},
 		},
@@ -118,4 +118,68 @@ A snapshot that was pushed stays on the remote until it is removed there as well
 			return snapshot.Remove(ctx, gitFrom(ctx), args, cmd.Root().ErrWriter)
 		},
 	}
+}
+
+func snapshotPushCommand() *cli.Command {
+	return &cli.Command{
+		Name:      "push",
+		Usage:     "publish snapshots to a remote, and move none there",
+		ArgsUsage: "<remote> <ref>...",
+		Description: `Pushes each snapshot to the ref of the same name on <remote>, which is a name or a URL, as git takes it:
+
+    git strand snapshot push origin refs/strand/snapshots/alice/exp-a/1
+
+The remote takes a snapshot only if it has no ref of that name. If it has the same commit there, there is nothing to do, and the command does not fail. If it has another commit, that one stays, and the command fails: take another ref. A plain "git push <remote> <ref>" would move the snapshot of somebody else to a commit that comes after it.
+
+If a submodule of a snapshot is at a commit that was not pushed, as far as git can tell in the submodules of the working tree, git refuses the push.
+
+The records of a snapshot are not pushed with it. Push the snapshot first, as nobody can list the records of a commit that they do not have.`,
+		Action: func(ctx context.Context, cmd *cli.Command) error {
+			remote, refs, err := remoteAndRefs(cmd, snapshot.CheckRef)
+			if err != nil {
+				return err
+			}
+			return snapshot.Push(ctx, gitFrom(ctx), remote, refs)
+		},
+	}
+}
+
+func snapshotFetchCommand() *cli.Command {
+	return &cli.Command{
+		Name:      "fetch",
+		Usage:     "get the snapshots of a remote, and leave those here alone",
+		ArgsUsage: "<remote> <ref>...",
+		Description: `Gets the snapshots at each <ref> from <remote>, which is a name or a URL, as git takes it, and makes the same refs here. A <ref> with /* at its end is all snapshots below that place. Keep it in quotes, as a shell reads a '*' as well:
+
+    git strand snapshot fetch origin 'refs/strand/snapshots/*'
+
+No ref that is here is moved or removed. A snapshot that the remote does not have stays, as one that is not pushed yet, whatever fetch.prune says: "git fetch" would remove it if that is set. The new snapshots are named on standard error.
+
+A snapshot of the remote is left out if it is another commit here, or if git cannot make its ref next to those here: git has either a ref or refs below it under one name. The command gets all others, names each one that is left out with what is in its place, and exits with status 1.`,
+		Action: func(ctx context.Context, cmd *cli.Command) error {
+			remote, refs, err := remoteAndRefs(cmd, snapshot.CheckPattern)
+			if err != nil {
+				return err
+			}
+			return snapshot.Fetch(ctx, gitFrom(ctx), remote, refs, cmd.Root().ErrWriter)
+		},
+	}
+}
+
+// remoteAndRefs returns the arguments <remote> <ref>... of cmd. check reports
+// why it takes no such ref.
+func remoteAndRefs(cmd *cli.Command, check func(ref string) error) (remote string, refs []string, err error) {
+	args := cmd.Args().Slice()
+	switch len(args) {
+	case 0:
+		return "", nil, newUsageError(cmd, errors.New("missing <remote>"))
+	case 1:
+		return "", nil, newUsageError(cmd, errors.New("missing <ref>"))
+	}
+	for _, ref := range args[1:] {
+		if err := check(ref); err != nil {
+			return "", nil, newUsageError(cmd, err)
+		}
+	}
+	return args[0], args[1:], nil
 }

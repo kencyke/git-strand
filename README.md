@@ -80,6 +80,8 @@ git strand completion bash   # or zsh, fish; `git strand completion -h` says whe
 | `git strand worktree remove <name>` | removes a worktree unless work would be lost with it |
 | `git strand snapshot create <ref>` | makes a commit of the working tree and the ref for it |
 | `git strand snapshot remove <ref>...` | removes the refs of snapshots |
+| `git strand snapshot push <remote> <ref>...` | publishes snapshots to a remote, and moves none there |
+| `git strand snapshot fetch <remote> <ref>...` | gets the snapshots of a remote, and leaves those here alone |
 | `git strand record add --schema <path> <commit-ish> <json>` | adds a record to the records of a commit |
 | `git strand record list` | prints the records of all commits as JSON Lines |
 | `git strand record remove --schema <path> <commit-ish> <json>` | takes a record out of the records of a commit |
