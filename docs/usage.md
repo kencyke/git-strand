@@ -335,7 +335,7 @@ refs/notes/strand/records: 2 records are left out, as their commits are not in t
 
 That is no failure: nothing is wrong with these records, and the exit status is 0 if nothing else is. There are two ways to get there:
 
-- The records were fetched and the commits were not. Fetch the snapshots as well, as above, or all of them with `git fetch origin 'refs/strand/snapshots/*:refs/strand/snapshots/*'`. That is all of them only if nobody keeps snapshots outside of `refs/strand/snapshots`.
+- The records were fetched and the commits were not. Fetch the snapshots as well, as above, or all of them with `git fetch --no-prune origin 'refs/strand/snapshots/*:refs/strand/snapshots/*'`, where `--no-prune` keeps the snapshots here that are not pushed yet. That is all of them only if nobody keeps snapshots outside of `refs/strand/snapshots`.
 - A snapshot was removed. `git strand snapshot remove` leaves its records where they are, with the id of its commit, and `list` prints them as long as git has the commit. git prunes it some time later, by itself or with `git gc`, and from then on `git notes --ref=strand/records prune` removes the records. Do not run that in the first case: it would remove the records that only lack their commits, and the next push would remove them from the remote. If both cases are there, fetch the commits first.
 
 Neither the message nor `prune` tells the two cases apart. This does, for the first one: it prints the refs of the remote whose commits are not here, wherever they are.
@@ -421,8 +421,8 @@ Nothing is set up for that: the place is in the ref, and the ref is the same to 
 The records of all of them are in the one ref `refs/notes/strand/records`, which each one fetches, merges and pushes [as above](#records-on-another-machine-and-records-of-commits-that-are-gone). Once the snapshots are fetched as well, every clone prints the same list. Each line names its snapshot by the ref, which goes to git as it is printed, whoever made the snapshot:
 
 ```sh
-git fetch origin 'refs/strand/snapshots/*:refs/strand/snapshots/*'   # the snapshots of everybody
-git for-each-ref refs/strand/snapshots/alice                         # those of one person
+git fetch --no-prune origin 'refs/strand/snapshots/*:refs/strand/snapshots/*'   # the snapshots of everybody
+git for-each-ref refs/strand/snapshots/alice                                    # those of one person
 git strand record list | jq -c -s 'sort_by(.record.metrics.loss) | .[] | [.record.metrics.loss, .refs]'
 # [0.11,["refs/strand/snapshots/bob/exp-a/2"]]
 # [0.12,["refs/strand/snapshots/alice/exp-a/1"]]
@@ -433,6 +433,7 @@ What to know about the refs:
 
 - git has either a ref or refs below it under one name. With `refs/strand/snapshots/alice/exp-a/1`, there is no snapshot `refs/strand/snapshots/alice`, and a remote refuses whichever of the two is pushed second, with `refname conflict`: if that one is pushed first, every snapshot that Alice pushes, until it is deleted on the remote. So nobody makes a snapshot at the place that somebody else's are below.
 - A snapshot with one part before its name, as `refs/alice/main`, changes what other names mean. git reads `alice/main` as `refs/alice/main` first: it is this snapshot then, and no longer the branch `alice/main` or the branch `main` of a remote `alice`. git warns that the name is ambiguous and goes on with the snapshot, also where `git strand record add` or `git strand worktree add` is given the name. Below `refs/strand/snapshots`, the short name is `strand/snapshots/alice/main`, which no branch is likely to have.
+- Keep the `--no-prune` of the fetch above. Where `fetch.prune` or `remote.<name>.prune` is set, the fetch without it removes every snapshot below `refs/strand/snapshots` that the remote does not have, as one that is not pushed yet, and prints its ref without the id of its commit.
 - The fetch above brings the snapshots below `refs/strand/snapshots` and no others. The records of a snapshot elsewhere are left out of the list until its ref is fetched, and [the command above](#records-on-another-machine-and-records-of-commits-that-are-gone) prints such refs.
 - `git notes --ref=strand/records prune` takes out the records of every commit that is not in the repository it runs in, and the next push takes them from everybody. That includes the records of a snapshot that somebody has not pushed yet, which nothing here can know of. So take out the records of a snapshot of your own when you remove it, by the commit that `remove` names, [as above](#the-records-of-one-commit-and-records-to-take-out):
 

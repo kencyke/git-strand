@@ -48,7 +48,13 @@ exec sh -c 'git merge --quiet --ff-only "$(cat "$WORK/best")"'
 cmp rate.txt $WORK/alice.txt
 exec sh -c 'git strand snapshot remove "$(cat "$WORK/best")"'
 stderr '^Removed refs/strand/snapshots/alice/exp/1 '
-exec git fetch --quiet origin 'refs/strand/snapshots/*:refs/strand/snapshots/*'
+# The fetch brings it back. With fetch.prune set, it would remove a snapshot
+# that Bob has not pushed yet, if it were not for --no-prune.
+exec git update-ref refs/strand/snapshots/bob/exp/local HEAD
+exec git -c fetch.prune=true fetch --quiet --no-prune origin 'refs/strand/snapshots/*:refs/strand/snapshots/*'
+exec git rev-parse --verify --quiet refs/strand/snapshots/alice/exp/1
+exec git strand snapshot remove refs/strand/snapshots/bob/exp/local
+stderr '^Removed refs/strand/snapshots/bob/exp/local '
 
 # git has either a ref or refs below it under one name. Where the snapshots
 # of Alice are, there is no snapshot at the place that they are below.
@@ -79,7 +85,7 @@ cd $WORK
 exec git clone --quiet file://$WORK/remote.git erin
 exec sh person.sh erin 0.1 refs/erin/exp/1
 cd $WORK/dana
-exec git fetch --quiet origin refs/notes/strand/records:refs/notes/strand/records 'refs/strand/snapshots/*:refs/strand/snapshots/*'
+exec git fetch --quiet --no-prune origin refs/notes/strand/records:refs/notes/strand/records 'refs/strand/snapshots/*:refs/strand/snapshots/*'
 exec git strand record list
 stdout -count=3 '^\{"commit"'
 stderr '^refs/notes/strand/records: 1 record is left out, as its commit is not in this repository$'
@@ -145,7 +151,7 @@ git update-ref -d "$copy"
 # list of them.
 cd "$WORK/$1" || exit
 sh "$WORK/merge.sh" || exit
-git fetch --quiet origin 'refs/strand/snapshots/*:refs/strand/snapshots/*' || exit
+git fetch --quiet --no-prune origin 'refs/strand/snapshots/*:refs/strand/snapshots/*' || exit
 git strand record list >"$WORK/$1.list"
 -- missing.sh --
 git ls-remote origin | while read -r commit ref; do git cat-file -e "$commit" 2>/dev/null || echo "$ref"; done

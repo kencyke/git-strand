@@ -30,7 +30,9 @@ A snapshot is not moved once it is made. git does the rest: "git push <remote> <
 
 Where a snapshot is is yours to say, with each ref. No setting says it, and no name stands for a ref: the same words name the same snapshot to every command, here and to git, in every repository. The examples have the snapshots below refs/strand/snapshots. Several people who push to one remote each take a place of their own below it, as refs/strand/snapshots/<person>/exp-a/1, so that no two of them make the same ref, and one fetch brings the snapshots of all:
 
-    git fetch <remote> 'refs/strand/snapshots/*:refs/strand/snapshots/*'
+    git fetch --no-prune <remote> 'refs/strand/snapshots/*:refs/strand/snapshots/*'
+
+Keep the --no-prune. Where fetch.prune or remote.<name>.prune is set, the fetch without it removes every snapshot here that the remote does not have, as one that is not pushed yet, and prints its ref without its commit.
 
 A ref has two or more parts below refs/, separated by '/', which start with a letter or a digit and have only letters, digits, '.', '_' and '-'.
 
