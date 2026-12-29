@@ -170,13 +170,15 @@ cd "$dir" || exit
 # ... edit ...
 ref=refs/strand/snapshots/exp-a/1
 commit=$(git strand snapshot create "$ref") || exit
-git strand snapshot push origin "$ref" || exit
+git strand snapshot push origin "$ref"
 git reset "$commit"                                            # the next snapshot has this one as its parent
 # ... run the experiment on $commit ...
 # The result, as a record on the commit:
-git strand record add --schema schemas/train.schema.yaml "$commit" '{"run":"alice-exp-a-1","metrics":{"loss":0.12,"accuracy":0.97},"seed":1}' || exit
-git strand record push origin || exit                          # the records, which no push of git carries by itself
+git strand record add --schema schemas/train.schema.yaml "$commit" '{"run":"alice-exp-a-1","metrics":{"loss":0.12,"accuracy":0.97},"seed":1}' &&
+  git strand record push origin                                # the records, which no push of git carries by itself
 ```
+
+A line ends in `|| exit` where the next ones would go on with nothing, as with an empty `$commit`. The others need none: while the snapshot is not pushed, `record push` warns of it each time, and with `&&`, a record that is refused is not pushed, and the script fails.
 
 The record is in a note of the commit, which every worktree of the repository has. Sessions that add records at once lose none of them. `--schema` names a file of the commit that says what a record has to be, [as below](#records-that-a-program-can-compare).
 
@@ -300,11 +302,11 @@ The schema's own `$schema` has to be there: it names the draft, and validators d
 The records are notes in `refs/notes/strand/records`, so `git log --notes=strand/records` shows them with the commits. `git strand record fetch` gets those of a remote, and `git strand record push` publishes those that are here. A machine that runs the experiment gets the snapshot and the records, adds its own, and pushes:
 
 ```sh
-git strand snapshot fetch origin refs/strand/snapshots/exp-a/1 || exit
-git strand record fetch origin || exit
+git strand snapshot fetch origin refs/strand/snapshots/exp-a/1
+git strand record fetch origin
 # ... run the experiment ...
-git strand record add --schema schemas/train.schema.yaml refs/strand/snapshots/exp-a/1 '{"run":"gpu1-exp-a-3","metrics":{"loss":0.11,"accuracy":0.97},"seed":3}' || exit
-git strand record push origin || exit
+git strand record add --schema schemas/train.schema.yaml refs/strand/snapshots/exp-a/1 '{"run":"gpu1-exp-a-3","metrics":{"loss":0.11,"accuracy":0.97},"seed":3}' &&
+  git strand record push origin
 ```
 
 Without the `record fetch`, a new clone has no records: `git strand record list` prints nothing there, and that is no failure.
@@ -384,10 +386,10 @@ In the sections above, one person runs the sessions, and `refs/strand/snapshots/
 ```sh
 ref=refs/strand/snapshots/alice/exp-a/1             # each person, with their own name
 commit=$(git strand snapshot create "$ref") || exit
-git strand snapshot push origin "$ref" || exit
+git strand snapshot push origin "$ref"
 # ... run the experiment on $commit ...
-git strand record add --schema schemas/train.schema.yaml "$commit" '{"run":"alice-exp-a-1","metrics":{"loss":0.12,"accuracy":0.97},"seed":1}' || exit
-git strand record push origin || exit
+git strand record add --schema schemas/train.schema.yaml "$commit" '{"run":"alice-exp-a-1","metrics":{"loss":0.12,"accuracy":0.97},"seed":1}' &&
+  git strand record push origin
 ```
 
 Nothing is set up for that: the place is in the ref, and the ref is the same to everybody. The records of all of them are in the one ref `refs/notes/strand/records`, and `git strand record push` puts them together.

@@ -115,10 +115,11 @@ for rate in "$2" "$3"; do
 	echo "$rate" >rate.txt
 	ref=refs/strand/snapshots/$1/$i
 	commit=$(git strand snapshot create "$ref") || exit
-	git strand snapshot push origin "$ref" || exit
+	git strand snapshot push origin "$ref"
 	git reset --quiet "$commit"
-	git strand record add --schema run.schema.yaml "$commit" "{\"metrics\":{\"rate\":$rate}}" || exit
-	git strand record push origin || exit
+	# In a loop, the last line of an iteration is not that of the script.
+	git strand record add --schema run.schema.yaml "$commit" "{\"metrics\":{\"rate\":$rate}}" &&
+		git strand record push origin || exit
 done
 git strand worktree remove "$1"
 -- refs.txt --

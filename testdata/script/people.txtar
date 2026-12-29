@@ -227,6 +227,23 @@ cmp stdout $WORK/here-only.txt
 exec sh $WORK/missing.sh
 stdout '^refs/erin/exp/1$'
 cp stdout $WORK/missing.txt
+# What one person does ends where a line cannot go on, and nowhere else. A
+# record that is refused is not pushed, and the script fails.
+exec git init --quiet --bare $WORK/other.git
+exec git clone --quiet file://$WORK/remote.git $WORK/henry
+exec git -C $WORK/henry remote set-url origin file://$WORK/other.git
+exec git -C $WORK/henry push --quiet origin main main:refs/strand/snapshots/henry/exp/2
+exec sh -c 'cd $WORK && ! sh person.sh henry x refs/strand/snapshots/henry/exp/1'
+exec git -C $WORK/other.git for-each-ref --format=%(refname) refs/strand refs/notes
+cmp stdout $WORK/other.txt
+# A snapshot that the remote does not take does not end it: the record is
+# pushed, and that push says what nobody else can get.
+exec sh -c 'cd $WORK && sh person.sh henry 0.7 refs/strand/snapshots/henry/exp/2'
+stderr '^git-strand: origin has another commit, and a snapshot is not moved; take another ref:$'
+stderr '^  [0-9a-f]+ refs/strand/snapshots/henry/exp/2, which is another commit there$'
+exec git -C $WORK/other.git notes --ref=strand/records list
+stdout -count=1 '^[0-9a-f]+ [0-9a-f]+$'
+
 # So does zsh, where macOS has it.
 [!exec:zsh] stop
 exec zsh -f $WORK/here-only.sh
@@ -250,9 +267,9 @@ echo "$2" >rate.txt
 ref=$3
 commit=$(git strand snapshot create "$ref") || exit
 git checkout --quiet -- rate.txt
-git strand snapshot push origin "$ref" || exit
-git strand record add --schema any.json "$commit" "{\"by\":\"$1\",\"rate\":$2}" || exit
-git strand record push origin
+git strand snapshot push origin "$ref"
+git strand record add --schema any.json "$commit" "{\"by\":\"$1\",\"rate\":$2}" &&
+  git strand record push origin
 -- everything.sh --
 # everything.sh <person>: the records and the snapshots of everybody, and the
 # list of them.
@@ -260,6 +277,9 @@ cd "$WORK/$1" || exit
 git strand record fetch origin || exit
 git strand snapshot fetch origin 'refs/strand/snapshots/*' || [ $? -eq 5 ] || exit
 git strand record list >"$WORK/$1.list"
+-- other.txt --
+refs/strand/snapshots/henry/exp/1
+refs/strand/snapshots/henry/exp/2
 -- here-only.sh --
 there=$(git ls-remote origin 'refs/strand/snapshots/*') || exit
 git for-each-ref --format='%(objectname)%09%(refname)' refs/strand/snapshots | grep -vxF "$there"
