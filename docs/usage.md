@@ -178,6 +178,8 @@ git strand record add --schema schemas/train.schema.yaml "$commit" '{"run":"alic
   git strand record push origin                                # the records, which no push of git carries by itself
 ```
 
+Sessions that start at once make their worktrees at once, and git then fails now and then: it reads the worktrees of the repository while another `git worktree add` is still writing one, and ends with `fatal: failed to read .git/worktrees/exp-b/commondir`, or `locked` in place of `commondir`. With twelve at once, that was about one command in a hundred. `git strand worktree add` exits with status 1 then and has made no worktree, so run it again.
+
 A line ends in `|| exit` where the next ones would go on with nothing, as with an empty `$commit`. The others need none: while the snapshot is not pushed, `record push` warns of it each time, and with `&&`, a record that is refused is not pushed, and the script fails.
 
 The record is in a note of the commit, which every worktree of the repository has. Sessions that add records at once lose none of them. `--schema` names a file of the commit that says what a record has to be, [as below](#records-that-a-program-can-compare).
