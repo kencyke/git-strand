@@ -3,6 +3,8 @@ package git
 import (
 	"context"
 	"errors"
+	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/kencyke/git-strand/internal/proc"
@@ -64,4 +66,81 @@ func PushRejection(err error) string {
 		}
 	}
 	return ""
+}
+
+// FetchRefspec is a line remote.<name>.fetch of the configuration, which says
+// what refs an ordinary "git fetch" from that remote writes.
+type FetchRefspec struct {
+	// Key is the name of the line, and Value what it says.
+	Key, Value string
+	// Forced says that the fetch replaces a ref here with one that does not
+	// come after it.
+	Forced bool
+	// Prunes says that the fetch removes a ref here that the remote lacks.
+	Prunes bool
+}
+
+func (r FetchRefspec) String() string {
+	return fmt.Sprintf("%s is '%s'", Printable(r.Key), Printable(r.Value))
+}
+
+// FetchRefspecs returns those by which a "git fetch" writes ref here.
+func (g Git) FetchRefspecs(ctx context.Context, ref string) ([]FetchRefspec, error) {
+	entries, err := g.OutputZ(ctx, "config", "--null", "--get-regexp", `^remote\..*\.fetch$`)
+	if ExitedWith(err, 1) {
+		return nil, nil
+	} else if err != nil {
+		return nil, err
+	}
+	var refspecs []FetchRefspec
+	for _, entry := range entries {
+		// "<key>\n<value>"
+		key, value, _ := strings.Cut(entry, "\n")
+		rest, forced := strings.CutPrefix(value, "+")
+		from, to, _ := strings.Cut(rest, ":")
+		part, ok := matches(to, ref)
+		if !ok {
+			continue
+		}
+		// "^<pattern>" leaves out the refs of the same remote that it matches.
+		there := strings.Replace(from, "*", part, 1)
+		if slices.ContainsFunc(entries, func(entry string) bool {
+			pattern, ok := strings.CutPrefix(entry, key+"\n^")
+			_, left := matches(pattern, there)
+			return ok && left
+		}) {
+			continue
+		}
+		// The setting of the remote counts for more.
+		remote := strings.TrimSuffix(strings.TrimPrefix(key, "remote."), ".fetch")
+		prunes, err := g.boolean(ctx, "fetch.prune", "false")
+		if err == nil {
+			prunes, err = g.boolean(ctx, "remote."+remote+".prune", prunes)
+		}
+		// With a value that is no boolean, "git fetch" fails and prunes nothing.
+		if err != nil && !ExitedWith(err, 128) {
+			return nil, err
+		}
+		refspecs = append(refspecs, FetchRefspec{Key: key, Value: value, Forced: forced, Prunes: err == nil && prunes == "true"})
+	}
+	return refspecs, nil
+}
+
+// boolean returns the setting key as "true" or "false", or otherwise if there
+// is none.
+func (g Git) boolean(ctx context.Context, key, otherwise string) (string, error) {
+	return g.Output(ctx, "config", "--type=bool", "--default", otherwise, "--get", key)
+}
+
+// matches reports whether pattern, one side of a refspec, is ref or has it
+// with something in place of its '*', and returns what that is.
+func matches(pattern, ref string) (part string, ok bool) {
+	before, after, glob := strings.Cut(pattern, "*")
+	if !glob {
+		return "", pattern == ref
+	}
+	if rest, ok := strings.CutPrefix(ref, before); ok {
+		return strings.CutSuffix(rest, after)
+	}
+	return "", false
 }

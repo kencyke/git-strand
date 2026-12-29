@@ -190,6 +190,8 @@ func TestRiskyRefspecs(t *testing.T) {
 		{name: "pruned", refspec: notes, prune: "true", want: "removes"},
 		{name: "kept elsewhere", refspec: "+refs/notes/*:refs/remotes/origin/notes/*"},
 		{name: "other notes", refspec: "+refs/notes/commits:refs/notes/commits"},
+		{name: "forced, and git fails", refspec: "+" + notes, prune: "sometimes", want: "replaces"},
+		{name: "git fails", refspec: notes, prune: "sometimes"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			repo := gittest.NewRepo(t)

@@ -148,6 +148,11 @@ func warnOfRefspecs(ctx context.Context, cmd *cli.Command) error {
 	if err != nil {
 		return err
 	}
+	return warn(cmd, warnings)
+}
+
+// warn prints each of warnings, sentences without their full stops.
+func warn(cmd *cli.Command, warnings []string) error {
 	for _, warning := range warnings {
 		if _, err := fmt.Fprintf(cmd.Root().ErrWriter, "Warning: %s.\n", warning); err != nil {
 			return err

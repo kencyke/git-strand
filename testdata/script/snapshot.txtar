@@ -166,6 +166,18 @@ exec git for-each-ref refs/strand/snapshots/link
 ! stdout .
 ! exec git symbolic-ref --quiet refs/strand/snapshots/link
 
+# Where an ordinary "git fetch" prunes the snapshots, it removes one that is not
+# pushed. "create" says so as it makes one, and git does it.
+exec git init --quiet --bare $WORK/pruned.git
+exec git remote add pruned file://$WORK/pruned.git
+exec git config remote.pruned.fetch +refs/strand/*:refs/strand/*
+exec git config fetch.prune true
+exec git strand snapshot create refs/strand/snapshots/pruned
+stderr '^Warning: remote\.pruned\.fetch is ''\+refs/strand/\*:refs/strand/\*'' and git prunes, so every "git fetch" from there removes refs/strand/snapshots/pruned here until it is pushed\.'
+stdout -count=1 '^[0-9a-f]+$'
+exec git fetch --quiet pruned
+! exec git rev-parse --verify --quiet refs/strand/snapshots/pruned
+
 -- app/.gitignore --
 .env
 -- app/app.txt --

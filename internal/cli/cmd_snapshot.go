@@ -67,7 +67,9 @@ Asked again for a snapshot that exists, the command prints the same commit if th
 
 A commit records a submodule as the commit that the submodule is at. So the command fails if a submodule has changes of its own, and if the working tree has a git repository that .gitmodules does not declare. A submodule that is not checked out is recorded as the index records it. The command also fails while a path is unmerged.
 
-Whoever checks the snapshot out has to fetch the commits of its submodules. The command warns if the snapshot moves a submodule to a commit that none of its remote-tracking branches reaches. "git strand snapshot push" has git look as well, in the submodules of the working tree that it is run in, and git refuses the push if it finds such a commit.`,
+Whoever checks the snapshot out has to fetch the commits of its submodules. The command warns if the snapshot moves a submodule to a commit that none of its remote-tracking branches reaches. "git strand snapshot push" has git look as well, in the submodules of the working tree that it is run in, and git refuses the push if it finds such a commit.
+
+The command also warns if remote.<name>.fetch in the configuration writes the ref of the snapshot, as '+refs/strand/*:refs/strand/*' does, and fetch.prune or remote.<name>.prune is set: an ordinary "git fetch", also one that an editor runs by itself, then removes the snapshot until it is pushed.`,
 		Flags: []cli.Flag{
 			&cli.StringFlag{Name: flagMessage, Aliases: []string{"m"}, Usage: "use `message` as the message of the commit instead of \"Snapshot <ref>\""},
 		},
@@ -87,8 +89,14 @@ Whoever checks the snapshot out has to fetch the commits of its submodules. The 
 			if err != nil {
 				return err
 			}
-			_, err = fmt.Fprintln(cmd.Root().Writer, commit)
-			return err
+			if _, err := fmt.Fprintln(cmd.Root().Writer, commit); err != nil {
+				return err
+			}
+			warnings, err := snapshot.PruningRefspecs(ctx, gitFrom(ctx), o.Ref)
+			if err != nil {
+				return err
+			}
+			return warn(cmd, warnings)
 		},
 	}
 }

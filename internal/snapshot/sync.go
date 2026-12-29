@@ -323,3 +323,25 @@ func (e *NotFetchedError) RemoveCommand() string {
 	}
 	return "git strand snapshot remove " + strings.Join(words, " ")
 }
+
+// PruningRefspecs returns a warning for each line of the configuration that
+// has an ordinary "git fetch" remove the snapshot at ref while the remote does
+// not have it, as one that is not pushed yet. An editor runs such a fetch by
+// itself, and git says "deleted" without the commit that the snapshot was.
+//
+// No command here can keep that from happening. A line that does not prune is
+// left out: it moves the snapshot only where the remote has another one of
+// that name, and git prints what it was.
+func PruningRefspecs(ctx context.Context, g git.Git, ref string) ([]string, error) {
+	refspecs, err := g.FetchRefspecs(ctx, ref)
+	if err != nil {
+		return nil, err
+	}
+	var warnings []string
+	for _, r := range refspecs {
+		if r.Prunes {
+			warnings = append(warnings, fmt.Sprintf("%s and git prunes, so every \"git fetch\" from there removes %s here until it is pushed. Take the line out of the configuration: \"git strand snapshot fetch\" needs none", r, ref))
+		}
+	}
+	return warnings, nil
+}

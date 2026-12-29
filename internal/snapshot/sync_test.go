@@ -297,6 +297,49 @@ func TestFetchWaitsForALockNextToOneThatStays(t *testing.T) {
 		t.Errorf("Fetch says %q, want two snapshots", messages)
 	}
 }
+
+func TestPruningRefspecs(t *testing.T) {
+	const refs = "refs/strand/*:refs/strand/*"
+	for _, test := range []struct {
+		name, refspec, but, prune, pruneOfRemote string
+		want                                     bool
+	}{
+		{name: "none", prune: "true"},
+		{name: "forced", refspec: "+" + refs},
+		{name: "pruned", refspec: refs, prune: "true", want: true},
+		{name: "forced and pruned", refspec: "+" + refs, pruneOfRemote: "true", want: true},
+		{name: "not from this remote", refspec: "+" + refs, prune: "true", pruneOfRemote: "false"},
+		{name: "kept elsewhere", refspec: "+refs/strand/*:refs/remotes/origin/strand/*", prune: "true"},
+		{name: "git fails", refspec: "+" + refs, prune: "sometimes"},
+		{name: "left out", refspec: "+" + refs, but: "^refs/strand/snapshots/alice/*", prune: "true"},
+		{name: "another left out", refspec: "+" + refs, but: "^refs/strand/snapshots/bob/*", prune: "true", want: true},
+		{name: "those of others", refspec: "+refs/strand/snapshots/bob/*:refs/strand/snapshots/bob/*", prune: "true"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			repo := gittest.NewRepo(t)
+			repo.Git("remote", "add", "origin", "gone")
+			for key, value := range map[string]string{"fetch.prune": test.prune, "remote.origin.prune": test.pruneOfRemote} {
+				if value != "" {
+					repo.Git("config", key, value)
+				}
+			}
+			if test.refspec != "" {
+				repo.Git("config", "--add", "remote.origin.fetch", test.refspec)
+			}
+			if test.but != "" {
+				repo.Git("config", "--add", "remote.origin.fetch", test.but)
+			}
+			got, err := snapshot.PruningRefspecs(t.Context(), gitIn(repo.Dir), aliceRef)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !test.want && len(got) != 0 || test.want && (len(got) != 1 || !strings.Contains(got[0], "removes "+aliceRef+" here")) {
+				t.Errorf("PruningRefspecs = %q, want a warning: %t", got, test.want)
+			}
+		})
+	}
+}
+
 func TestFetchTakesRefsAndPlaces(t *testing.T) {
 	remote, _, bob := twoClones(t)
 	remote.Git("update-ref", aliceRef, "main")

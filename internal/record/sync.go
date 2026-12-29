@@ -356,56 +356,31 @@ func warnOfUnpublished(ctx context.Context, g git.Git, remote string, refs map[s
 	return err
 }
 
-// RiskyRefspecs returns a warning for each remote whose configuration has an
-// ordinary "git fetch" write Ref, where such a fetch takes records away that
-// are not pushed: with a '+', it puts those of the remote in their place, and
-// where it prunes, it removes them all while the remote has none. An editor
-// runs such a fetch by itself.
+// RiskyRefspecs returns a warning for each line of the configuration that has
+// an ordinary "git fetch" write Ref, where such a fetch takes records away
+// that are not pushed: with a '+', it puts those of the remote in their place,
+// and where it prunes, it removes them all while the remote has none. An
+// editor runs such a fetch by itself.
 //
 // No command here can keep that from happening, and git says only "forced
 // update" or "deleted".
 func RiskyRefspecs(ctx context.Context, g git.Git) ([]string, error) {
-	records, err := g.OutputZ(ctx, "config", "--null", "--get-regexp", `^remote\..*\.fetch$`)
-	if git.ExitedWith(err, 1) {
-		return nil, nil
-	} else if err != nil {
+	refspecs, err := g.FetchRefspecs(ctx, Ref)
+	if err != nil {
 		return nil, err
 	}
 	var warnings []string
-	for _, entry := range records {
-		// "<key>\n<value>"
-		key, refspec, _ := strings.Cut(entry, "\n")
-		remote := strings.TrimSuffix(strings.TrimPrefix(key, "remote."), ".fetch")
-		rest, forced := strings.CutPrefix(refspec, "+")
-		_, to, _ := strings.Cut(rest, ":")
-		if !matches(to, Ref) {
-			continue
-		}
-		does := "replaces the records here with those of the remote"
-		if !forced {
-			prunes, err := g.Output(ctx, "config", "--type=bool", "--default", "false", "--get", "fetch.prune")
-			if err != nil {
-				return nil, err
-			}
-			if prunes, err = g.Output(ctx, "config", "--type=bool", "--default", prunes, "--get", "remote."+remote+".prune"); err != nil {
-				return nil, err
-			}
-			if prunes != "true" {
-				continue // git refuses to replace what it would lose
-			}
+	for _, r := range refspecs {
+		var does string
+		switch {
+		case r.Forced:
+			does = "replaces the records here with those of the remote"
+		case r.Prunes:
 			does = "removes the records here while the remote has none"
+		default:
+			continue // git refuses to replace what it would lose
 		}
-		warnings = append(warnings, fmt.Sprintf("%s is '%s', so every \"git fetch\" from there %s, also those that are not pushed. Take it out of the configuration: \"git strand record fetch\" needs none", git.Printable(key), git.Printable(refspec), does))
+		warnings = append(warnings, fmt.Sprintf("%s, so every \"git fetch\" from there %s, also those that are not pushed. Take it out of the configuration: \"git strand record fetch\" needs none", r, does))
 	}
 	return warnings, nil
-}
-
-// matches reports whether pattern, one side of a refspec, is ref or has it
-// with something in place of its '*'.
-func matches(pattern, ref string) bool {
-	before, after, glob := strings.Cut(pattern, "*")
-	if !glob {
-		return pattern == ref
-	}
-	return len(ref) >= len(before)+len(after) && strings.HasPrefix(ref, before) && strings.HasSuffix(ref, after)
 }
