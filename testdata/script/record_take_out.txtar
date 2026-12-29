@@ -64,14 +64,29 @@ stdout '"seed":6'
 exec git for-each-ref --format=%(refname) refs/notes
 ! stdout records-edit
 
+# A line that is no text in the encoding of the locale stays, as one that was
+# written by hand. Without LC_ALL=C, GNU grep prints no such line, and says
+# only "binary file matches".
+env LC_ALL=C.UTF-8
+exec sh $WORK/by-hand.sh
+exec sh $WORK/take-out.sh strand/records main '{"schema":"any.json","record":{"seed":6}}'
+! stderr binary
+exec git notes --ref=strand/records show main
+stdout 'by hand'
+! stdout seed
+
 -- app/any.json --
 {"$schema": "https://json-schema.org/draft/2020-12/schema"}
 -- take-out.sh --
 # Takes the line $3 out of the note that the commit $2 has in the notes $1,
 # which is misspelt in one case, as the help has it.
 lines=$(git notes --ref="$1" show "$2") &&
-  printf '%s\n' "$lines" | grep -qxF "$3" &&
-  printf '%s\n' "$lines" | grep -vxF "$3" | git notes --ref=strand/records add -f -F - "$2"
+  printf '%s\n' "$lines" | LC_ALL=C grep -qxF "$3" &&
+  printf '%s\n' "$lines" | LC_ALL=C grep -vxF "$3" | git notes --ref=strand/records add -f -F - "$2"
+-- by-hand.sh --
+# Adds a line that is no UTF-8 to the note of main.
+{ git notes --ref=strand/records show main && printf 'caf\351 by hand\n'; } |
+  git notes --ref=strand/records add -f -F - main
 -- copy.sh --
 # Takes all records of main out on a copy of the ref, while a session adds
 # one unless $1 is given, and puts the copy in place.

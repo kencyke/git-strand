@@ -365,13 +365,15 @@ git notes --ref=strand/records remove refs/strand/snapshots/exp-a/1   # all reco
 # One record, by its line: the other lines are written back, once the note is read and has the line.
 line='{"schema":"schemas/train.schema.yaml","record":{"metrics":{"loss":0.12,"accuracy":0.97},"seed":1}}'
 lines=$(git notes --ref=strand/records show refs/strand/snapshots/exp-a/1) &&
-  printf '%s\n' "$lines" | grep -qxF "$line" &&
-  printf '%s\n' "$lines" | grep -vxF "$line" | git notes --ref=strand/records add -f -F - refs/strand/snapshots/exp-a/1
+  printf '%s\n' "$lines" | LC_ALL=C grep -qxF "$line" &&
+  printf '%s\n' "$lines" | LC_ALL=C grep -vxF "$line" | git notes --ref=strand/records add -f -F - refs/strand/snapshots/exp-a/1
 ```
 
 The line is the one that `git notes show` prints: the schema, and the record without the whitespace between its parts, as `git strand record add` stores it. A record alone is no line of the note, and neither is a line with the record as it was typed, with spaces: the second command finds no such line, and the commands fail and write nothing. They do the same if `git notes show` fails, as for a ref or a commit that is misspelt. If the line was the last one of the commit, the note goes with it, and a line that is there more than once goes as often.
 
 Keep the three commands together, with their `&&`. `git notes add -f -F -` removes the whole note if it is given nothing. That is what the last record of a commit needs, and it is also what a `git notes show` that failed gives to a pipe: all records of the commit would be gone, with exit status 0.
+
+Keep the `LC_ALL=C` as well. Without it, GNU `grep` prints no line that is not text in the encoding of the locale, as one that was written by hand in another encoding, and says only `binary file matches`, with exit status 0: such a line would go from the note with the record. With it, a line is its bytes, in any locale.
 
 Three things that git leaves to you:
 

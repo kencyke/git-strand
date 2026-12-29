@@ -265,12 +265,12 @@ To take out one record, write the other lines back, once the note is read and ha
 .RS "4"
 .nf
 lines=$(git notes \-\-ref=strand/records show <commit>) &&
-  printf '%s\en' "$lines" | grep \-qxF '<line>' &&
-  printf '%s\en' "$lines" | grep \-vxF '<line>' | git notes \-\-ref=strand/records add \-f \-F \- <commit>
+  printf '%s\en' "$lines" | LC_ALL=C grep \-qxF '<line>' &&
+  printf '%s\en' "$lines" | LC_ALL=C grep \-vxF '<line>' | git notes \-\-ref=strand/records add \-f \-F \- <commit>
 .fi
 .RE
 .PP
-<line> is the line as "show" prints it, with the schema, and with the record without the whitespace between its parts: any other spelling is no line of the note, and the commands fail and write nothing, as they do if "show" fails. The three belong together: "git notes add \-f \-F \-" removes the whole note if it is given nothing, which is what the last record of a commit needs, and what a "show" that failed would give it. A line that is there more than once goes as often. "git notes" reads the note of the very object that <commit> names, and the records are on the commit: for an annotated tag, write "<tag>^{commit}".
+<line> is the line as "show" prints it, with the schema, and with the record without the whitespace between its parts: any other spelling is no line of the note, and the commands fail and write nothing, as they do if "show" fails. The three belong together: "git notes add \-f \-F \-" removes the whole note if it is given nothing, which is what the last record of a commit needs, and what a "show" that failed would give it. A line that is there more than once goes as often. Keep the "LC_ALL=C": without it, GNU grep prints no line that is not text in the encoding of the locale, as one that was written by hand in another encoding, and such a line goes from the note with the record. "git notes" reads the note of the very object that <commit> names, and the records are on the commit: for an annotated tag, write "<tag>^{commit}".
 .PP
 "prune" does not ask why a commit is not here. It also takes out the records of a commit that was only never fetched, and the next push takes them from the remote. So fetch the commits first whose records are to stay. This prints the refs of the remote whose commits are not here, wherever they are, as those of snapshots that somebody keeps outside of refs/strand/snapshots:
 .PP
