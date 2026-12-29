@@ -1,6 +1,5 @@
-# git-strand has no command that takes a record out: "git notes" does it, with
-# the commands that the help of "git strand record" and docs/usage.md give.
-# They write nothing unless the note was read and has the line.
+# "git strand record remove" takes one record out, and is given what the record
+# was added with. It writes nothing unless the commit has the record.
 
 exec git init --quiet app
 cd app
@@ -12,107 +11,50 @@ exec git strand record add --schema any.json main '{"seed":2}'
 exec git strand record add --schema any.json main '{"seed":3}'
 exec git strand record add --schema any.json main~1 '{"seed":4}'
 
-# A ref that is misspelt has no note to show. In a pipe, "git notes add" would
-# be given nothing, and would remove all records of the commit.
-! exec sh $WORK/take-out.sh strand/record main '{"schema":"any.json","record":{"seed":2}}'
-stderr 'no note found'
+# What the commit does not have is a failure.
+! exec git strand record remove --schema any.json main '{"seed":4}'
+stderr '^git-strand: commit [0-9a-f]+ has no such record with the schema any\.json$'
+! exec git strand record remove --schema other.json main '{"seed":2}'
+! exec git strand record remove --schema any.json mian '{"seed":2}'
+stderr '^git-strand: ''mian'' names no commit$'
+! exec git strand record remove main '{"seed":2}'
+stderr '^git-strand: missing --schema <path>'
+! exec git strand record remove --schema any.json main
+stderr '^git-strand: missing <json>$'
 exec git strand record list
 stdout -count=4 '^\{'
 
-# A record as it was typed is no line of the note, and neither is one without
-# its schema.
-! exec sh $WORK/take-out.sh strand/records main '{"schema":"any.json","record":{"seed": 2}}'
+# As it was typed, with spaces, and from standard input. The others stay.
+stdin $WORK/two.json
+exec git strand record remove --schema any.json main -
+! stdout .
 ! stderr .
-! exec sh $WORK/take-out.sh strand/records main '{"seed":2}'
-exec git strand record list
-stdout -count=4 '^\{'
-
-# The line as it is stored goes, and no other.
-exec sh $WORK/take-out.sh strand/records main '{"schema":"any.json","record":{"seed":2}}'
 exec git notes --ref=strand/records show main
 cmp stdout $WORK/left.txt
-exec git strand record list
-stdout -count=3 '^\{'
 
 # With the last record of a commit, its note goes.
-exec sh $WORK/take-out.sh strand/records main~1 '{"schema":"any.json","record":{"seed":4}}'
+exec git strand record remove --schema any.json main~1 '{"seed":4}'
 ! exec git notes --ref=strand/records show main~1
-exec git strand record list
-stdout -count=2 '^\{'
-! stderr .
 
-# On a copy of the ref, a record that is added in the meantime is not lost:
-# git does not put the copy in place.
-exec sh $WORK/copy.sh
-exec git strand record list
-stdout -count=3 '^\{'
-stdout '"seed":5'
-# Run again, the change goes in.
-exec sh $WORK/copy.sh none
-exec git strand record list
-stdout -count=1 '^\{'
-stdout '"seed":5'
-
-# Two sessions that take records out at once have a copy each. The second one
-# is not told of a copy that the first one has reset or deleted.
-exec git strand record add --schema any.json main '{"seed":6}'
-exec git strand record add --schema any.json main~1 '{"seed":7}'
-exec sh $WORK/two.sh
-exec git strand record list
-stdout -count=1 '^\{'
-stdout '"seed":6'
-exec git for-each-ref --format=%(refname) refs/notes
-! stdout records-edit
-
-# A line that is no text in the encoding of the locale stays, as one that was
-# written by hand. Without LC_ALL=C, GNU grep prints no such line, and says
-# only "binary file matches".
+# A line that is no record, and no text in the encoding of the locale, stays.
 env LC_ALL=C.UTF-8
 exec sh $WORK/by-hand.sh
-exec sh $WORK/take-out.sh strand/records main '{"schema":"any.json","record":{"seed":6}}'
-! stderr binary
+exec git strand record remove --schema any.json main '{"seed":1}'
 exec git notes --ref=strand/records show main
 stdout 'by hand'
-! stdout seed
+stdout '"seed":3'
+! stdout '"seed":1'
 
 -- app/any.json --
 {"$schema": "https://json-schema.org/draft/2020-12/schema"}
--- take-out.sh --
-# Takes the line $3 out of the note that the commit $2 has in the notes $1,
-# which is misspelt in one case, as the help has it.
-lines=$(git notes --ref="$1" show "$2") &&
-  printf '%s\n' "$lines" | LC_ALL=C grep -qxF "$3" &&
-  printf '%s\n' "$lines" | LC_ALL=C grep -vxF "$3" | git notes --ref=strand/records add -f -F - "$2"
+-- two.json --
+{
+  "seed": 2
+}
 -- by-hand.sh --
 # Adds a line that is no UTF-8 to the note of main.
 { git notes --ref=strand/records show main && printf 'caf\351 by hand\n'; } |
   git notes --ref=strand/records add -f -F - main
--- copy.sh --
-# Takes all records of main out on a copy of the ref, while a session adds
-# one unless $1 is given, and puts the copy in place.
-copy=refs/notes/strand/records-edit-$$
-old=$(git rev-parse refs/notes/strand/records) &&
-  git update-ref "$copy" "$old" &&
-  git notes --ref="$copy" remove main || exit
-if test -z "$1"; then
-	git strand record add --schema any.json main~1 '{"seed":5}' || exit
-fi
-git update-ref refs/notes/strand/records "$copy" "$old"
-status=$?
-git update-ref -d "$copy" || exit
-# It fails where a record was added, and only there.
-if test -z "$1"; then test "$status" != 0; else test "$status" = 0; fi
--- two.sh --
-# Takes all records of main~1 out, while another shell starts to do the same
-# for main and gives up after its copy is made and deleted.
-copy=refs/notes/strand/records-edit-$$
-old=$(git rev-parse refs/notes/strand/records) &&
-  git update-ref "$copy" "$old" &&
-  git notes --ref="$copy" remove main~1 || exit
-sh -c 'copy=refs/notes/strand/records-edit-$$
-  git update-ref "$copy" refs/notes/strand/records && git update-ref -d "$copy"' || exit
-git update-ref refs/notes/strand/records "$copy" "$old" || exit
-git update-ref -d "$copy"
 -- left.txt --
 {"schema":"any.json","record":{"seed":1}}
 {"schema":"any.json","record":{"seed":3}}

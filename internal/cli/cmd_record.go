@@ -33,44 +33,38 @@ The records of a commit are the lines of its note in refs/notes/strand/records, 
 
     {"schema":"schemas/train.schema.yaml","record":{"metrics":{"loss":0.12,"accuracy":0.97},"seed":1}}
 
-Every worktree of the repository has them, and git does the rest. That includes what no command here does, as printing the records of one commit and taking records out:
+Every worktree of the repository has them, and git does the rest. That includes printing the records of one commit, which no command here does:
 
     git log --notes=strand/records                    shows the records with the commits
     git notes --ref=strand/records show <commit>      prints those of one commit, checked by nothing
     git notes --ref=strand/records edit <commit>      changes them
-    git notes --ref=strand/records remove <commit>    takes out all records of one commit
     git notes --ref=strand/records prune              takes out those of all commits that are not in this repository
     git push <remote> refs/notes/strand/records       publishes them
 
-To take out one record, write the other lines back, once the note is read and has the line:
-
-    lines=$(git notes --ref=strand/records show <commit>) &&
-      printf '%s\n' "$lines" | LC_ALL=C grep -qxF '<line>' &&
-      printf '%s\n' "$lines" | LC_ALL=C grep -vxF '<line>' | git notes --ref=strand/records add -f -F - <commit>
-
-<line> is the line as "show" prints it, with the schema, and with the record without the whitespace between its parts: any other spelling is no line of the note, and the commands fail and write nothing, as they do if "show" fails. The three belong together: "git notes add -f -F -" removes the whole note if it is given nothing, which is what the last record of a commit needs, and what a "show" that failed would give it. A line that is there more than once goes as often. Keep the "LC_ALL=C": without it, GNU grep prints no line that is not text in the encoding of the locale, as one that was written by hand in another encoding, and such a line goes from the note with the record. "git notes" reads the note of the very object that <commit> names, and the records are on the commit: for an annotated tag, write "<tag>^{commit}".
+"git strand record remove" takes one record out, and leaves those of others on the same commit. "git notes" reads the note of the very object that <commit> names, and the records are on the commit: for an annotated tag, write "<tag>^{commit}".
 
 "prune" does not ask why a commit is not here. It also takes out the records of a commit that was only never fetched, and the next push takes them from the remote. So fetch the commits first whose records are to stay. This prints the refs of the remote whose commits are not here, wherever they are, as those of snapshots that somebody keeps outside of refs/strand/snapshots:
 
     git ls-remote <remote> | while read -r commit ref; do git cat-file -e "$commit" 2>/dev/null || echo "$ref"; done
 
-A commit that nobody has pushed is not among them, and its records go with "prune" as well. So where several people add records, take out those of a snapshot of your own with "git notes --ref=strand/records remove <commit>", and leave "prune" alone.
+A commit that nobody has pushed is not among them, and its records go with "prune" as well. So where several people add records, take out those of a snapshot of your own with "git strand record remove", and leave "prune" alone.
 
-"git notes" writes without looking whether a record was added since it read the notes, also when it merges. A "git strand record add" at that moment loses its record, and neither command says so. While sessions add records, change a copy of the ref, which git puts in place only if nothing was added:
+"git notes" writes without looking whether a record was added since it read the notes, also when it merges. A "git strand record add" at that moment loses its record, and neither command says so. While sessions add records, merge those that were fetched from a remote into a copy of the ref, which git puts in place only if nothing was added:
 
-    copy=refs/notes/strand/records-edit-$$
+    copy=refs/notes/strand/records-merge-$$
     old=$(git rev-parse refs/notes/strand/records) &&
       git update-ref "$copy" "$old" &&
-      git notes --ref="$copy" remove <commit> &&
+      git notes --ref="$copy" merge -s cat_sort_uniq FETCH_HEAD &&
       git update-ref refs/notes/strand/records "$copy" "$old"
     git update-ref -d "$copy"
 
-If the last command but one fails, a record was added: run them all again. To merge the records that were fetched from a remote, write "git notes --ref=$copy merge -s cat_sort_uniq FETCH_HEAD" in place of the "remove". "$$" gives the copy a name for each shell, so run all of the commands in one. Under one name for all, another session can reset or delete the copy in between: what was taken out is back then, or the records of the other commits are gone, and no command says so.
+If the last command but one fails, a record was added: run them all again. "$$" gives the copy a name for each shell, so run all of the commands in one. Under one name for all, another session can reset or delete the copy in between: records are gone then, and no command says so.
 
 A record that was taken out is still in the commits of refs/notes/strand/records, here and where they were pushed. A push carries the change to the remote, and a repository that fetches from there and merges with "git notes merge -s cat_sort_uniq" has the record no longer, unless it has added a record to the same commit in the meantime: then the merge brings the record back.`,
 		Commands: []*cli.Command{
 			recordAddCommand(),
 			recordListCommand(),
+			recordRemoveCommand(),
 		},
 	}
 }
@@ -104,34 +98,11 @@ Commands that add records at once, to the same commit or to different ones, lose
 			&cli.StringFlag{Name: flagSchema, Usage: "check the record against the schema at `path` in the commit, which has to be given"},
 		},
 		Action: func(ctx context.Context, cmd *cli.Command) error {
-			args := cmd.Args().Slice()
-			switch {
-			case len(args) == 0:
-				return newUsageError(cmd, errors.New("missing <commit-ish>"))
-			case len(args) == 1:
-				return newUsageError(cmd, errors.New("missing <json>"))
-			case len(args) > 2:
-				return newUsageError(cmd, fmt.Errorf("unexpected argument '%s'", args[2]))
+			commitish, schemaPath, text, err := recordArguments(ctx, cmd)
+			if err != nil {
+				return err
 			}
-			// No setting switches this off: what "list" prints has been checked.
-			if !cmd.IsSet(flagSchema) {
-				return newUsageError(cmd, errors.New(`missing --schema <path>: the schema of the record, a file in the commit, as "schemas/train.schema.json"`))
-			}
-			schemaPath := cmd.String(flagSchema)
-			if err := record.CheckSchemaPath(schemaPath); err != nil {
-				return newUsageError(cmd, fmt.Errorf("--%s %w", flagSchema, err))
-			}
-			text := args[1]
-			if text == stdinArgument {
-				var err error
-				if text, err = readAll(ctx, cmd.Root().Reader); err != nil {
-					return fmt.Errorf("standard input: %w", err)
-				}
-			}
-			if _, err := record.Check(text); err != nil {
-				return newUsageError(cmd, fmt.Errorf("invalid record: %w", err))
-			}
-			added, err := record.Add(ctx, gitFrom(ctx), args[0], schemaPath, text)
+			added, err := record.Add(ctx, gitFrom(ctx), commitish, schemaPath, text)
 			// The schema is in the commit: only Add knows of this one.
 			if _, ok := errors.AsType[*record.MismatchError](err); ok {
 				return newUsageError(cmd, fmt.Errorf("invalid record: %w", err))
@@ -141,6 +112,66 @@ Commands that add records at once, to the same commit or to different ones, lose
 			}
 			_, err = fmt.Fprintln(cmd.Root().ErrWriter, "Nothing is added: the commit has this record already, with this schema.")
 			return err
+		},
+	}
+}
+
+// recordArguments returns the arguments --schema <path> <commit-ish> <json> of
+// cmd, with standard input in place of a <json> that stands for it.
+func recordArguments(ctx context.Context, cmd *cli.Command) (commitish, schemaPath, text string, err error) {
+	usage := func(err error) (string, string, string, error) { return "", "", "", newUsageError(cmd, err) }
+	args := cmd.Args().Slice()
+	switch {
+	case len(args) == 0:
+		return usage(errors.New("missing <commit-ish>"))
+	case len(args) == 1:
+		return usage(errors.New("missing <json>"))
+	case len(args) > 2:
+		return usage(fmt.Errorf("unexpected argument '%s'", args[2]))
+	}
+	// No setting switches this off: what "list" prints has been checked.
+	if !cmd.IsSet(flagSchema) {
+		return usage(errors.New(`missing --schema <path>: the schema of the record, a file in the commit, as "schemas/train.schema.json"`))
+	}
+	schemaPath = cmd.String(flagSchema)
+	if err := record.CheckSchemaPath(schemaPath); err != nil {
+		return usage(fmt.Errorf("--%s %w", flagSchema, err))
+	}
+	text = args[1]
+	if text == stdinArgument {
+		if text, err = readAll(ctx, cmd.Root().Reader); err != nil {
+			return "", "", "", fmt.Errorf("standard input: %w", err)
+		}
+	}
+	if _, err := record.Check(text); err != nil {
+		return usage(fmt.Errorf("invalid record: %w", err))
+	}
+	return args[0], schemaPath, text, nil
+}
+
+func recordRemoveCommand() *cli.Command {
+	return &cli.Command{
+		Name:      "remove",
+		Usage:     "take a record out of the records of a commit",
+		ArgsUsage: "--schema <path> <commit-ish> <json>",
+		Description: `Takes the record <json> out of those of the commit that <commit-ish> names. The arguments are those that the record was added with, and are what "git strand record list" prints for it:
+
+    git strand record remove --schema schemas/train.schema.yaml refs/strand/snapshots/exp-a/1 '{"metrics":{"loss":0.12},"seed":1}'
+
+The whitespace between the parts of <json> makes no difference, and all else does: a number is the same only as it is written. If <json> is "-", it is read from standard input.
+
+All other records stay, also those that somebody else has on the same commit, and those that are added at the same moment. If the commit has no such record, the command fails and writes nothing. If the repository does not have the commit any more, write its full id for <commit-ish>.
+
+The commits of refs/notes/strand/records still have the record, here and where they were pushed.`,
+		Flags: []cli.Flag{
+			&cli.StringFlag{Name: flagSchema, Usage: "the `path` of the schema that the record was added with, which has to be given"},
+		},
+		Action: func(ctx context.Context, cmd *cli.Command) error {
+			commitish, schemaPath, text, err := recordArguments(ctx, cmd)
+			if err != nil {
+				return err
+			}
+			return record.Remove(ctx, gitFrom(ctx), commitish, schemaPath, text)
 		},
 	}
 }

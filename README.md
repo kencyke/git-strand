@@ -82,6 +82,7 @@ git strand completion bash   # or zsh, fish; `git strand completion -h` says whe
 | `git strand snapshot remove <ref>...` | removes the refs of snapshots |
 | `git strand record add --schema <path> <commit-ish> <json>` | adds a record to the records of a commit |
 | `git strand record list` | prints the records of all commits as JSON Lines |
+| `git strand record remove --schema <path> <commit-ish> <json>` | takes a record out of the records of a commit |
 | `git strand completion bash\|zsh\|fish` | prints a shell completion script |
 | `git strand man` | prints the manual page |
 

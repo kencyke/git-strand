@@ -15,6 +15,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"iter"
 	"maps"
 	"slices"
 	"strconv"
@@ -27,8 +28,8 @@ import (
 const (
 	// Ref is the ref whose notes are the records.
 	Ref = "refs/notes/strand/records"
-	// maxTries bounds how often Add starts again because the ref has moved.
-	// Each time it has, another record went in.
+	// maxTries bounds how often a change of the notes starts again because the
+	// ref has moved. Each time it has, another change went in.
 	maxTries = 1000
 
 	// keySchema and keyRecord are the names in a line of a note, and in what
@@ -246,11 +247,11 @@ func syntax(err error) error {
 // the file is no schema or the commit has none.
 //
 // The record is one more line of the note that Ref has for the commit, with
-// the path of its schema next to it. Of
-// several Adds at once, none is lost: git takes a new commit for the ref only
-// if it has the one that the ref is at, and an Add that was too late starts
-// again. A "git notes" command that writes the ref at the same moment gives
-// no such answer, and can drop what an Add has just written.
+// the path of its schema next to it. Of several Adds at once, none is lost: git
+// takes a new commit for the ref only if it has the one that the ref is at, and
+// an Add that was too late starts again. A "git notes" command that writes the
+// ref at the same moment gives no such answer, and can drop what an Add has
+// just written.
 //
 // The records of a commit are a set. If the note has the line already, the
 // same to the letter, Add writes nothing and reports that it has added none.
@@ -271,16 +272,8 @@ func Add(ctx context.Context, g git.Git, commitish, schemaPath, text string) (ad
 	if err != nil {
 		return false, err
 	}
-	commit, err := g.Output(ctx, "rev-parse", "--verify", "--quiet", "--end-of-options", commitish+"^{commit}")
-	if git.ExitedWith(err, 1) {
-		return false, fmt.Errorf("'%s' names no commit", commitish)
-	} else if err != nil {
-		return false, err
-	}
-	// Once more for what git warns of the name, as that it is one of two refs
-	// and not the one that the user may mean: --quiet, which has the exit
-	// status say that there is no such commit, leaves the warnings out.
-	if _, err := g.OutputWithWarnings(ctx, "rev-parse", "--verify", "--end-of-options", commitish+"^{commit}"); err != nil {
+	commit, err := commitOf(ctx, g, commitish)
+	if err != nil {
 		return false, err
 	}
 	at := source{commit: commit, path: schemaPath}
@@ -294,91 +287,206 @@ func Add(ctx context.Context, g git.Git, commitish, schemaPath, text string) (ad
 	} else if err != nil {
 		return false, err
 	}
-	// Whoever adds the record is the committer of the commit that records it.
-	committer, err := g.Output(ctx, "var", "GIT_COMMITTER_IDENT")
-	if err != nil {
-		return false, err
-	}
-	for range maxTries {
-		tip, err := tipOf(ctx, g)
-		if err != nil {
-			return false, err
-		}
+	err = update(ctx, g, func(tip string) error {
+		added = false
 		files, err := treeAt(ctx, g, tip)
 		if err != nil {
-			return false, err
+			return err
 		}
 		existing := files.notes[commit]
-		texts := make([]string, len(existing))
-		for i, n := range existing {
-			// Without its last newline, which a note may also lack.
-			if texts[i], err = g.Output(ctx, "cat-file", "blob", n.blob); err != nil {
-				return false, err
-			}
+		content, err := contentOf(ctx, g, existing)
+		if err != nil {
+			return err
 		}
-		content := joined(texts)
 		// Also the line of an Add that was faster, which this one starts
 		// again for.
 		if slices.Contains(strings.Split(content, "\n"), line) {
-			return false, nil
+			return nil
 		}
-		lines := line + "\n"
+		lines := line
 		if content != "" {
 			lines = content + "\n" + lines
 		}
-		// The note stays where it is. If the commit has more than one, the
-		// first has them all from now on.
-		var at string
-		var others []string
-		if len(existing) > 0 {
-			at = existing[0].path
-			for _, n := range existing[1:] {
-				others = append(others, n.path)
-			}
-		} else if at, err = files.placeFor(commit); err != nil {
-			return false, err
+		c := notesCommit{tip: tip, message: "Notes added by 'git strand record add'"}
+		if err := c.write(files.places(), commit, existing, lines); err != nil {
+			return err
 		}
-		_, err = g.WithStdin(strings.NewReader(importOf(tip, committer, at, others, lines))).Output(ctx, "fast-import", "--quiet", "--date-format=raw")
-		if err == nil {
-			return true, nil
-		}
-		// fast-import says the same for a ref that has moved as for all else
-		// that keeps it from updating one.
-		if now, tipErr := tipOf(ctx, g); tipErr != nil || now == tip {
-			return false, err
-		}
-	}
-	return false, fmt.Errorf("%s has moved %d times while a record was to be added to it", Ref, maxTries)
+		added = true
+		return c.make(ctx, g)
+	})
+	return added && err == nil, err
 }
 
-// importOf returns what has "git fast-import" make the commit that has lines
-// in the file at of the notes, on top of tip, and move Ref to it. Without
-// --force, it does that only while Ref is at tip, or does not exist if tip is
-// empty. others are the other notes of the same commit, which the file is in
-// place of as well.
+// commitOf returns the id of the commit that commitish names, and shows what
+// git warns of the name.
+func commitOf(ctx context.Context, g git.Git, commitish string) (string, error) {
+	commit, err := g.Output(ctx, "rev-parse", "--verify", "--quiet", "--end-of-options", commitish+"^{commit}")
+	if git.ExitedWith(err, 1) {
+		return "", &noCommitError{commitish}
+	} else if err != nil {
+		return "", err
+	}
+	// Once more for what git warns of the name, as that it is one of two refs
+	// and not the one that the user may mean: --quiet, which has the exit
+	// status say that there is no such commit, leaves the warnings out.
+	_, err = g.OutputWithWarnings(ctx, "rev-parse", "--verify", "--end-of-options", commitish+"^{commit}")
+	return commit, err
+}
+
+// noCommitError reports that a name is that of no commit.
+type noCommitError struct{ commitish string }
+
+func (e *noCommitError) Error() string { return fmt.Sprintf("'%s' names no commit", e.commitish) }
+
+// contentOf returns the text of the one note that git reads notes as, those of
+// one object, without its last newline, which a note may also lack.
+func contentOf(ctx context.Context, g git.Git, notes []note) (string, error) {
+	texts := make([]string, len(notes))
+	for i, n := range notes {
+		var err error
+		if texts[i], err = g.Output(ctx, "cat-file", "blob", n.blob); err != nil {
+			return "", err
+		}
+	}
+	return joined(texts), nil
+}
+
+// update has try make a commit of the notes on top of tip, the commit that Ref
+// is at, which is empty if there is no Ref. If Ref has moved by the time that
+// the commit is made, git refuses it, and try is called again.
+func update(ctx context.Context, g git.Git, try func(tip string) error) error {
+	for range maxTries {
+		tip, err := tipOf(ctx, g)
+		if err != nil {
+			return err
+		}
+		err = try(tip)
+		if _, refused := errors.AsType[*writeError](err); !refused {
+			return err
+		}
+		// git says the same for a ref that has moved as for all else that
+		// keeps it from updating one.
+		if now, tipErr := tipOf(ctx, g); tipErr != nil || now == tip {
+			return err
+		}
+	}
+	return fmt.Errorf("%s has moved %d times while it was to be changed", Ref, maxTries)
+}
+
+// writeError reports that git has not moved Ref.
+type writeError struct{ err error }
+
+func (e *writeError) Error() string { return e.err.Error() }
+func (e *writeError) Unwrap() error { return e.err }
+
+// notesCommit is a commit of the notes that is to be made on top of tip.
+type notesCommit struct {
+	tip string
+	// merged is another commit of notes that the commit merges, if any.
+	merged  string
+	message string
+	// deleted are the paths of the files that go. A path in changes can be
+	// among them: the file is there then.
+	deleted []string
+	changes []fileChange
+}
+
+// fileChange is a file of a notesCommit: an object that git has, with its
+// mode, or a file with the text.
+type fileChange struct {
+	path         string
+	mode, object string
+	text         string
+}
+
+// write has the commit have lines, without the last newline, as the note of
+// object, for which the tree has the notes existing. Without lines, the note
+// goes.
 //
-// The file is named by its path ("M"), and not as the note of its commit
-// ("N"). Told of a note, fast-import puts all notes as deep in directories as
-// their number has it, and moves them once that changes, at 256 notes. It
-// takes more for a note than git does: a symbolic link, a submodule, a file
-// in a directory of four digits. Where two files end at one path, one is
-// gone: the second note that a commit has at another depth, or the note of a
-// commit for such a file. Named by its path, the file is all that changes.
-func importOf(tip, committer, at string, others []string, lines string) string {
-	const message = "Notes added by 'git strand record add'\n"
+// The note stays where it is. If the object has more than one, the first has
+// them all from now on.
+func (c *notesCommit) write(p *places, object string, existing []note, lines string) error {
+	for i, n := range existing {
+		if i > 0 || lines == "" {
+			c.deleted = append(c.deleted, n.path)
+		}
+	}
+	if lines == "" {
+		return nil
+	}
+	var at string
+	if len(existing) > 0 {
+		at = existing[0].path
+	} else {
+		var err error
+		if at, err = p.forNote(object); err != nil {
+			return err
+		}
+	}
+	c.changes = append(c.changes, fileChange{path: at, text: lines + "\n"})
+	return nil
+}
+
+// make makes the commit and moves Ref to it. It returns a writeError if git
+// has not, as it does if Ref is no longer at the tip.
+func (c *notesCommit) make(ctx context.Context, g git.Git) error {
+	// Whoever runs the command is the committer.
+	committer, err := g.Output(ctx, "var", "GIT_COMMITTER_IDENT")
+	if err != nil {
+		return err
+	}
+	_, err = g.WithStdin(strings.NewReader(c.importStream(committer))).Output(ctx, "fast-import", "--quiet", "--date-format=raw")
+	if err != nil {
+		return &writeError{err}
+	}
+	return nil
+}
+
+// importStream returns what has "git fast-import" make the commit and move Ref
+// to it. Without --force, it does that only while Ref is at a commit that the
+// new one comes after, or does not exist: a commit that another command has
+// made on top of the tip is none of these.
+//
+// A file is named by its path ("M"), and not as the note of its commit ("N").
+// Told of a note, fast-import puts all notes as deep in directories as their
+// number has it, and moves them once that changes, at 256 notes. It takes more
+// for a note than git does: a symbolic link, a submodule, a file in a
+// directory of four digits. Where two files end at one path, one is gone: the
+// second note that a commit has at another depth, or the note of a commit for
+// such a file. Named by its path, the file is all that changes.
+func (c *notesCommit) importStream(committer string) string {
+	message := c.message + "\n"
 	var b strings.Builder
 	fmt.Fprintf(&b, "commit %s\n", Ref)
 	fmt.Fprintf(&b, "committer %s\n", committer)
 	fmt.Fprintf(&b, "data %d\n%s", len(message), message)
-	if tip != "" {
-		fmt.Fprintf(&b, "from %s\n", tip)
+	if c.tip != "" {
+		fmt.Fprintf(&b, "from %s\n", c.tip)
 	}
-	for _, path := range others {
-		fmt.Fprintf(&b, "D %s\n", path)
+	if c.merged != "" {
+		fmt.Fprintf(&b, "merge %s\n", c.merged)
 	}
-	fmt.Fprintf(&b, "M 100644 inline %s\n", at)
-	fmt.Fprintf(&b, "data %d\n%s\n", len(lines), lines)
+	for _, path := range c.deleted {
+		fmt.Fprintf(&b, "D %s\n", importPath(path))
+	}
+	for _, f := range c.changes {
+		if f.object != "" {
+			fmt.Fprintf(&b, "M %s %s %s\n", f.mode, f.object, importPath(f.path))
+			continue
+		}
+		fmt.Fprintf(&b, "M 100644 inline %s\n", importPath(f.path))
+		fmt.Fprintf(&b, "data %d\n%s\n", len(f.text), f.text)
+	}
 	return b.String()
+}
+
+// importPath returns path as fast-import takes it: in quotes if it starts with
+// one or has a newline.
+func importPath(path string) string {
+	if !strings.HasPrefix(path, `"`) && !strings.Contains(path, "\n") {
+		return path
+	}
+	return `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`, "\n", `\n`).Replace(path) + `"`
 }
 
 // tipOf returns the commit that Ref is at, which is empty if there is no Ref.
@@ -412,8 +520,8 @@ type tree struct {
 	// as one note, see joined. They are in the order of the tree, which is
 	// the order of git.
 	notes map[string][]note
-	// paths are the paths of all files, the notes among them.
-	paths []string
+	// others are the files that are no notes, by their paths.
+	others map[string]fileChange
 }
 
 // treeAt returns what the commit tip of a notes ref has, which is nothing for
@@ -426,64 +534,100 @@ func treeAt(ctx context.Context, g git.Git, tip string) (tree, error) {
 	if err != nil {
 		return tree{}, err
 	}
-	files := tree{notes: make(map[string][]note, len(entries)), paths: make([]string, 0, len(entries))}
+	files := tree{notes: make(map[string][]note, len(entries)), others: make(map[string]fileChange)}
 	for _, entry := range entries {
 		// "<mode> <type> <object>\t<path>"
 		meta, path, _ := strings.Cut(entry, "\t")
-		files.paths = append(files.paths, path)
 		fields := strings.Fields(meta)
+		if len(fields) != 3 {
+			return tree{}, fmt.Errorf("git ls-tree: unexpected '%s'", git.Printable(entry))
+		}
 		// A note is a file. A symbolic link is a blob as well, and none to git.
-		if len(fields) != 3 || fields[1] != "blob" || !strings.HasPrefix(fields[0], "100") {
-			continue
+		if fields[1] == "blob" && strings.HasPrefix(fields[0], "100") {
+			if object, ok := objectOfNote(path, len(tip)); ok {
+				files.notes[object] = append(files.notes[object], note{path: path, blob: fields[2]})
+				continue
+			}
 		}
-		if object, ok := objectOfNote(path, len(tip)); ok {
-			files.notes[object] = append(files.notes[object], note{path: path, blob: fields[2]})
-		}
+		files.others[path] = fileChange{path: path, mode: fields[0], object: fields[2]}
 	}
 	return files, nil
 }
 
-// placeFor returns the path for the note of object, which has none: its id,
-// in directories by the number of notes.
+// places tells where a new file can go in a tree.
+type places struct {
+	files, directories map[string]bool
+	// notes is how many of the files are notes.
+	notes int
+}
+
+func (t tree) places() *places {
+	p := &places{files: make(map[string]bool), directories: make(map[string]bool)}
+	for of := range maps.Values(t.notes) {
+		for _, n := range of {
+			p.take(n.path)
+			p.notes++
+		}
+	}
+	for path := range t.others {
+		p.take(path)
+	}
+	return p
+}
+
+// take has the tree have a file at path.
+func (p *places) take(path string) {
+	p.files[path] = true
+	for directory := range directoriesOf(path) {
+		p.directories[directory] = true
+	}
+}
+
+// free reports whether the tree has nothing at path, and no file where a
+// directory of it would be.
+func (p *places) free(path string) bool {
+	if p.files[path] || p.directories[path] {
+		return false
+	}
+	for directory := range directoriesOf(path) {
+		if p.files[directory] {
+			return false
+		}
+	}
+	return true
+}
+
+// directoriesOf returns the directories that the file at path is in.
+func directoriesOf(path string) iter.Seq[string] {
+	return func(yield func(string) bool) {
+		for directory, _, below := strings.CutLast(path, "/"); below; directory, _, below = strings.CutLast(directory, "/") {
+			if !yield(directory) {
+				return
+			}
+		}
+	}
+}
+
+// forNote takes a place for the note of object, which has none, and returns
+// its path: the id, in directories by the number of notes.
 //
 // If a file is there, which is no note, or one where a directory would be,
 // the note goes to another depth. git would put a note in place of such a
-// file. Add leaves every file that it is not asked about.
-func (t tree) placeFor(object string) (string, error) {
-	files := make(map[string]bool, len(t.paths))
-	directories := make(map[string]bool)
-	for _, path := range t.paths {
-		files[path] = true
-		for directory, _, below := strings.CutLast(path, "/"); below; directory, _, below = strings.CutLast(directory, "/") {
-			directories[directory] = true
-		}
-	}
-	free := func(place string) bool {
-		if files[place] || directories[place] {
-			return false
-		}
-		for directory, _, below := strings.CutLast(place, "/"); below; directory, _, below = strings.CutLast(directory, "/") {
-			if files[directory] {
-				return false
-			}
-		}
-		return true
-	}
-	count := 0
-	for of := range maps.Values(t.notes) {
-		count += len(of)
-	}
-	places := []string{object, object[:2] + "/" + object[2:], object[:2] + "/" + object[2:4] + "/" + object[4:]}
+// file. A file that nobody asked about is left here.
+func (p *places) forNote(object string) (string, error) {
+	paths := []string{object, object[:2] + "/" + object[2:], object[:2] + "/" + object[2:4] + "/" + object[4:]}
 	first := 0
 	switch {
-	case count >= veryManyNotes:
+	case p.notes >= veryManyNotes:
 		first = 2
-	case count >= manyNotes:
+	case p.notes >= manyNotes:
 		first = 1
 	}
-	for _, place := range slices.Concat(places[first:first+1], places) {
-		if free(place) {
-			return place, nil
+	for _, path := range slices.Concat(paths[first:first+1], paths) {
+		if p.free(path) {
+			p.take(path)
+			p.notes++
+			return path, nil
 		}
 	}
 	return "", fmt.Errorf("%s has a file that is no note at each of the places for a note of %s", Ref, object)
