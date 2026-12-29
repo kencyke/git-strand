@@ -234,6 +234,11 @@ func Create(ctx context.Context, g git.Git, o CreateOptions, messages io.Writer)
 	if err := describe(ctx, g, messages, description{ref: ref, commit: commit, head: head, merged: merged, existed: existing != ""}); err != nil {
 		return commit, err
 	}
+	if commit == head && o.Message != "" {
+		if _, err := io.WriteString(messages, "The message is not used: HEAD has its own.\n"); err != nil {
+			return commit, err
+		}
+	}
 	for _, warning := range warnings {
 		if _, err := fmt.Fprintf(messages, "Warning: %s.\n", warning); err != nil {
 			return commit, err

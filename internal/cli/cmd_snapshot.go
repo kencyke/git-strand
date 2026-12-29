@@ -71,7 +71,7 @@ Whoever checks the snapshot out has to fetch the commits of its submodules. The 
 
 The command also warns if remote.<name>.fetch in the configuration writes the ref of the snapshot, as '+refs/strand/*:refs/strand/*' does, and fetch.prune or remote.<name>.prune is set: an ordinary "git fetch", also one that an editor runs by itself, then removes the snapshot until it is pushed.`,
 		Flags: []cli.Flag{
-			&cli.StringFlag{Name: flagMessage, Aliases: []string{"m"}, Usage: "use `message` as the message of the commit instead of \"Snapshot <ref>\""},
+			&cli.StringFlag{Name: flagMessage, Aliases: []string{"m"}, Usage: "use `message` as the message of the commit instead of \"Snapshot <ref>\"; it is not used, and the command says so, where the snapshot is HEAD itself"},
 		},
 		Action: func(ctx context.Context, cmd *cli.Command) error {
 			args := cmd.Args().Slice()

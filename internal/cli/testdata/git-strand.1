@@ -203,7 +203,7 @@ Whoever checks the snapshot out has to fetch the commits of its submodules. The 
 The command also warns if remote.<name>.fetch in the configuration writes the ref of the snapshot, as '+refs/strand/*:refs/strand/*' does, and fetch.prune or remote.<name>.prune is set: an ordinary "git fetch", also one that an editor runs by itself, then removes the snapshot until it is pushed.
 .TP
 \fB\-m\fR \fI<message>\fR, \fB\-\-message\fR=\fI<message>\fR
-Use message as the message of the commit instead of "Snapshot <ref>".
+Use message as the message of the commit instead of "Snapshot <ref>"; it is not used, and the command says so, where the snapshot is HEAD itself.
 .SS "snapshot remove <ref>..."
 Remove the refs of snapshots.
 .PP

@@ -193,7 +193,9 @@ func TestCreateOfACleanWorkingTreeIsHead(t *testing.T) {
 	if commit != head || repo.Git("rev-parse", "refs/strand/snapshots/exp") != head {
 		t.Errorf("commit = %s, want HEAD itself, %s, and the ref on it", commit, head)
 	}
-	want := "Created refs/strand/snapshots/exp at " + repo.Git("rev-parse", "--short", head) + ", which is HEAD.\n"
+	// HEAD has a message of its own, and the one given is in no commit.
+	want := "Created refs/strand/snapshots/exp at " + repo.Git("rev-parse", "--short", head) + ", which is HEAD.\n" +
+		"The message is not used: HEAD has its own.\n"
 	if messages != want {
 		t.Errorf("messages = %q, want %q", messages, want)
 	}
