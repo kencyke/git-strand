@@ -28,6 +28,7 @@ The commands are for people and agents that know git. Each does one thing, and l
 | `make build` | builds `build/bin/git-strand` |
 | `make check` | lint of the code and of the workflows, tests with the race detector, govulncheck |
 | `make fmt` | formats the code |
+| `make notices` | writes `THIRD_PARTY_NOTICES` anew, after a change of the modules in `go.mod` |
 | `make snapshot` | builds the release archives into `dist/` without publishing |
 | `make snapshot-test` | installs from `dist/` with `scripts/install.sh` and checks the result |
 

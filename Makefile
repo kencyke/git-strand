@@ -14,7 +14,7 @@ GORELEASER ?= go run github.com/goreleaser/goreleaser/v2@$(GORELEASER_VERSION)
 VERSION ?=
 LDFLAGS := $(if $(VERSION),-ldflags "-X github.com/kencyke/git-strand/internal/buildinfo.version=$(VERSION)")
 
-.PHONY: build test lint actionlint fmt vuln check assets snapshot snapshot-test release clean
+.PHONY: build test lint actionlint notices fmt vuln check assets snapshot snapshot-test release clean
 
 build:
 	go build $(LDFLAGS) -o build/bin/git-strand .
@@ -25,6 +25,13 @@ test:
 lint: actionlint
 	golangci-lint run
 	go mod tidy -diff
+	scripts/third-party-notices.sh | diff - THIRD_PARTY_NOTICES
+
+# Writes THIRD_PARTY_NOTICES, the licenses of what is linked into the binary,
+# anew. It is due when a module that go.mod requires changes, and "make lint"
+# fails until then.
+notices:
+	scripts/third-party-notices.sh > THIRD_PARTY_NOTICES
 
 # Checks the workflows: their syntax, and that what an expression names is
 # there, as the output of a job that another one reads. The release workflow

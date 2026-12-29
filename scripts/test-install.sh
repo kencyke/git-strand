@@ -15,6 +15,7 @@ echo "== archive contents"
 cat >"${work}/want" <<'LIST'
 LICENSE
 README.md
+THIRD_PARTY_NOTICES
 completions/git-strand.bash
 completions/git-strand.fish
 completions/git-strand.zsh

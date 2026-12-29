@@ -71,6 +71,8 @@ jobs:
           version: v2.16.0
       - name: go.mod and go.sum are tidy
         run: go mod tidy -diff
+      - name: THIRD_PARTY_NOTICES has the licenses of what is linked
+        run: scripts/third-party-notices.sh | diff - THIRD_PARTY_NOTICES
       - name: shellcheck
         run: |
           shellcheck scripts/*.sh

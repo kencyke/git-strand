@@ -33,6 +33,7 @@ archives:
     name_template: "{{ .ProjectName }}_{{ .Os }}_{{ .Arch }}"
     files:
       - LICENSE
+      - THIRD_PARTY_NOTICES
       - README.md
       - src: build/man/man1/git-strand.1
         dst: man/man1
