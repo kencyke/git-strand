@@ -81,10 +81,7 @@ func report(err error, stderr io.Writer) int {
 		message += "Take another ref if the snapshot was pushed: whoever has fetched it keeps the commit that it was.\n"
 	}
 	if left, ok := errors.AsType[*snapshot.NotFetchedError](err); ok {
-		message += "All others are fetched.\n"
-		if len(left.InPlace) > 0 {
-			message += fmt.Sprintf("To make room, remove what is here, if it is not needed, and fetch again: %s\n", left.RemoveCommand())
-		}
+		message += "All others are fetched.\n" + left.Advice()
 		code = exitLeftOut
 	}
 	// The only exit code urfave/cli picks itself is 3, for "help <unknown topic>".

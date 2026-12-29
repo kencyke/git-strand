@@ -319,13 +319,25 @@ func placesOf(ref string) iter.Seq[string] {
 	}
 }
 
-// RemoveCommand returns the command that removes the refs that are in the way.
-func (e *NotFetchedError) RemoveCommand() string {
-	words := make([]string, 0, len(e.InPlace))
-	for _, ref := range e.InPlace {
-		words = append(words, proc.Quote(ref))
+// Advice returns what to do about the refs that are in the way, or nothing if
+// there are none.
+//
+// It names no ref: the lines of the error have them, and a command to paste
+// would remove what can be a snapshot that is not pushed. Nothing here tells
+// that one from a snapshot of somebody else that is made again on the remote.
+func (e *NotFetchedError) Advice() string {
+	if len(e.InPlace) == 0 {
+		return ""
 	}
-	return "git strand snapshot remove " + strings.Join(words, " ")
+	var b strings.Builder
+	b.WriteString("To make room for one, remove what is in its place here, and fetch again. Look first whether that is pushed: if it is not, nobody else has it.\n")
+	if slices.ContainsFunc(e.InPlace, func(ref string) bool { return CheckRef(ref) == nil }) {
+		b.WriteString("A snapshot goes with: git strand snapshot remove <ref>\n")
+	}
+	if slices.ContainsFunc(e.InPlace, func(ref string) bool { return CheckRef(ref) != nil }) {
+		b.WriteString("A ref with a name that no snapshot has goes with: git update-ref -d <ref>\n")
+	}
+	return b.String()
 }
 
 // PruningRefspecs returns a warning for each line of the configuration that

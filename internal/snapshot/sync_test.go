@@ -189,22 +189,35 @@ func TestFetchMovesAndRemovesNoSnapshot(t *testing.T) {
 func TestFetchGetsAllButWhatHasNoPlace(t *testing.T) {
 	remote, _, bob := twoClones(t)
 	head := remote.Git("rev-parse", "main")
-	for _, ref := range []string{"a/1", "b", "c/1", "z"} {
+	for _, ref := range []string{"a/1", "b", "c/1", "y", "z"} {
 		remote.Git("update-ref", "refs/strand/snapshots/"+ref, head)
 	}
 	remote.Git("update-ref", "refs/strand/snapshots/日本語", head)
 	bob.Git("update-ref", "refs/strand/snapshots/a", head)
 	bob.Git("update-ref", "refs/strand/snapshots/b/1", head)
 	bob.Git("update-ref", "refs/strand/snapshots/b/2", head)
+	const (
+		room   = "To make room for one, remove what is in its place here, and fetch again. Look first whether that is pushed: if it is not, nobody else has it.\n"
+		remove = room + "A snapshot goes with: git strand snapshot remove <ref>\n"
+		other  = room + "A ref with a name that no snapshot has goes with: git update-ref -d <ref>\n"
+	)
+	// What is in the way is one that no command here removes.
+	bob.Git("update-ref", "refs/strand/snapshots/y/日本語", head)
+	_, err := fetch(t, bob, "refs/strand/snapshots/y")
+	if left, ok := errors.AsType[*snapshot.NotFetchedError](err); !ok || left.Advice() != other {
+		t.Errorf("Fetch = %v, want the advice %q", err, other)
+	}
+	bob.Git("update-ref", "-d", "refs/strand/snapshots/y/日本語")
 	messages, err := fetch(t, bob, all)
 	left, ok := errors.AsType[*snapshot.NotFetchedError](err)
 	if !ok || len(left.Reasons) != 3 || !strings.Contains(err.Error(), "refs/strand/snapshots/日本語: a snapshot has no such name") {
 		t.Fatalf("Fetch = %v, want three snapshots that are left out", err)
 	}
-	if got, want := left.RemoveCommand(), "git strand snapshot remove refs/strand/snapshots/a refs/strand/snapshots/b/1 refs/strand/snapshots/b/2"; got != want {
-		t.Errorf("the command is %q, want %q", got, want)
+	// No command to paste: one of these can be a snapshot that is not pushed.
+	if got := left.Advice(); got != remove {
+		t.Errorf("the advice is %q, want %q", got, remove)
 	}
-	if strings.Count(messages, "Fetched ") != 2 {
+	if strings.Count(messages, "Fetched ") != 3 {
 		t.Errorf("Fetch says %q", messages)
 	}
 	bob.Git("rev-parse", "--verify", "refs/strand/snapshots/c/1", "--")

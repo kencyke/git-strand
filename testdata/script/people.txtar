@@ -93,7 +93,8 @@ exec sh -c 'git strand snapshot fetch origin "refs/strand/snapshots/*"; test $? 
 stderr '^Fetched refs/strand/snapshots/bob/exp/1 '
 stderr '^  refs/strand/snapshots/frank/exp/1: refs/strand/snapshots/frank is a ref here$'
 stderr '^All others are fetched\.$'
-stderr '^To make room, .*: git strand snapshot remove refs/strand/snapshots/frank$'
+stderr '^To make room for one, remove what is in its place here, and fetch again\. '
+stderr '^A snapshot goes with: git strand snapshot remove <ref>$'
 exec git strand snapshot remove refs/strand/snapshots/frank
 exec git strand snapshot fetch origin 'refs/strand/snapshots/*'
 stderr '^Fetched refs/strand/snapshots/frank/exp/1 '
