@@ -705,6 +705,45 @@ func TestTheConfigurationNamesThePlaceOfTheRefs(t *testing.T) {
 	}
 }
 
+// A push after "snapshot remove", a fetch on another machine and the
+// "git update-ref" that brings a snapshot back all name a ref that is not
+// there.
+func TestRefIsTheRefOfANameWhetherItIsThereOrNot(t *testing.T) {
+	repo := gittest.NewRepo(t)
+	repo.Commit("first")
+	g := gitIn(repo.Dir)
+
+	for _, tt := range []struct{ place, want string }{
+		{place: "", want: "refs/strand/snapshots/exp-a/1"},
+		{place: "refs/strand/snapshots/alice", want: "refs/strand/snapshots/alice/exp-a/1"},
+		// What "git config --get" prints for this one is no part of a ref.
+		{place: "refs/team/tried/", want: "refs/team/tried/exp-a/1"},
+	} {
+		if tt.place != "" {
+			repo.Git("config", "strand.snapshotPrefix", tt.place)
+		}
+		if got, err := snapshot.Ref(t.Context(), g, "exp-a/1"); err != nil || got != tt.want {
+			t.Errorf("with the snapshots at %q, Ref(exp-a/1) = %q, %v, want %q", tt.place, got, err, tt.want)
+		}
+	}
+	// The ref of a snapshot is the one that Create makes and Remove removes.
+	repo.WriteFile("a.txt", "new\n")
+	commit, _ := create(t, repo.Dir, snapshot.CreateOptions{Name: "exp-a/1"})
+	if got := repo.Git("for-each-ref", "--format=%(objectname) %(refname)"); !strings.Contains(got, commit+" refs/team/tried/exp-a/1") {
+		t.Errorf("refs =\n%s\nwant the snapshot at refs/team/tried/exp-a/1", got)
+	}
+
+	for _, name := range []string{"", "a..b", "exp.lock", "../heads/main", "exp/"} {
+		if got, err := snapshot.Ref(t.Context(), g, name); err == nil || !strings.Contains(err.Error(), "invalid snapshot name") {
+			t.Errorf("Ref(%q) = %q, %v, want an error for the name", name, got, err)
+		}
+	}
+	repo.Git("config", "strand.snapshotPrefix", "refs/heads")
+	if got, err := snapshot.Ref(t.Context(), g, "exp-a/1"); err == nil || !strings.Contains(err.Error(), "strand.snapshotPrefix") {
+		t.Errorf("below refs/heads, Ref(exp-a/1) = %q, %v, want an error that names strand.snapshotPrefix", got, err)
+	}
+}
+
 // Else "snapshot remove main" would remove the branch main, also with
 // refs/Heads where the file system ignores the case of letters, "git stash"
 // could not make its ref, a snapshot would be in one worktree only, and one

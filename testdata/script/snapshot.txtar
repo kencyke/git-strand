@@ -57,8 +57,12 @@ exec git cat-file commit refs/strand/snapshots/topic
 ! stdout gpgsig
 exec git strand snapshot remove signed
 
-# git publishes it: an experiment that runs elsewhere fetches the commit from there.
-exec git push --quiet origin refs/strand/snapshots/topic
+# git publishes it: an experiment that runs elsewhere fetches the commit from
+# there. "ref" prints what git is given, for a script that has the name alone.
+exec git strand snapshot ref topic
+stdout '^refs/strand/snapshots/topic$'
+! stderr .
+exec sh -c 'git push --quiet origin "$(git strand snapshot ref topic)"'
 exec git -C $WORK/remote.git rev-parse refs/strand/snapshots/topic
 cmp stdout $WORK/commit
 exec git -C $WORK/remote.git for-each-ref refs/heads
@@ -88,6 +92,21 @@ exec git for-each-ref refs/strand/snapshots
 
 ! exec git strand snapshot remove topic
 stderr '^git-strand: there is no snapshot ''topic'': the repository has no refs/strand/snapshots/topic$'
+
+# The name has its ref without the snapshot as well, and with the id of the
+# commit that brings the snapshot back.
+exec sh -c 'git update-ref "$(git strand snapshot ref topic)" "$(cat "$WORK/commit")"'
+exec git strand snapshot remove topic
+stderr '^Removed refs/strand/snapshots/topic '
+
+# In another place for the snapshots, a name has another ref.
+exec git config strand.snapshotPrefix refs/strand/snapshots/alice/
+exec git strand snapshot ref topic
+stdout '^refs/strand/snapshots/alice/topic$'
+! exec git strand snapshot ref topic/
+stderr '^git-strand: invalid snapshot name ''topic/'': '
+! stdout .
+exec git config --unset strand.snapshotPrefix
 
 # "help" and "h" are names like any other; help is -h.
 exec git strand snapshot create h

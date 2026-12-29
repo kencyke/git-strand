@@ -105,6 +105,17 @@ func checkedRef(ctx context.Context, g git.Git, prefix, name string) (string, er
 	return ref, nil
 }
 
+// Ref returns the ref of the snapshot name, whether there is such a snapshot
+// or not: a ref is also what a fetch is asked for, and what brings a snapshot
+// back that was removed.
+func Ref(ctx context.Context, g git.Git, name string) (string, error) {
+	prefix, err := readPrefix(ctx, g)
+	if err != nil {
+		return "", err
+	}
+	return checkedRef(ctx, g, prefix, name)
+}
+
 // CreateOptions say which snapshot Create makes.
 type CreateOptions struct {
 	Name string

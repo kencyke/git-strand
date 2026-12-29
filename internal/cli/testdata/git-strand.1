@@ -5,7 +5,7 @@ git\-strand \- git commands for coding agent sessions that work in parallel
 .nf
 \fBgit strand\fR [<options>] <command> [<args>]
 \fBgit strand worktree\fR add|path|remove
-\fBgit strand snapshot\fR create|remove
+\fBgit strand snapshot\fR create|ref|remove
 \fBgit strand record\fR add|list
 \fBgit strand man\fR
 \fBgit strand completion\fR bash|zsh|fish
@@ -160,7 +160,15 @@ git config strand.snapshotPrefix refs/<prefix>
 .fi
 .RE
 .PP
-The snapshots that exist are not moved there, and the commands no longer find them.
+The ref of the snapshot <name> is then refs/<prefix>/<name>, and that is what the git commands here are given. "git strand snapshot ref <name>" prints the ref wherever the place is, for a script that is to run with any:
+.PP
+.RS "4"
+.nf
+git push <remote> "$(git strand snapshot ref <name>)"
+.fi
+.RE
+.PP
+The snapshots that exist are not moved to a new place, and "create" and "remove" no longer find them.
 .PP
 The place has to be below refs/ and outside of the refs that git, GitHub and GitLab keep for themselves. Those of git are refs/heads, refs/tags, refs/remotes, refs/stash, refs/notes, refs/replace, refs/original, refs/prefetch, refs/bundles, refs/namespaces and refs/git\-p4\-tmp, and refs/bisect, refs/worktree and refs/rewritten, which each worktree has for itself. That of GitHub is refs/pull, and those of GitLab are refs/merge\-requests, refs/keep\-around, refs/environments, refs/pipelines, refs/tmp and refs/workloads.
 .PP
@@ -168,7 +176,7 @@ A name has parts separated by '/', which start with a letter or a digit and have
 .SS "snapshot create <name>"
 Make a commit of the working tree and a ref for it.
 .PP
-Makes a commit of the working tree on top of HEAD, and the ref refs/strand/snapshots/<name> for it. The commit has what "git add \-\-all" would add: the changes, staged or not, and the untracked files, but no file that git ignores and no change to one that is marked skip\-worktree or assume\-unchanged. It is made in the user's name and signed if commit.gpgSign says so, as "git commit" makes one, but the hooks pre\-commit, prepare\-commit\-msg, commit\-msg and post\-commit do not run. Those that git runs for a change of any index or ref, post\-index\-change and reference\-transaction, do. If the working tree has nothing that HEAD lacks, the snapshot is HEAD itself.
+Makes a commit of the working tree on top of HEAD, and the ref of the snapshot <name> for it, which is refs/strand/snapshots/<name> unless strand.snapshotPrefix names another place. The commit has what "git add \-\-all" would add: the changes, staged or not, and the untracked files, but no file that git ignores and no change to one that is marked skip\-worktree or assume\-unchanged. It is made in the user's name and signed if commit.gpgSign says so, as "git commit" makes one, but the hooks pre\-commit, prepare\-commit\-msg, commit\-msg and post\-commit do not run. Those that git runs for a change of any index or ref, post\-index\-change and reference\-transaction, do. If the working tree has nothing that HEAD lacks, the snapshot is HEAD itself.
 .PP
 During a merge that is not committed yet, the commit is that merge: its parents are HEAD and what is being merged. The merge stays in progress.
 .PP
@@ -190,22 +198,41 @@ Whoever checks the snapshot out has to fetch the commits of its submodules. The 
 .PP
 .RS "4"
 .nf
-git push \-\-recurse\-submodules=check origin refs/strand/snapshots/<name>
+git push \-\-recurse\-submodules=check origin "$(git strand snapshot ref <name>)"
 .fi
 .RE
 .TP
 \fB\-m\fR \fI<message>\fR, \fB\-\-message\fR=\fI<message>\fR
 Use message as the message of the commit instead of "Snapshot <name>".
+.SS "snapshot ref <name>"
+Print the ref of a snapshot.
+.PP
+Prints the ref of the snapshot <name> on standard output: refs/strand/snapshots/<name>, or <name> below the place that strand.snapshotPrefix names.
+.PP
+Where the refs are depends on the configuration of each repository, so a script that is given a name asks for the ref, and gives it to git:
+.PP
+.RS "4"
+.nf
+ref=$(git strand snapshot ref exp\-a/1)
+git push origin "$ref"                publishes the snapshot
+git fetch origin "$ref:$ref"          brings it to another repository, under the same ref
+git push origin \-\-delete "$ref"       takes it back
+git update\-ref "$ref" <commit>        brings back a snapshot that was removed
+git show\-ref \-\-verify "$ref"          says whether the snapshot is here, and which commit it is
+.fi
+.RE
+.PP
+The command does not look whether there is such a snapshot: as above, the ref is also what brings one here, or back. It fails, and prints no ref, if <name> is no name of a snapshot, or if strand.snapshotPrefix names no place for snapshots.
 .SS "snapshot remove <name>..."
 Remove the refs of snapshots.
 .PP
-Removes the ref refs/strand/snapshots/<name> of each snapshot, and says on standard error which commit it was. If one of them does not exist, none is removed.
+Removes the ref of each snapshot <name>, and says on standard error which ref and which commit it was. If one of them does not exist, none is removed.
 .PP
 The command does not look whether a snapshot was merged: one that was not is what an experiment that failed leaves behind. git prunes a commit that nothing names, but not at once. Until then the id brings the snapshot back:
 .PP
 .RS "4"
 .nf
-git update\-ref refs/strand/snapshots/<name> <commit>
+git update\-ref "$(git strand snapshot ref <name>)" <commit>
 .fi
 .RE
 .PP

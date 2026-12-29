@@ -79,6 +79,7 @@ git strand completion bash   # or zsh, fish; `git strand completion -h` says whe
 | `git strand worktree path <name>` | prints the path of a worktree |
 | `git strand worktree remove <name>` | removes a worktree unless work would be lost with it |
 | `git strand snapshot create <name>` | makes a commit of the working tree and a ref for it |
+| `git strand snapshot ref <name>` | prints the ref of a snapshot |
 | `git strand snapshot remove <name>...` | removes the refs of snapshots |
 | `git strand record add --schema <path> <commit-ish> <json>` | adds a record to the records of a commit |
 | `git strand record list` | prints the records of all commits as JSON Lines |

@@ -75,6 +75,29 @@ func TestSnapshotRemoveSaysWhatTheSnapshotsWere(t *testing.T) {
 	}
 }
 
+// Standard output is for a caller such as git push origin "$(git strand snapshot ref x)".
+func TestSnapshotRefPrintsTheRefOfASnapshotThatNeedNotBeThere(t *testing.T) {
+	repo := gittest.NewRepo(t)
+	repo.Commit("first")
+	t.Chdir(repo.Dir)
+
+	if stdout, stderr, code := run(t, "snapshot", "ref", "exp-a/1"); code != exitOK || stdout != "refs/strand/snapshots/exp-a/1\n" || stderr != "" {
+		t.Errorf("exit code = %d, stdout = %q, stderr = %q, want the ref alone", code, stdout, stderr)
+	}
+	repo.Git("config", "strand.snapshotPrefix", "refs/strand/snapshots/alice/")
+	if stdout, stderr, code := run(t, "snapshot", "ref", "exp-a/1"); code != exitOK || stdout != "refs/strand/snapshots/alice/exp-a/1\n" || stderr != "" {
+		t.Errorf("with a place of their own: exit code = %d, stdout = %q, stderr = %q, want the ref alone", code, stdout, stderr)
+	}
+	if refs := repo.Git("for-each-ref", "--format=%(refname)"); refs != "refs/heads/main" {
+		t.Errorf("refs = %q, want none made", refs)
+	}
+
+	repo.Git("config", "strand.snapshotPrefix", "refs/tags")
+	if stdout, stderr, code := run(t, "snapshot", "ref", "exp-a/1"); code != exitFailure || stdout != "" || !strings.HasPrefix(stderr, "git-strand: strand.snapshotPrefix is 'refs/tags'; ") {
+		t.Errorf("below refs/tags: exit code = %d, stdout = %q, stderr = %q, want a failure that names the setting", code, stdout, stderr)
+	}
+}
+
 func TestSnapshotUsageErrors(t *testing.T) {
 	gittest.Isolate(t)
 	// Not a repository: a command line that is wrong is refused before git is asked anything.
@@ -90,6 +113,9 @@ func TestSnapshotUsageErrors(t *testing.T) {
 		{name: "create without a name", args: []string{"snapshot", "create"}, wantStderr: "git-strand: missing <name>\nSee 'git-strand snapshot create -h'.\n"},
 		{name: "create with a ref", args: []string{"snapshot", "create", "../heads/main"}, wantStderr: "git-strand: invalid snapshot name '../heads/main': " + invalid + "\nSee 'git-strand snapshot create -h'.\n"},
 		{name: "create with two names", args: []string{"snapshot", "create", "one", "two"}, wantStderr: "git-strand: unexpected argument 'two'\nSee 'git-strand snapshot create -h'.\n"},
+		{name: "ref without a name", args: []string{"snapshot", "ref"}, wantStderr: "git-strand: missing <name>\nSee 'git-strand snapshot ref -h'.\n"},
+		{name: "ref with a ref", args: []string{"snapshot", "ref", "refs/strand/snapshots/x/"}, wantStderr: "git-strand: invalid snapshot name 'refs/strand/snapshots/x/': " + invalid + "\nSee 'git-strand snapshot ref -h'.\n"},
+		{name: "ref with two names", args: []string{"snapshot", "ref", "one", "two"}, wantStderr: "git-strand: unexpected argument 'two'\nSee 'git-strand snapshot ref -h'.\n"},
 		{name: "remove without a name", args: []string{"snapshot", "remove"}, wantStderr: "git-strand: missing <name>\nSee 'git-strand snapshot remove -h'.\n"},
 		{name: "remove with a ref among the names", args: []string{"snapshot", "remove", "one", "refs/heads/../x"}, wantStderr: "git-strand: invalid snapshot name 'refs/heads/../x': " + invalid + "\nSee 'git-strand snapshot remove -h'.\n"},
 	}

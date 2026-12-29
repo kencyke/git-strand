@@ -114,7 +114,7 @@ for rate in "$2" "$3"; do
 	i=$((i + 1))
 	echo "$rate" >rate.txt
 	commit=$(git strand snapshot create "$1/$i") || exit
-	git push --quiet --recurse-submodules=check origin "refs/strand/snapshots/$1/$i" || exit
+	git push --quiet --recurse-submodules=check origin "$(git strand snapshot ref "$1/$i")" || exit
 	git reset --quiet "$commit"
 	git strand record add --schema run.schema.yaml "$commit" "{\"metrics\":{\"rate\":$rate}}" || exit
 	git push --quiet origin refs/notes/strand/records ||

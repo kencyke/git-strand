@@ -129,6 +129,12 @@ commit=$(git strand snapshot create fix-login) &&                             # 
   git push --recurse-submodules=check origin refs/strand/snapshots/fix-login  # the experiment runs on $commit, fetched from origin
 ```
 
+The ref of a snapshot is `refs/strand/snapshots/<name>`, unless the configuration variable `strand.snapshotPrefix` names another place for the refs. `git strand snapshot ref <name>` prints the ref wherever the place is, so a script that is to run in any repository asks for it:
+
+```sh
+git push --recurse-submodules=check origin "$(git strand snapshot ref fix-login)"
+```
+
 Files that git ignores are not in the snapshot. All others are, whatever their size, so have git ignore checkpoints and data.
 
 A snapshot records a submodule as the commit that it is at, which the experiment has to fetch as well. With `--recurse-submodules=check`, git refuses the push if it finds that the commit was not pushed. `create` warns of it too, also where git cannot tell, as in a submodule without remote-tracking branches.
@@ -150,6 +156,8 @@ git strand snapshot remove fix-login
 git push origin --delete refs/strand/snapshots/fix-login
 ```
 
+`remove` says which commit the snapshot was. Until git prunes that commit, `git update-ref "$(git strand snapshot ref fix-login)" <commit>` brings the snapshot back.
+
 ## Multiple sessions that try something at once
 
 Each session works in a worktree of its own. All of them start from the same commit, so that their results can be compared:
@@ -162,7 +170,7 @@ cd "$dir" || exit
 # Each iteration, under a name of its own:
 # ... edit ...
 commit=$(git strand snapshot create exp-a/1) || exit
-git push --recurse-submodules=check origin refs/strand/snapshots/exp-a/1 || exit
+git push --recurse-submodules=check origin "$(git strand snapshot ref exp-a/1)" || exit
 git reset "$commit"                                            # the next snapshot has this one as its parent
 # ... run the experiment on $commit ...
 # The result, as a record on the commit:
