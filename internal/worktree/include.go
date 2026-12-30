@@ -215,12 +215,12 @@ func listIn(ctx context.Context, top git.Git, args, paths []string) ([]string, e
 
 // listMatches returns the untracked files in dirs that patterns, the lines of
 // a file in the syntax of .gitignore, match. git reads the lines from a file.
-func listMatches(ctx context.Context, top git.Git, patterns string, dirs []string) (matched []string, err error) {
+func listMatches(ctx context.Context, top git.Git, patterns string, dirs []string) ([]string, error) {
 	file, err := os.CreateTemp("", "git-strand-include-")
 	if err != nil {
 		return nil, err
 	}
-	defer func() { err = errors.Join(err, os.Remove(file.Name())) }()
+	defer os.Remove(file.Name()) //nolint:errcheck // a file in the directory of the system's for temporary files
 	if _, err := file.WriteString(patterns); err != nil {
 		_ = file.Close() // the write error is the one to report
 		return nil, err
