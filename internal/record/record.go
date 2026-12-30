@@ -370,10 +370,10 @@ func Add(ctx context.Context, g git.Git, commitish, schemaPath, text string) (ad
 		}
 		// Also the line of an Add that was faster, which this one starts
 		// again for.
-		// A line of "git notes" can have a character as it is that Check
-		// has as an escape.
-		if slices.ContainsFunc(strings.Split(content, "\n"), func(has string) bool { return string(escaped([]byte(has))) == line }) {
-			return nil
+		for has := range strings.SplitSeq(content, "\n") {
+			if isLine(has, line) {
+				return nil
+			}
 		}
 		lines := line
 		if content != "" {
@@ -391,6 +391,23 @@ func Add(ctx context.Context, g git.Git, commitish, schemaPath, text string) (ad
 		return c.make(ctx, g)
 	})
 	return added && err == nil, err
+}
+
+// isLine reports whether has, a line of a note, is the record whose line is
+// line, as storedOf returns it.
+//
+// A line of "git notes" can have a character as it is that Check has as an
+// escape. With one below U+0020 the line is no JSON, and so no record to
+// List: the commit does not have the record then.
+func isLine(has, line string) bool {
+	if has == line {
+		return true
+	}
+	if string(escaped([]byte(has))) != line {
+		return false
+	}
+	_, _, err := parseLine(has)
+	return err == nil
 }
 
 // commitOf returns the id of the commit that commitish names, and shows what

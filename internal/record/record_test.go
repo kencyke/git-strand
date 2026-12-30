@@ -958,6 +958,36 @@ func TestControlCharactersAreEscapes(t *testing.T) {
 	}
 }
 
+// JSON takes no character below U+0020 as it is in a text, so a line of "git
+// notes" with one is no record, and List prints none for it. Add does not
+// take it for the record that has the character as an escape.
+func TestAddAddsWhatALineThatIsNoJSONLooksLike(t *testing.T) {
+	repo := recorded(t)
+	commit := repo.Commit("first")
+	const text, shown = "\x1b[31mFAIL\x1b[0m", `\u001b[31mFAIL\u001b[0m`
+	repo.Git("notes", "--ref=strand/records", "add", "-m", kept(`"log":"`+text+`"`), commit)
+
+	if added, err := record.Add(t.Context(), gitIn(repo.Dir), commit, "any.json", rec(`"log":"`+shown+`"`)); err != nil || !added {
+		t.Fatalf("Add = %t, %v, want the record added", added, err)
+	}
+
+	out, messages, err := list(t, repo)
+	if want := printed(repo, commit, kept(`"log":"`+shown+`"`)); out != want {
+		t.Errorf("List printed\n%swant\n%s", out, want)
+	}
+	// The line of "git notes" is still there, and still named.
+	if _, invalid := errors.AsType[*record.InvalidError](err); !invalid || !strings.Contains(messages, "line 1 of the note of "+commit) {
+		t.Errorf("List = %v, with messages %q, want line 1 named as no record", err, messages)
+	}
+	if added, err := record.Add(t.Context(), gitIn(repo.Dir), commit, "any.json", rec(`"log":"`+shown+`"`)); err != nil || added {
+		t.Errorf("a second Add = %t, %v, want that the commit has the record", added, err)
+	}
+	remove(t, repo, commit, rec(`"log":"`+shown+`"`))
+	if out, _, _ := list(t, repo); out != "" {
+		t.Errorf("after Remove, List printed %q, want nothing", out)
+	}
+}
+
 func TestListPrintsNothingWithoutRecords(t *testing.T) {
 	repo := recorded(t)
 	repo.Commit("first")
