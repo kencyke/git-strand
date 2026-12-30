@@ -53,6 +53,15 @@ const (
 	veryManyNotes = 65536
 )
 
+// maxNote is the size that the note of a commit can have, which is all its
+// records with the paths of their schemas. List reads every note, and has
+// what it reads several times over while it checks the records: ten times the
+// size of a note was measured. One record of any size would be enough to have
+// List end for want of memory, for everybody who fetches it.
+//
+// It bounds what one note takes, and not what many notes take.
+var maxNote = 100 << 20
+
 // Check returns the record that text is, on one line: the same JSON without
 // the whitespace between its tokens. It reports why text is no record.
 //
@@ -266,6 +275,9 @@ func syntax(err error) error {
 //
 // Nothing else in the notes changes: the note stays at its path, a new one
 // goes where no file is, and every other file is left where it is.
+//
+// A note has maxNote bytes at most: Add fails for a record that the note of
+// the commit has no room for.
 func Add(ctx context.Context, g git.Git, commitish, schemaPath, text string) (added bool, err error) {
 	if err := CheckSchemaPath(schemaPath); err != nil {
 		return false, fmt.Errorf("the schema %w", err)
@@ -300,6 +312,14 @@ func Add(ctx context.Context, g git.Git, commitish, schemaPath, text string) (ad
 			return err
 		}
 		existing := files.notes[commit]
+		// A note that is too large is not read, as in List.
+		sizes, err := sizesOf(ctx, g, [][]note{existing})
+		if err != nil {
+			return err
+		}
+		if sizes[0] > maxNote {
+			return fmt.Errorf("the note of commit %s has %d bytes, and a note has at most %d", commit, sizes[0], maxNote)
+		}
 		content, err := contentOf(ctx, g, existing)
 		if err != nil {
 			return err
@@ -314,6 +334,10 @@ func Add(ctx context.Context, g git.Git, commitish, schemaPath, text string) (ad
 		lines := line
 		if content != "" {
 			lines = content + "\n" + lines
+		}
+		// With the newline at its end, as write has it.
+		if size := len(lines) + 1; size > maxNote {
+			return fmt.Errorf("with the record, the note of commit %s would have %d bytes, and a note has at most %d", commit, size, maxNote)
 		}
 		c := notesCommit{tip: tip, message: "Notes added by 'git strand record add'"}
 		if err := c.write(files.places(), commit, existing, lines); err != nil {
@@ -357,6 +381,36 @@ func contentOf(ctx context.Context, g git.Git, notes []note) (string, error) {
 		}
 	}
 	return joined(texts), nil
+}
+
+// sizesOf returns the size of each note of notes: the files that git reads
+// as the one note of an object, added up. A file that the repository does not
+// have counts as nothing: to read it is what fails.
+func sizesOf(ctx context.Context, g git.Git, notes [][]note) ([]int, error) {
+	var blobs strings.Builder
+	count := 0
+	for _, files := range notes {
+		for _, n := range files {
+			blobs.WriteString(n.blob + "\n")
+			count++
+		}
+	}
+	sizes := make([]int, len(notes))
+	if count == 0 {
+		return sizes, nil
+	}
+	answers, err := batchCheck(ctx, g, blobs.String(), count)
+	if err != nil {
+		return nil, err
+	}
+	for i, files := range notes {
+		for range files {
+			_, _, size, _ := objectOf(answers[0])
+			sizes[i] += size
+			answers = answers[1:]
+		}
+	}
+	return sizes, nil
 }
 
 // update has try make a commit of the notes on top of tip, the commit that Ref
@@ -755,16 +809,28 @@ func refsOf(ctx context.Context, g git.Git) (map[string][]string, error) {
 	return refs, nil
 }
 
-// InvalidError reports that List found lines that are no records.
+// InvalidError reports that List found lines that are no records, or notes
+// that are too large to read.
 type InvalidError struct {
 	Lines int
+	Notes int
 }
 
 func (e *InvalidError) Error() string {
-	if e.Lines == 1 {
-		return fmt.Sprintf("%s has 1 line that is no record", Ref)
+	var found []string
+	switch {
+	case e.Lines == 1:
+		found = append(found, "1 line that is no record")
+	case e.Lines > 1:
+		found = append(found, fmt.Sprintf("%d lines that are no records", e.Lines))
 	}
-	return fmt.Sprintf("%s has %d lines that are no records", Ref, e.Lines)
+	switch {
+	case e.Notes == 1:
+		found = append(found, "1 note that is too large")
+	case e.Notes > 1:
+		found = append(found, fmt.Sprintf("%d notes that are too large", e.Notes))
+	}
+	return Ref + " has " + strings.Join(found, ", and ")
 }
 
 // List writes every record to out as a line of JSON: an object with the
@@ -780,6 +846,10 @@ func (e *InvalidError) Error() string {
 // well, as their schemas are gone with it, and messages say how many. That
 // is no error: nothing is wrong with these lines, and "git gc" gets a
 // repository there by itself, once a snapshot with records is removed.
+//
+// A note of more than maxNote bytes is not read: it is named in messages, and
+// counted in the InvalidError. Add makes no such note. A merge of the notes of
+// two repositories can, and so can "git notes".
 func List(ctx context.Context, g git.Git, out, messages io.Writer) error {
 	tip, err := tipOf(ctx, g)
 	if err != nil {
@@ -796,8 +866,19 @@ func List(ctx context.Context, g git.Git, out, messages io.Writer) error {
 	}
 	// In the order of git: by the id of the commit.
 	commits := slices.Sorted(maps.Keys(notes))
+	ofCommits := make([][]note, len(commits))
+	for i, commit := range commits {
+		ofCommits[i] = notes[commit]
+	}
+	sizes, err := sizesOf(ctx, g, ofCommits)
+	if err != nil {
+		return err
+	}
 	var blobs strings.Builder
-	for _, commit := range commits {
+	for i, commit := range commits {
+		if sizes[i] > maxNote {
+			continue
+		}
 		for _, n := range notes[commit] {
 			blobs.WriteString(n.blob + "\n")
 		}
@@ -813,10 +894,17 @@ func List(ctx context.Context, g git.Git, out, messages io.Writer) error {
 		record     string
 		schemaPath string
 		err        error
+		// tooLarge is the size of the note if it is not read. There is no
+		// line then.
+		tooLarge int
 	}
 	var lines []line
 	var sources []source
-	for _, commit := range commits {
+	for i, commit := range commits {
+		if sizes[i] > maxNote {
+			lines = append(lines, line{commit: commit, tooLarge: sizes[i]})
+			continue
+		}
 		// The lines are counted as "git notes show" has them.
 		texts := make([]string, len(notes[commit]))
 		for i := range texts {
@@ -842,13 +930,20 @@ func List(ctx context.Context, g git.Git, out, messages io.Writer) error {
 	if err != nil {
 		return err
 	}
-	invalid, gone := 0, 0
+	invalid, large, gone := 0, 0, 0
 	// How many checks with a schema were given up. After maxGivenUp, each
 	// further record of that schema would take as long, next to the checks
 	// that still run. One is not enough to tell: a record can be the one
 	// that takes long, with a schema that is quick for all others.
 	givenUp := map[*jsonschema.Schema]int{}
 	for _, l := range lines {
+		if l.tooLarge > 0 {
+			large++
+			if _, err := fmt.Fprintf(messages, "%s: the note of %s has %d bytes, and a note has at most %d: its records are left out\n", Ref, l.commit, l.tooLarge, maxNote); err != nil {
+				return err
+			}
+			continue
+		}
 		if l.err == nil {
 			at := schemas[source{commit: l.commit, path: l.schemaPath}]
 			if errors.Is(at.err, errNoCommit) {
@@ -888,8 +983,8 @@ func List(ctx context.Context, g git.Git, out, messages io.Writer) error {
 			return err
 		}
 	}
-	if invalid > 0 {
-		return &InvalidError{Lines: invalid}
+	if invalid > 0 || large > 0 {
+		return &InvalidError{Lines: invalid, Notes: large}
 	}
 	return nil
 }

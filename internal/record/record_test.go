@@ -1008,3 +1008,100 @@ func TestANotesRefThatIsNoCommitIsRefused(t *testing.T) {
 		t.Errorf("List: %v, want %q", err, want)
 	}
 }
+
+// List has every note in memory, several times over. One that is too large is
+// not read, and keeps nobody from the records of the other commits.
+func TestListLeavesOutANoteThatIsTooLarge(t *testing.T) {
+	repo := recorded(t)
+	first := repo.Commit("first")
+	repo.WriteFile("a.txt", "a\n")
+	second := repo.Commit("second")
+	add(t, repo, first, rec(`"n":1`))
+	add(t, repo, first, rec(`"n":2`))
+	add(t, repo, second, rec(`"n":1`))
+	// The note of first has two lines.
+	size := 2 * (len(kept(`"n":1`)) + 1)
+	record.SetMaxNote(t, size)
+	if out, messages, err := list(t, repo); err != nil || messages != "" || strings.Count(out, "\n") != 3 {
+		t.Fatalf("List of a note that is as large as one can be: %v, %q, %q", err, messages, out)
+	}
+
+	record.SetMaxNote(t, size-1)
+	out, messages, err := list(t, repo)
+	if invalid, ok := errors.AsType[*record.InvalidError](err); !ok || invalid.Lines != 0 || invalid.Notes != 1 {
+		t.Fatalf("List: %v, want an InvalidError of 1 note", err)
+	}
+	if want := "refs/notes/strand/records has 1 note that is too large"; err.Error() != want {
+		t.Errorf("List: %v, want %q", err, want)
+	}
+	if want := printed(repo, second, kept(`"n":1`)); out != want {
+		t.Errorf("List printed\n%swant\n%s", out, want)
+	}
+	want := fmt.Sprintf("refs/notes/strand/records: the note of %s has %d bytes, and a note has at most %d: its records are left out\n", first, size, size-1)
+	if messages != want {
+		t.Errorf("List told the user\n%swant\n%s", messages, want)
+	}
+
+	// Remove takes a record out of it all the same, and List reads it again.
+	remove(t, repo, first, rec(`"n":2`))
+	if out, messages, err := list(t, repo); err != nil || messages != "" || strings.Count(out, "\n") != 2 {
+		t.Errorf("List after a record is taken out: %v, %q, %q", err, messages, out)
+	}
+}
+
+func TestInvalidErrorCountsLinesAndNotes(t *testing.T) {
+	tests := []struct {
+		err  record.InvalidError
+		want string
+	}{
+		{record.InvalidError{Lines: 1}, "refs/notes/strand/records has 1 line that is no record"},
+		{record.InvalidError{Lines: 2}, "refs/notes/strand/records has 2 lines that are no records"},
+		{record.InvalidError{Notes: 2}, "refs/notes/strand/records has 2 notes that are too large"},
+		{record.InvalidError{Lines: 3, Notes: 1}, "refs/notes/strand/records has 3 lines that are no records, and 1 note that is too large"},
+	}
+	for _, test := range tests {
+		if got := test.err.Error(); got != test.want {
+			t.Errorf("%+v says %q, want %q", test.err, got, test.want)
+		}
+	}
+}
+
+// Add makes no note that List does not read.
+func TestAddMakesNoNoteThatIsTooLarge(t *testing.T) {
+	repo := recorded(t)
+	commit := repo.Commit("first")
+	repo.WriteFile("a.txt", "a\n")
+	other := repo.Commit("second")
+	g := gitIn(repo.Dir)
+	line := len(kept(`"n":1`)) + 1
+	record.SetMaxNote(t, 2*line)
+	add(t, repo, commit, rec(`"n":1`))
+	add(t, repo, commit, rec(`"n":2`))
+	before := repo.Git("rev-parse", record.Ref)
+
+	_, err := record.Add(t.Context(), g, commit, "any.json", rec(`"n":3`))
+	want := fmt.Sprintf("with the record, the note of commit %s would have %d bytes, and a note has at most %d", commit, 3*line, 2*line)
+	if err == nil || err.Error() != want {
+		t.Errorf("Add to a note that has no room: %v, want %q", err, want)
+	}
+	// A record that is there is none to add, as before.
+	if added, err := record.Add(t.Context(), g, commit, "any.json", rec(`"n":2`)); err != nil || added {
+		t.Errorf("Add of a record that the commit has: %t, %v", added, err)
+	}
+	if got := repo.Git("rev-parse", record.Ref); got != before {
+		t.Errorf("%s has moved", record.Ref)
+	}
+	// The note of another commit has room.
+	add(t, repo, other, rec(`"n":3`))
+	if out, messages, err := list(t, repo); err != nil || messages != "" || strings.Count(out, "\n") != 3 {
+		t.Errorf("List: %v, %q, %q", err, messages, out)
+	}
+
+	// A note that is too large already is not read for one more record.
+	record.SetMaxNote(t, 2*line-1)
+	_, err = record.Add(t.Context(), g, commit, "any.json", rec(`"n":2`))
+	want = fmt.Sprintf("the note of commit %s has %d bytes, and a note has at most %d", commit, 2*line, 2*line-1)
+	if err == nil || err.Error() != want {
+		t.Errorf("Add to a note that is too large: %v, want %q", err, want)
+	}
+}

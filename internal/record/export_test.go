@@ -12,3 +12,11 @@ func SetCheckLimit(t *testing.T, limit time.Duration) {
 	checkLimit = limit
 	t.Cleanup(func() { checkLimit = was })
 }
+
+// SetMaxNote has a note take size bytes at most, until t ends.
+func SetMaxNote(t *testing.T, size int) {
+	t.Helper()
+	was := maxNote
+	maxNote = size
+	t.Cleanup(func() { maxNote = was })
+}

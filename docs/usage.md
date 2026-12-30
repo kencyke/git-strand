@@ -231,12 +231,14 @@ git strand record add --schema schemas/train.schema.yaml "$commit" '{"run":"alic
 git strand record add --schema schemas/train.schema.yaml main '{"run":"alice-main-1","metrics":{"loss":0.30,"accuracy":0.91},"seed":1}'                                  # any commit that has the schema, such as the one to beat
 ```
 
-The record is the JSON object and nothing else: the schema is no name in it. So what a program has written goes in as it is. With `-` for the record, it is read from standard input, which takes a record of any size, where an argument of a command has a limit:
+The record is the JSON object and nothing else: the schema is no name in it. So what a program has written goes in as it is. With `-` for the record, it is read from standard input, which takes a record that is too long for an argument of a command:
 
 ```sh
 git strand record add --schema schemas/train.schema.yaml "$commit" - <metrics.json
 train | git strand record add --schema schemas/train.schema.yaml "$commit" -
 ```
+
+The records of one commit have 100 MiB at most, as they are stored: `add` fails for one more, and `git strand record list` reads no note that is larger.
 
 A record without a schema is refused, and so is one that is not what its schema says. The reason is in the message, so that a session corrects the record while it still knows the result:
 
