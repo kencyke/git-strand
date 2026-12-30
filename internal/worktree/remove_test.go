@@ -423,7 +423,13 @@ func TestRemoveLeavesAWorktreeWhoseSubmoduleHasAWorktree(t *testing.T) {
 	// One where "add" puts it, inside the worktree that goes, and one outside.
 	inside, _ := add(t, middle, worktree.AddOptions{Name: "fix"})
 	write(t, filepath.Join(inside, "note.txt"), "not committed")
-	outside := filepath.Join(t.TempDir(), "outside")
+	// git names a worktree by its path without symbolic links, and the
+	// directory for temporary files is behind one on macOS.
+	parent, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	outside := filepath.Join(parent, "outside")
 	run(t, middle, "worktree", "add", "--quiet", "--detach", outside)
 	// git finds nothing of this one any more.
 	gone := filepath.Join(t.TempDir(), "gone")
