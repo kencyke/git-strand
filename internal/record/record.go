@@ -900,6 +900,9 @@ func List(ctx context.Context, g git.Git, out, messages io.Writer) error {
 	}
 	var lines []line
 	var sources []source
+	// Each commit with records is a source, so to look through sources for
+	// every record would take the square of their number.
+	seen := make(map[source]bool)
 	for i, commit := range commits {
 		if sizes[i] > maxNote {
 			lines = append(lines, line{commit: commit, tooLarge: sizes[i]})
@@ -921,7 +924,8 @@ func List(ctx context.Context, g git.Git, out, messages io.Writer) error {
 			}
 			record, schemaPath, err := parseLine(text)
 			lines = append(lines, line{commit: commit, number: number, record: record, schemaPath: schemaPath, err: err})
-			if at := (source{commit: commit, path: schemaPath}); err == nil && !slices.Contains(sources, at) {
+			if at := (source{commit: commit, path: schemaPath}); err == nil && !seen[at] {
+				seen[at] = true
 				sources = append(sources, at)
 			}
 		}
