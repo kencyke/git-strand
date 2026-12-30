@@ -103,6 +103,15 @@ func (e *NotFetchedError) Error() string {
 	return fmt.Sprintf("these snapshots of %s are not fetched:\n  %s", git.PrintableRemote(e.Remote), strings.Join(e.Reasons, "\n  "))
 }
 
+// orNil returns e as the error of Fetch, which is none if no snapshot is left
+// out: without a reason, e is still an error to whoever gets it.
+func (e *NotFetchedError) orNil() error {
+	if len(e.Reasons) == 0 {
+		return nil
+	}
+	return e
+}
+
 // Fetch gets the snapshots of remote that patterns name, as CheckPattern takes
 // them, and makes the same refs for them here. It names those that are new in
 // messages.
@@ -217,10 +226,7 @@ func Fetch(ctx context.Context, g git.Git, remote string, patterns []string, mes
 			if err := reportFetched(messages, missing, there); err != nil {
 				return err
 			}
-			if len(left.Reasons) > 0 {
-				return left
-			}
-			return nil
+			return left.orNil()
 		}
 		// Several sessions start with the same fetch: one of the refs is here by
 		// now, or another session is about to make it.
@@ -250,8 +256,10 @@ func Fetch(ctx context.Context, g git.Git, remote string, patterns []string, mes
 		if here, err = refsHere(ctx, g); err != nil {
 			return err
 		}
+		// A snapshot that was made, and named as fetched, is not left out if
+		// it is gone by now: somebody has removed it since.
 		if still, _ := missingOf(remote, there, here); slices.Equal(still, missing) {
-			return left
+			return left.orNil()
 		}
 	}
 }

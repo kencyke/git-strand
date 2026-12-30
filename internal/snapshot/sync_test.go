@@ -352,6 +352,35 @@ func TestFetchWaitsForALockNextToOneThatStays(t *testing.T) {
 	}
 }
 
+// Another session removes the snapshots as soon as each is made, after git
+// has refused to make them together. The fetch has made and named them all,
+// so it has left none out: it is no failure without a single reason.
+func TestFetchLeavesNothingOutWhenItsSnapshotsAreRemovedAtOnce(t *testing.T) {
+	remote, _, bob := twoClones(t)
+	remote.Git("update-ref", aliceRef, "main")
+	remote.Git("update-ref", bobRef, "main")
+	// A git that makes one ref but not two at once, and removes what it made.
+	bin := t.TempDir()
+	script := fmt.Sprintf("#!/bin/sh\nPATH=%q\ncase \" $* \" in *\" update-ref --no-deref --stdin \"*)\n"+
+		"  creates=$(cat)\n"+
+		"  if [ \"$(printf '%%s\\n' \"$creates\" | wc -l)\" -gt 1 ]; then echo 'fatal: not two at once' >&2; exit 1; fi\n"+
+		"  printf '%%s\\n' \"$creates\" | git \"$@\" || exit\n"+
+		"  set -- $creates\n"+
+		"  exec git update-ref -d \"$2\" ;;\n"+
+		"esac\nexec git \"$@\"\n", os.Getenv("PATH"))
+	if err := os.WriteFile(filepath.Join(bin, "git"), []byte(script), 0o700); err != nil { //nolint:gosec // G306: a script to run
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	messages, err := fetch(t, bob, all)
+	if err != nil || strings.Count(messages, "Fetched ") != 2 {
+		t.Errorf("Fetch = %v, with %q, want no error and two snapshots", err, messages)
+	}
+	if got := bob.Git("for-each-ref", "refs/strand"); got != "" {
+		t.Errorf("the snapshots here are\n%s\nwant none: the test has removed them", got)
+	}
+}
+
 // A fetch that ends well without the commits is no fetch of snapshots that
 // have no place here: they are not named as such, with the status for that.
 func TestFetchFailsWithoutTheCommits(t *testing.T) {
