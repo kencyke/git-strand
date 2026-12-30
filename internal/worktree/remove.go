@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -85,8 +86,13 @@ func Remove(ctx context.Context, g git.Git, o RemoveOptions) error {
 //
 // Ignored files are not listed: git does not count them as work either. Nor
 // does it look at a worktree whose directory is gone.
+//
+// Nothing is looked at either where the directory is there without a .git of
+// its own. git there would answer for the repository around it, and the work
+// of that one would be listed as work of this worktree. git refuses to remove
+// such a worktree, and says why.
 func unsavedWork(ctx context.Context, g git.Git, path string, linked []entry) ([]string, error) {
-	if _, err := os.Lstat(path); errors.Is(err, fs.ErrNotExist) {
+	if _, err := os.Lstat(filepath.Join(path, ".git")); errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
 	}
 	// top is cut loose from the repository git-strand was started in, and so is

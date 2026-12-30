@@ -723,6 +723,44 @@ func TestRemoveOfAWorktreeWhoseDirectoryIsGone(t *testing.T) {
 	}
 }
 
+// A directory without a .git of its own is no worktree: git there answers for
+// the working tree around it, and a change of that one is not work that goes
+// with the worktree. Nothing is looked at, and git refuses, forced or not, also
+// where it keeps the worktree on the list as it is locked. What is in the
+// directory stays.
+func TestRemoveOfAWorktreeWhoseDirectoryIsNoWorktree(t *testing.T) {
+	for _, lock := range []bool{false, true} {
+		t.Run(fmt.Sprintf("lock=%t", lock), func(t *testing.T) {
+			repo := gittest.NewRepo(t)
+			repo.WriteFile("tracked.txt", "committed")
+			repo.Commit("first")
+			path, _ := add(t, repo.Dir, worktree.AddOptions{Name: "topic", Lock: lock})
+			if err := os.Remove(filepath.Join(path, ".git")); err != nil {
+				t.Fatal(err)
+			}
+			write(t, filepath.Join(path, "note.txt"), "not committed")
+			repo.WriteFile("tracked.txt", "changed in the main working tree")
+
+			for _, force := range []bool{false, true} {
+				err := remove(t, repo.Dir, worktree.RemoveOptions{Name: "topic", Force: force})
+				if unsaved, ok := errors.AsType[*worktree.UnsavedError](err); ok {
+					t.Fatalf("force=%t: Remove lists work of the working tree around it: %q", force, unsaved.Work)
+				}
+				if !git.ExitedWith(err, 128) {
+					t.Errorf("force=%t: error = %v, want git's refusal", force, err)
+				}
+			}
+
+			if got := readFile(t, filepath.Join(path, "note.txt")); got != "not committed" {
+				t.Errorf("the file in the directory = %q, want it untouched", got)
+			}
+			if list := repo.Git("worktree", "list", "--porcelain"); !strings.Contains(list, path) {
+				t.Errorf("git does not list the worktree any more:\n%s", list)
+			}
+		})
+	}
+}
+
 func TestRemoveOfAnUnknownName(t *testing.T) {
 	repo := gittest.NewRepo(t)
 	repo.Commit("first")

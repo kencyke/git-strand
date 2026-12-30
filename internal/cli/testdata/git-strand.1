@@ -135,6 +135,8 @@ A worktree of a submodule is not looked into. Remove it first, with "git strand 
 .PP
 Everything else goes with the worktree without a word: ignored files, commits that only the reflog of its HEAD or a ref of its own has, as one of refs/bisect, what only a reflog or a tag of a submodule has, and what "git status" does not show, such as changes to a file that is marked skip\-worktree. So does what git still has of a worktree whose directory is gone.
 .PP
+Where the directory is there without a .git of its own, as after that file was deleted, the command looks at nothing: git would answer there for the working tree around it, and the changes of that one are not work of the worktree. git then refuses to remove the worktree, with \-\-force as well, and says why. "git worktree prune" takes it off the list, unless it is locked, and leaves the directory.
+.PP
 "git worktree lock" says that a worktree is in use: a locked one is left alone, with \-\-force too, until "git worktree unlock".
 .TP
 \fB\-f\fR, \fB\-\-force\fR

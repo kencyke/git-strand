@@ -252,6 +252,24 @@ exec git strand worktree remove deleted
 exec git worktree list
 ! stdout deleted
 
+# A directory that has lost its .git is no worktree: git there answers for the
+# working tree around it. A file of that one is not work of the worktree, so
+# the exit status is not 3. git refuses, with --force as well, and the
+# directory stays. "git worktree prune" takes the worktree off the list.
+exec git strand worktree add unlinked
+rm .worktrees/unlinked/.git
+cp $WORK/note.txt note.txt
+exec sh -c 'git strand worktree remove unlinked; test $? -eq 1'
+! stderr 'would lose'
+stderr 'git worktree remove --force -- .*/\.worktrees/unlinked. in .* exited with 128$'
+exec sh -c 'git strand worktree remove --force unlinked; test $? -eq 1'
+exists .worktrees/unlinked
+exec git worktree prune
+exec git worktree list
+! stdout unlinked
+exists .worktrees/unlinked
+rm .worktrees/unlinked note.txt
+
 # A worktree that is locked from the start says that it is in use, as one
 # that "git worktree lock" has locked. It stays until it is unlocked.
 exec git strand worktree add held --lock --reason 'session 1'
