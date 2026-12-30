@@ -913,7 +913,7 @@ func nextBlob(batch string) (blob, rest string, err error) {
 		return "", "", fmt.Errorf("git cat-file --batch: unexpected '%s'", git.Printable(header))
 	}
 	size, err := strconv.Atoi(fields[2])
-	if err != nil || size > len(rest) {
+	if err != nil || size < 0 || size > len(rest) {
 		return "", "", fmt.Errorf("git cat-file --batch: unexpected '%s'", git.Printable(header))
 	}
 	// Output has left out the newline after the last blob.

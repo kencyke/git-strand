@@ -88,3 +88,16 @@ func TestWithinReturnsAPanicAsAnError(t *testing.T) {
 		t.Errorf("within: %d and %v, want what the work returned", value, err)
 	}
 }
+
+// A size is how much of the text the blob is. One that is more than there is,
+// or less than nothing, is an error and nothing to cut the text at.
+func TestNextBlobRefusesASizeThatTheTextDoesNotHave(t *testing.T) {
+	if blob, rest, err := nextBlob("abc blob 2\nhi\nabd blob 0\n"); err != nil || blob != "hi" || rest != "abd blob 0\n" {
+		t.Errorf("nextBlob = %q, %q, %v", blob, rest, err)
+	}
+	for _, header := range []string{"abc blob 3", "abc blob -1", "abc blob x", "abc tree 2", "abc missing"} {
+		if _, _, err := nextBlob(header + "\nhi"); err == nil || !strings.Contains(err.Error(), header) {
+			t.Errorf("nextBlob(%q) = %v, want an error that has the header", header, err)
+		}
+	}
+}
