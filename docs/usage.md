@@ -295,7 +295,7 @@ A record is checked against the schema as the commit of the record has it, whate
 To add a record to such an older commit, make a snapshot of it with the schema, and add the record to the snapshot:
 
 ```sh
-dir=$(git strand worktree add base v1.0 --detach) && cd "$dir"
+dir=$(git strand worktree add base v1.0 --detach) && cd "$dir" || exit
 git checkout main -- schemas/train.schema.yaml                      # the schema, from a commit that has it
 commit=$(git strand snapshot create refs/strand/snapshots/base/1)   # v1.0 and the schema
 git strand record add --schema schemas/train.schema.yaml "$commit" '{"run":"alice-base-1","metrics":{"loss":0.30,"accuracy":0.91},"seed":1}'
@@ -422,7 +422,7 @@ Leave the writing to `git strand record`. `git notes` can remove and merge as we
 A snapshot is a commit, so a worktree starts from one as from any other, and git puts a second one on top:
 
 ```sh
-dir=$(git strand worktree add mix refs/strand/snapshots/exp-b/2 --detach) && cd "$dir"
+dir=$(git strand worktree add mix refs/strand/snapshots/exp-b/2 --detach) && cd "$dir" || exit
 git merge refs/strand/snapshots/exp-a/2             # or git cherry-pick, for the last iteration alone
 commit=$(git strand snapshot create refs/strand/snapshots/mix/1)   # the merge itself, as the working tree has nothing else
 ```
