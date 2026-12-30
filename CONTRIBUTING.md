@@ -88,4 +88,6 @@ Command and flag definitions must be the same on every operating system: the man
 
 Pushing a tag that starts with `v` runs `.github/workflows/release.yml`. Its `build` job builds the archives with goreleaser into a draft GitHub release. Its `publish` job, which runs no code of the project, attests which commit each archive was built from and then publishes the release. A tag with a pre-release part, such as `v1.2.3-rc.1`, is published as a pre-release.
 
+GitHub writes the release notes: a list of the pull requests merged since the tag before, by their titles. So the title of a pull request says what changes for a user. If something was merged after a release candidate, the list of the release starts at the candidate and leaves out what came before it. The notes can be edited after the release is published; its files and its tag cannot be changed.
+
 The release stays a draft until the attestation exists. If `publish` fails, run that job again: it uses the draft as it is, and fails if the `checksums.txt` there is not the one that `build` of the same run made. Running `build` again replaces the draft. [SECURITY.md](SECURITY.md#checking-a-download) says how to check a download against the attestation.

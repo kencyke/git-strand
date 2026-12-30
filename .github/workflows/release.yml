@@ -33,7 +33,8 @@ jobs:
         with:
           # No step pushes with git, so the token is not left in .git/config.
           persist-credentials: false
-          # goreleaser reads the tags and the history for the changelog.
+          # goreleaser looks for the tag before this one in the history: the
+          # release notes start there.
           fetch-depth: 0
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
@@ -54,9 +55,9 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           # The tag that started this run. Left to itself, goreleaser takes
-          # the first of the commit's tags in descending version order, and
-          # git puts v1.2.3-rc.1 before v1.2.3: a release tagged on the commit
-          # of its release candidate would be built as the candidate.
+          # the latest version among the commit's tags, which is another one
+          # when a run for a release candidate is repeated after its release
+          # was tagged on the same commit.
           GORELEASER_CURRENT_TAG: ${{ github.ref_name }}
       # checksums.txt lists the archives, so its checksum stands for them all.
       # A job that is run again alone gets the outputs of the jobs before it

@@ -45,6 +45,16 @@ archives:
 checksum:
   name_template: checksums.txt
 
+# The release notes start at the tag before this one. Where that commit has the
+# tags of a release and of its release candidate, the release is taken: without
+# the suffix, git sorts v1.2.3-rc.1 as later than v1.2.3.
+git:
+  prerelease_suffix: "-"
+
+# GitHub writes the notes: the pull requests merged since the tag before.
+changelog:
+  use: github-native
+
 release:
   prerelease: auto
   # goreleaser leaves the release a draft. The release workflow publishes it,
