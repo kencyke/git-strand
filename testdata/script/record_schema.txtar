@@ -1,0 +1,213 @@
+# A record is added with its schema: a file of the commit that the record is
+# on, in JSON or YAML. "git strand record add" takes the record only if it is
+# what that file says, and "git strand record list" leaves out one that is not.
+
+exec git init --quiet --bare remote.git
+exec git init --quiet app
+cd app
+exec git add --all
+exec git commit --quiet -m app
+exec git remote add origin $WORK/remote.git
+exec git push --quiet origin main
+
+# A record that is what its schema says goes in, and the command prints its
+# id. Another one has another schema.
+exec git strand record add --schema schemas/train.schema.yaml main '{"metrics":{"loss":0.30},"seed":1}'
+stdout '^[0-9a-f]{64}$'
+! stderr .
+exec git strand record add --schema schemas/eval.schema.json main '{"metrics":{"accuracy":0.9}}'
+
+# One without a schema is refused: no record is kept that was not checked.
+exec sh $WORK/code.sh 2 main '{"description":"free"}'
+stderr '^git-strand: missing --schema <path>: the schema of the record, a file in the commit, as "schemas/train.schema.json"$'
+
+# One that is not what its schema says is a mistake in the command line. The
+# place is a JSON pointer into the record.
+exec sh $WORK/code.sh 2 --schema schemas/train.schema.yaml main '{"metrics":{},"seed":1}'
+stderr '^git-strand: invalid record: does not match schemas/train.schema.yaml: at ''/metrics'': missing property ''loss''$'
+stderr '^See ''git-strand record add -h''\.$'
+! exec git strand record add --schema schemas/train.schema.yaml main '{"metrics":{"loss":0.2},"seed":1.5,"lr":3}'
+stderr '^git-strand: invalid record: does not match schemas/train.schema.yaml: at '''': additional properties ''lr'' not allowed; at ''/seed'': got number, want integer$'
+! exec git strand record add --schema schemas/eval.schema.json main '{"metrics":{"loss":0.2}}'
+stderr '^git-strand: invalid record: does not match schemas/eval.schema.json: at ''/metrics'': missing property ''accuracy''$'
+
+# The schema is given the record and nothing else. So a record has every name
+# for itself, as the "$schema" of a document that says what it is, and that is
+# a name as any other to the schema that it is checked against.
+exec git strand record add --schema schemas/eval.schema.json main '{"$schema":"https://example.com/report.json","metrics":{"accuracy":0.8}}'
+! exec git strand record add --schema schemas/train.schema.yaml main '{"$schema":"schemas/train.schema.yaml","metrics":{"loss":0.2},"seed":1}'
+stderr '^git-strand: invalid record: does not match schemas/train.schema.yaml: at '''': additional properties ''\$schema'' not allowed$'
+
+# A schema is named by its path from the top of the commit.
+exec sh $WORK/code.sh 2 --schema ./schemas/train.schema.yaml main '{}'
+stderr '^git-strand: --schema has to be the path of a file in the commit, as "schemas/train.schema.json", and has the part ''\.''$'
+stderr '^See ''git-strand record add -h''\.$'
+! exec git strand record add --schema https://example.com/train.schema.json main '{}'
+stderr '^git-strand: --schema has to be the path of a file in the commit, as "schemas/train.schema.json", and has an empty part$'
+! exec git strand record add --schema= main '{}'
+stderr '^git-strand: --schema has to be the path of a file in the commit, as "schemas/train.schema.json", and is empty$'
+
+# A file that the commit lacks, or that is no schema, is not a mistake in the
+# record.
+exec sh $WORK/code.sh 1 --schema schemas/nosuch.json main '{}'
+stderr '^git-strand: commit [0-9a-f]+: schema ''schemas/nosuch.json'': the commit has no such file$'
+! stderr 'See '
+! exec git strand record add --schema schemas main '{}'
+stderr '^git-strand: commit [0-9a-f]+: schema ''schemas'': it is no file in the commit$'
+! exec git strand record add --schema schemas/nodraft.json main '{}'
+stderr '^git-strand: commit [0-9a-f]+: schema ''schemas/nodraft.json'': it has no "\$schema", which has to name the draft: "https://json-schema.org/draft/2020-12/schema", or that of draft 2019-09, 7, 6 or 4$'
+! exec git strand record add --schema schemas/two.yaml main '{}'
+stderr '^git-strand: commit [0-9a-f]+: schema ''schemas/two.yaml'': it refers to another document, ''train.schema.yaml'', and a schema is one file$'
+
+# None of these wrote anything.
+exec sh $WORK/list.sh
+cmp stdout $WORK/want.txt
+! stderr .
+
+# The experiment reports one more metric, and its schema says so. The schema
+# is the one of the snapshot, which has the file as the working tree has it:
+# the record that main refuses is taken there, and the one that main takes is
+# refused.
+cp $WORK/wider.yaml schemas/train.schema.yaml
+exec git strand snapshot create refs/strand/snapshots/exp-a/1
+! exec git strand record add --schema schemas/train.schema.yaml main '{"metrics":{"loss":0.12,"accuracy":0.9},"seed":2}'
+stderr '^git-strand: invalid record: does not match schemas/train.schema.yaml: at ''/metrics'': additional properties ''accuracy'' not allowed$'
+exec git strand record add --schema schemas/train.schema.yaml refs/strand/snapshots/exp-a/1 '{"metrics":{"loss":0.12,"accuracy":0.9},"seed":2}'
+! exec git strand record add --schema schemas/train.schema.yaml refs/strand/snapshots/exp-a/1 '{"metrics":{"loss":0.12},"seed":2}'
+stderr '^git-strand: invalid record: does not match schemas/train.schema.yaml: at ''/metrics'': missing property ''accuracy''$'
+
+# What is in the working tree and in no commit does not count.
+cp $WORK/nothing.yaml schemas/train.schema.yaml
+exec git strand record add --schema schemas/train.schema.yaml main '{"metrics":{"loss":0.25},"seed":3}'
+exec git checkout --quiet -- schemas/train.schema.yaml
+exec sh $WORK/list.sh
+cmp stdout $WORK/both.txt
+! stderr .
+
+# What a program has written goes in as it is, on one line: "-" for the
+# record has it read from standard input.
+stdin $WORK/report.json
+exec git strand record add --schema schemas/eval.schema.json refs/strand/snapshots/exp-a/1 -
+stdout '^[0-9a-f]{64}$'
+! stderr .
+exec git notes --ref=strand/records show refs/strand/snapshots/exp-a/1
+stdout '^\{"schema":"schemas/eval\.schema\.json","record":\{"metrics":\{"accuracy":0\.7\},"runs":\[1,2\]\}\}$'
+
+# Another machine has the snapshot and the records from the remote. It reads
+# the schemas from the commits, with nothing set up, and checks its own
+# record the same way.
+exec git push --quiet origin refs/strand/snapshots/exp-a/1 refs/notes/strand/records
+exec git clone --quiet $WORK/remote.git $WORK/other
+cd $WORK/other
+exec git fetch --quiet origin refs/strand/snapshots/exp-a/1:refs/strand/snapshots/exp-a/1 refs/notes/strand/records:refs/notes/strand/records
+exec sh $WORK/list.sh
+cmp stdout $WORK/all.txt
+! exec git strand record add --schema schemas/train.schema.yaml refs/strand/snapshots/exp-a/1 '{"metrics":{"loss":0.12},"seed":4}'
+stderr 'missing property ''accuracy''$'
+
+# In a repository that has the records and not the commits, no record can be
+# checked, and none is printed. Nothing is wrong with them: it is no failure.
+exec git init --quiet $WORK/bare-records
+cd $WORK/bare-records
+exec git fetch --quiet $WORK/remote.git refs/notes/strand/records:refs/notes/strand/records
+exec git strand record list
+! stdout .
+cmp stderr $WORK/gone.txt
+
+# "git notes" writes any text. "list" names the record that is not what its
+# schema says, prints the others and fails.
+cd $WORK/app
+exec git notes --ref=strand/records append -m '{"schema":"schemas/train.schema.yaml","record":{"metrics":{"loss":"low"},"seed":1}}' -m '{"schema":"schemas/train.schema.yaml","record":{"metrics":{"loss":0.5}}}' main
+exec sh $WORK/code.sh 1 list
+stdout '"seed":3\}\}$'
+! stdout '0\.5'
+stderr '^refs/notes/strand/records: line 6 of the note of [0-9a-f]+ \(record [0-9a-f]{64}\): does not match schemas/train.schema.yaml: at ''/metrics/loss'': got string, want number$'
+stderr '^refs/notes/strand/records: line 8 of the note of [0-9a-f]+ \(record [0-9a-f]{64}\): does not match schemas/train.schema.yaml: at '''': missing property ''seed''$'
+stderr '^git-strand: refs/notes/strand/records has 2 lines that are no records$'
+
+-- app/schemas/train.schema.yaml --
+# What a training run reports.
+$schema: https://json-schema.org/draft/2020-12/schema
+type: object
+required: [metrics, seed]
+properties:
+  metrics:
+    type: object
+    required: [loss]
+    properties:
+      loss: {type: number, minimum: 0}
+    additionalProperties: false
+  seed: {type: integer}
+additionalProperties: false
+-- app/schemas/eval.schema.json --
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "type": "object",
+  "required": ["metrics"],
+  "properties": {
+    "metrics": {"required": ["accuracy"]}
+  }
+}
+-- app/schemas/nodraft.json --
+{"type": "object"}
+-- app/schemas/two.yaml --
+$schema: https://json-schema.org/draft/2020-12/schema
+$ref: train.schema.yaml
+-- wider.yaml --
+# What a training run reports, with its accuracy.
+$schema: https://json-schema.org/draft/2020-12/schema
+type: object
+required: [metrics, seed]
+properties:
+  metrics:
+    type: object
+    required: [loss, accuracy]
+    properties:
+      loss: {type: number, minimum: 0}
+      accuracy: {type: number, minimum: 0, maximum: 1}
+    additionalProperties: false
+  seed: {type: integer}
+additionalProperties: false
+-- gone.txt --
+refs/notes/strand/records: 6 records are left out, as their commits are not in this repository
+-- nothing.yaml --
+$schema: https://json-schema.org/draft/2020-12/schema
+not: {}
+-- report.json --
+{
+  "metrics": {"accuracy": 0.7},
+  "runs": [1, 2]
+}
+-- code.sh --
+# Runs "git strand record" with the arguments after the first one, which is
+# the exit status that it has to have.
+want=$1
+shift
+case $1 in
+list) git strand record list ;;
+*) git strand record add "$@" ;;
+esac
+test $? = "$want"
+-- list.sh --
+# The records of the snapshot and then those of main, with names for the ids.
+git strand record list >"$WORK/listed" || exit
+sed -e "s/$(git rev-parse --verify --quiet refs/strand/snapshots/exp-a/1 || echo none)/TRIED/" -e "s/$(git rev-parse origin/main)/MAIN/" "$WORK/listed" >"$WORK/named"
+grep TRIED "$WORK/named"
+grep MAIN "$WORK/named"
+-- want.txt --
+{"commit":"MAIN","id":"2cceaaa59bf9a6e10ae9231a5b9b91d875b4afeedab7bf1b0d715959110a9b3b","refs":["refs/heads/main","refs/remotes/origin/main"],"schema":"schemas/train.schema.yaml","record":{"metrics":{"loss":0.30},"seed":1}}
+{"commit":"MAIN","id":"0a791750adbd617b9ac787387f8c3c61088f3240a6ad3ff36df0fdd0125004ad","refs":["refs/heads/main","refs/remotes/origin/main"],"schema":"schemas/eval.schema.json","record":{"metrics":{"accuracy":0.9}}}
+{"commit":"MAIN","id":"9ec54afd9f5bade07a78235d1a717010901fc3aa0cf4227359720c5da026a1e4","refs":["refs/heads/main","refs/remotes/origin/main"],"schema":"schemas/eval.schema.json","record":{"$schema":"https://example.com/report.json","metrics":{"accuracy":0.8}}}
+-- both.txt --
+{"commit":"TRIED","id":"666074b632f5d8ba0ed6a479e3154adaf3f75a838ff5b0fd952ad172b230d183","refs":["refs/strand/snapshots/exp-a/1"],"schema":"schemas/train.schema.yaml","record":{"metrics":{"loss":0.12,"accuracy":0.9},"seed":2}}
+{"commit":"MAIN","id":"2cceaaa59bf9a6e10ae9231a5b9b91d875b4afeedab7bf1b0d715959110a9b3b","refs":["refs/heads/main","refs/remotes/origin/main"],"schema":"schemas/train.schema.yaml","record":{"metrics":{"loss":0.30},"seed":1}}
+{"commit":"MAIN","id":"0a791750adbd617b9ac787387f8c3c61088f3240a6ad3ff36df0fdd0125004ad","refs":["refs/heads/main","refs/remotes/origin/main"],"schema":"schemas/eval.schema.json","record":{"metrics":{"accuracy":0.9}}}
+{"commit":"MAIN","id":"9ec54afd9f5bade07a78235d1a717010901fc3aa0cf4227359720c5da026a1e4","refs":["refs/heads/main","refs/remotes/origin/main"],"schema":"schemas/eval.schema.json","record":{"$schema":"https://example.com/report.json","metrics":{"accuracy":0.8}}}
+{"commit":"MAIN","id":"a994afb80f17f2ea64114b0e63bc457f51d74ec68c1082c8fdd957152c682c72","refs":["refs/heads/main","refs/remotes/origin/main"],"schema":"schemas/train.schema.yaml","record":{"metrics":{"loss":0.25},"seed":3}}
+-- all.txt --
+{"commit":"TRIED","id":"666074b632f5d8ba0ed6a479e3154adaf3f75a838ff5b0fd952ad172b230d183","refs":["refs/strand/snapshots/exp-a/1"],"schema":"schemas/train.schema.yaml","record":{"metrics":{"loss":0.12,"accuracy":0.9},"seed":2}}
+{"commit":"TRIED","id":"0c03798b2137d07a3f070ab6155eb6f8251d1da919508f1da523a92676dd6d1e","refs":["refs/strand/snapshots/exp-a/1"],"schema":"schemas/eval.schema.json","record":{"metrics":{"accuracy":0.7},"runs":[1,2]}}
+{"commit":"MAIN","id":"2cceaaa59bf9a6e10ae9231a5b9b91d875b4afeedab7bf1b0d715959110a9b3b","refs":["refs/heads/main","refs/remotes/origin/HEAD","refs/remotes/origin/main"],"schema":"schemas/train.schema.yaml","record":{"metrics":{"loss":0.30},"seed":1}}
+{"commit":"MAIN","id":"0a791750adbd617b9ac787387f8c3c61088f3240a6ad3ff36df0fdd0125004ad","refs":["refs/heads/main","refs/remotes/origin/HEAD","refs/remotes/origin/main"],"schema":"schemas/eval.schema.json","record":{"metrics":{"accuracy":0.9}}}
+{"commit":"MAIN","id":"9ec54afd9f5bade07a78235d1a717010901fc3aa0cf4227359720c5da026a1e4","refs":["refs/heads/main","refs/remotes/origin/HEAD","refs/remotes/origin/main"],"schema":"schemas/eval.schema.json","record":{"$schema":"https://example.com/report.json","metrics":{"accuracy":0.8}}}
+{"commit":"MAIN","id":"a994afb80f17f2ea64114b0e63bc457f51d74ec68c1082c8fdd957152c682c72","refs":["refs/heads/main","refs/remotes/origin/HEAD","refs/remotes/origin/main"],"schema":"schemas/train.schema.yaml","record":{"metrics":{"loss":0.25},"seed":3}}

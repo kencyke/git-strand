@@ -1,0 +1,168 @@
+# "git strand record add" writes what is known of a commit only after it is
+# made, here the result of an experiment, down as a record on that commit, and
+# "git strand record list" prints the records of all commits. They are notes,
+# which git shows, publishes and merges.
+
+exec git init --quiet --bare remote.git
+exec git init --quiet app
+cd app
+exec git add --all
+exec git commit --quiet -m app
+exec git remote add origin $WORK/remote.git
+exec git push --quiet origin main
+
+# Without records there is nothing to print, and no failure.
+exec git strand record list
+! stdout .
+! stderr .
+
+cp $WORK/tried.txt rate.txt
+exec git strand snapshot create refs/strand/snapshots/exp-a/1
+
+# A record goes in on one line, whatever commit is named, and the command
+# prints its id and nothing else. Its schema is an option, before or after the
+# rest.
+exec git strand record add --schema any.json refs/strand/snapshots/exp-a/1 '{ "metrics": {"loss": 0.12}, "tags": ["result"], "seed": 1 }'
+stdout '^[0-9a-f]{64}$'
+stdout -count=1 '^.'
+! stderr .
+exec git strand record add refs/strand/snapshots/exp-a/1 '{"metrics":{"loss":0.10},"seed":2}' --schema=any.json
+cp stdout $WORK/second.id
+exec git strand record add --schema any.json main '{"metrics":{"loss":0.30},"description":"the start"}'
+
+# A record that the commit has is not added a second time, however it is
+# spaced. The command says so, prints the id that the record has, and that is
+# no failure.
+exec git strand record add --schema any.json refs/strand/snapshots/exp-a/1 '{"metrics": {"loss":0.10}, "seed":2}'
+cmp stdout $WORK/second.id
+stderr '^Nothing is added: the commit has this record already, with this schema\.$'
+
+# Each record comes with its commit and the refs that are this commit. A
+# commit has its records in the order they were added.
+exec sh $WORK/list.sh
+cmp stdout $WORK/want.txt
+! stderr .
+
+# git shows the records with the commits, each with its schema next to it.
+exec git log --no-walk --notes=strand/records --format=%s:%N refs/strand/snapshots/exp-a/1
+stdout '^Snapshot refs/strand/snapshots/exp-a/1:\{"schema":"any\.json","record":\{"metrics":\{"loss":0\.12\},"tags":\["result"\],"seed":1\}\}$'
+stdout '^\{"schema":"any\.json","record":\{"metrics":\{"loss":0\.10\},"seed":2\}\}$'
+
+# What is no record is refused as a mistake in the command line.
+exec sh -c 'git strand record add --schema any.json main "loss 0.12"; test $? = 2'
+stderr '^git-strand: invalid record: not one JSON value: '
+stderr '^See ''git-strand record add -h''\.$'
+! exec git strand record add --schema any.json main '[{"metrics":{"loss":0.12}}]'
+stderr '^git-strand: invalid record: a record is a JSON object, and this is an array$'
+# So is a record without a schema: there is none that is not checked.
+exec sh -c 'git strand record add main "{\"metrics\":{\"loss\":0.12}}"; test $? = 2'
+stderr '^git-strand: missing --schema <path>: the schema of the record, a file in the commit, as "schemas/train.schema.json"$'
+stderr '^See ''git-strand record add -h''\.$'
+! exec git strand record add --schema any.json main '{"seed":1,"seed":2}'
+stderr '^git-strand: invalid record: not one JSON value: duplicate '
+! exec git strand record add --schema any.json main
+stderr '^git-strand: missing <json>$'
+! exec git strand record add --schema any.json main '{}' '{}'
+stderr '^git-strand: unexpected argument ''\{\}''$'
+! exec git strand record list all
+! stdout .
+stderr '^git-strand: ''all'' names no commit$'
+exec sh $WORK/nosuch.sh
+stderr '^git-strand: ''nosuch'' names no commit$'
+
+# None of these wrote anything.
+exec sh $WORK/list.sh
+cmp stdout $WORK/want.txt
+
+# With the name of a commit, the list has the records of that commit alone.
+exec git strand record list refs/strand/snapshots/exp-a/1
+stdout -count=2 '^\{"commit":"[0-9a-f]+","id":"[0-9a-f]{64}","refs":\["refs/strand/snapshots/exp-a/1"\],'
+stdout -count=2 '^.'
+exec git strand record list main refs/strand/snapshots/exp-a/1 origin/main
+stdout -count=3 '^.'
+exec git strand record list HEAD~0 main
+stdout -count=1 '^.'
+
+# With --stdin, the names are the lines that another command prints, as the
+# commits of a range. A range without commits is not all commits: nothing is
+# printed for it.
+exec sh -c 'git rev-list main~0..refs/strand/snapshots/exp-a/1 | git strand record list --stdin'
+stdout -count=2 '^.'
+exec sh -c 'git rev-list main..main | git strand record list --stdin'
+! stdout .
+! stderr .
+exec sh -c 'git rev-list main..main | git strand record list --stdin main'
+stdout -count=1 '^.'
+exec sh -c 'echo nosuch | git strand record list --stdin main; test $? = 1'
+! stdout .
+stderr '^git-strand: ''nosuch'' names no commit$'
+# A line is what another program has written: it is named as a terminal can
+# show it.
+exec sh -c 'printf "a\033[31mb\r\n" | git strand record list --stdin; test $? = 1'
+! stderr '\x1b'
+! stderr '\r'
+stderr 'names no commit$'
+exec sh -c 'echo | git strand record list --stdin; test $? = 1'
+stderr '^git-strand: '''' names no commit$'
+
+# The experiment ran on another machine as well, which has the snapshot and
+# the records from the remote and adds a record of its own.
+exec git push --quiet origin refs/strand/snapshots/exp-a/1 refs/notes/strand/records
+exec git clone --quiet $WORK/remote.git $WORK/other
+cd $WORK/other
+exec git fetch --quiet origin refs/strand/snapshots/exp-a/1:refs/strand/snapshots/exp-a/1 refs/notes/strand/records:refs/notes/strand/records
+exec git strand record add --schema any.json refs/strand/snapshots/exp-a/1 '{"metrics":{"loss":0.11},"seed":3}'
+
+# Meanwhile the first one has published one more.
+cd $WORK/app
+exec git strand record add --schema any.json refs/strand/snapshots/exp-a/1 '{"metrics":{"loss":0.09},"seed":4}'
+exec git push --quiet origin refs/notes/strand/records
+
+# git refuses the push of the other machine, and merges the records by their
+# lines: all four are there, sorted.
+cd $WORK/other
+! exec git push --quiet origin refs/notes/strand/records
+exec git fetch --quiet origin refs/notes/strand/records
+exec git notes --ref=strand/records merge --quiet -s cat_sort_uniq FETCH_HEAD
+exec git push --quiet origin refs/notes/strand/records
+exec sh $WORK/list.sh
+cmp stdout $WORK/merged.txt
+
+# "git notes" writes any text. "list" names the lines that are none as "add"
+# writes them, as a record without its schema, prints the others and fails.
+exec git notes --ref=strand/records append -m 'loss 0.12' -m '{"metrics":{"loss":0.5}}' main
+exec sh -c 'git strand record list; test $? = 1'
+stdout '"schema":"any\.json","record":\{"metrics":\{"loss":0\.30\},"description":"the start"\}\}$'
+stdout '"seed":4'
+! stdout 'loss 0\.12'
+! stdout '0\.5'
+stderr '^refs/notes/strand/records: line 3 of the note of [0-9a-f]+ \(line [0-9a-f]{64}\): not one JSON value: invalid character ''l'' at start of value$'
+stderr '^refs/notes/strand/records: line 5 of the note of [0-9a-f]+ \(line [0-9a-f]{64}\): a line is \{"schema":<path>,"record":<record>\}, and this has no "schema"$'
+stderr '^git-strand: refs/notes/strand/records has 2 lines that are no records$'
+
+-- app/rate.txt --
+0
+-- app/any.json --
+{"$schema": "https://json-schema.org/draft/2020-12/schema"}
+-- nosuch.sh --
+# A name of no commit is no mistake in the record: the exit status is 1.
+git strand record add --schema any.json nosuch '{}'
+test $? = 1
+-- tried.txt --
+0.1
+-- list.sh --
+# The records of the snapshot and then those of main, with names for the ids.
+git strand record list >"$WORK/listed" || exit
+sed -e "s/$(git rev-parse refs/strand/snapshots/exp-a/1)/TRIED/" -e "s/$(git rev-parse origin/main)/MAIN/" "$WORK/listed" >"$WORK/named"
+grep TRIED "$WORK/named"
+grep MAIN "$WORK/named"
+-- want.txt --
+{"commit":"TRIED","id":"528ed03a2fe3bd9c334cd70e22e67069991c6bdc805ab5dfb23e367e2c0170ec","refs":["refs/strand/snapshots/exp-a/1"],"schema":"any.json","record":{"metrics":{"loss":0.12},"tags":["result"],"seed":1}}
+{"commit":"TRIED","id":"9eceb4bfb9f16b504b61addc8b795fcfc9abee5b582dac5344d13f31a694ba84","refs":["refs/strand/snapshots/exp-a/1"],"schema":"any.json","record":{"metrics":{"loss":0.10},"seed":2}}
+{"commit":"MAIN","id":"ad6ad409f604446347bd866acaba2d0269f50efeeeb4ee1f51416998f24f7ce6","refs":["refs/heads/main","refs/remotes/origin/main"],"schema":"any.json","record":{"metrics":{"loss":0.30},"description":"the start"}}
+-- merged.txt --
+{"commit":"TRIED","id":"3a488ec937cb836df2941552147afde8affe7d09551f4ac7107b89d9647e832f","refs":["refs/strand/snapshots/exp-a/1"],"schema":"any.json","record":{"metrics":{"loss":0.09},"seed":4}}
+{"commit":"TRIED","id":"9eceb4bfb9f16b504b61addc8b795fcfc9abee5b582dac5344d13f31a694ba84","refs":["refs/strand/snapshots/exp-a/1"],"schema":"any.json","record":{"metrics":{"loss":0.10},"seed":2}}
+{"commit":"TRIED","id":"ba60174a6f3987266496f34a667b234ac8948e5987c7c8d1086f075e04307caa","refs":["refs/strand/snapshots/exp-a/1"],"schema":"any.json","record":{"metrics":{"loss":0.11},"seed":3}}
+{"commit":"TRIED","id":"528ed03a2fe3bd9c334cd70e22e67069991c6bdc805ab5dfb23e367e2c0170ec","refs":["refs/strand/snapshots/exp-a/1"],"schema":"any.json","record":{"metrics":{"loss":0.12},"tags":["result"],"seed":1}}
+{"commit":"MAIN","id":"ad6ad409f604446347bd866acaba2d0269f50efeeeb4ee1f51416998f24f7ce6","refs":["refs/heads/main","refs/remotes/origin/HEAD","refs/remotes/origin/main"],"schema":"any.json","record":{"metrics":{"loss":0.30},"description":"the start"}}

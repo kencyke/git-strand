@@ -1,0 +1,36 @@
+# Calls the completion function with the words zsh would give it. zsh's own
+# completion system needs a terminal, so its three entry points are replaced
+# by functions that print what they were asked to offer.
+[!exec:zsh] skip 'zsh is not installed'
+
+exec git strand completion zsh
+cp stdout _git-strand
+exec zsh -f complete.zsh
+cmp stdout want.txt
+
+-- complete.zsh --
+compdef() { print -r -- "compdef $*" }
+_describe() { print -r -- "${(P)2}" }
+_files() { print -r -- "(files)" }
+source ./_git-strand
+
+typeset -a words
+integer CURRENT
+try() {
+  words=("$@")
+  CURRENT=$#
+  print -rn -- "$*<TAB> -> "
+  _git-strand
+}
+# Completing "git-strand ...": the words start with the binary.
+try git-strand ''
+# Completing "git strand ...": zsh's git completion passes the words from "strand" on.
+try strand ''
+try strand completion ''
+try strand man --
+-- want.txt --
+compdef _git-strand git-strand
+git-strand <TAB> -> worktree:create and remove worktrees that are ready to work in snapshot:record a working tree as a commit, without moving its branch record:keep JSON records on commits, each checked against its schema man:print the manual page help:Shows a list of commands or help for one command completion:print a shell completion script
+strand <TAB> -> worktree:create and remove worktrees that are ready to work in snapshot:record a working tree as a commit, without moving its branch record:keep JSON records on commits, each checked against its schema man:print the manual page help:Shows a list of commands or help for one command completion:print a shell completion script
+strand completion <TAB> -> bash:print the completion script for bash zsh:print the completion script for zsh fish:print the completion script for fish help:Shows a list of commands or help for one command
+strand man --<TAB> -> --help:show help --verbose:print each git command before it runs

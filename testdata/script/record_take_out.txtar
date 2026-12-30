@@ -1,0 +1,85 @@
+# "git strand record remove" takes one record out, by the id that "git strand
+# record add" has printed for it and that "git strand record list" prints. It
+# writes nothing unless the commit has the record.
+
+exec git init --quiet app
+cd app
+exec git add --all
+exec git commit --quiet -m app
+exec git commit --quiet --allow-empty -m more
+exec git strand record add --schema any.json main '{"seed":1}'
+cp stdout $WORK/one.id
+exec git strand record add --schema any.json main '{"seed":2}'
+cp stdout $WORK/two.id
+exec git strand record add --schema any.json main '{"seed":3}'
+exec git strand record add --schema any.json main~1 '{"seed":4}'
+cp stdout $WORK/four.id
+
+# The id is what "sha256sum" prints for the line of the note.
+cmp $WORK/two.id $WORK/two.txt
+
+# What the commit does not have is a failure.
+exec sh $WORK/remove.sh 1 main four
+stderr '^git-strand: commit [0-9a-f]+ has no record [0-9a-f]{64}$'
+exec sh $WORK/remove.sh 1 mian two
+stderr '^git-strand: ''mian'' names no commit$'
+# So is what is no id: a part of one, the record itself, and no argument.
+exec sh -c 'git strand record remove main 0ff1a25e; test $? = 2'
+stderr '^git-strand: invalid <id>: the id of a record has 64 digits of 0-9 and a-f, as "git strand record list" prints it$'
+exec sh -c 'git strand record remove main "{\"seed\":2}"; test $? = 2'
+stderr '^git-strand: invalid <id>: '
+exec sh -c 'git strand record remove main; test $? = 2'
+stderr '^git-strand: missing <id>$'
+exec sh -c 'git strand record remove; test $? = 2'
+stderr '^git-strand: missing <commit-ish>$'
+exec sh -c 'git strand record remove main "$(cat "$WORK/two.id")" more; test $? = 2'
+stderr '^git-strand: unexpected argument ''more''$'
+exec sh -c 'git strand record remove --schema any.json main "$(cat "$WORK/two.id")"; test $? = 2'
+# An empty line is no line of a note: what "sha256sum" prints for one takes
+# nothing out, also not from a commit without records.
+exec sh -c 'git strand record remove main "$(cat "$WORK/empty.id")"; test $? = 1'
+stderr '^git-strand: commit [0-9a-f]+ has no record 01ba4719'
+exec git strand record list
+stdout -count=4 '^\{'
+
+# The others stay.
+exec sh $WORK/remove.sh 0 main two
+! stdout .
+! stderr .
+exec git notes --ref=strand/records show main
+cmp stdout $WORK/left.txt
+# It is gone, and a second time is a failure.
+exec sh $WORK/remove.sh 1 main two
+stderr ' has no record '
+
+# With the last record of a commit, its note goes.
+exec sh $WORK/remove.sh 0 main~1 four
+! exec git notes --ref=strand/records show main~1
+
+# A line that is no record, and no text in the encoding of the locale, stays.
+env LC_ALL=C.UTF-8
+exec sh $WORK/by-hand.sh
+exec sh $WORK/remove.sh 0 main one
+exec git notes --ref=strand/records show main
+stdout 'by hand'
+stdout '"seed":3'
+! stdout '"seed":1'
+
+-- app/any.json --
+{"$schema": "https://json-schema.org/draft/2020-12/schema"}
+-- remove.sh --
+# remove.sh <status> <commit-ish> <name>: takes out the record whose id is in
+# the file <name>.id, and ends with <status>.
+git strand record remove "$2" "$(cat "$WORK/$3.id")"
+test $? = "$1"
+-- empty.id --
+01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b
+-- two.txt --
+6ad476dee297a56319132884ed7882d5f4748fe87a9732d1ae001a8f70c1fb86
+-- by-hand.sh --
+# Adds a line that is no UTF-8 to the note of main.
+{ git notes --ref=strand/records show main && printf 'caf\351 by hand\n'; } |
+  git notes --ref=strand/records add -f -F - main
+-- left.txt --
+{"schema":"any.json","record":{"seed":1}}
+{"schema":"any.json","record":{"seed":3}}

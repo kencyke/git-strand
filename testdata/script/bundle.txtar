@@ -1,0 +1,55 @@
+# Two machines that share no remote, as docs/usage.md shows it: a bundle of
+# git carries a snapshot and the records as a file, and the file is the
+# <remote> of "git strand snapshot fetch" and "git strand record fetch".
+
+exec git init --quiet here
+cd here
+exec git add --all
+exec git commit --quiet -m seed
+exec git clone --quiet file://$WORK/here $WORK/there
+cp $WORK/changed.txt rate.txt
+exec git strand snapshot create refs/strand/snapshots/exp-a/1
+exec git strand record add --schema any.json refs/strand/snapshots/exp-a/1 '{"run":"here-1","rate":0.3}'
+
+exec git bundle create --quiet $WORK/exp-a.bundle refs/strand/snapshots/exp-a/1 refs/notes/strand/records
+
+# The other machine has neither the snapshot nor a record before. The path of
+# the bundle is given as git takes it, also from the directory that it is in.
+cd $WORK/there
+exec git strand record list
+! stdout .
+cp $WORK/exp-a.bundle exp-a.bundle
+exec git strand snapshot fetch exp-a.bundle refs/strand/snapshots/exp-a/1
+stderr '^Fetched refs/strand/snapshots/exp-a/1 '
+exec git strand record fetch exp-a.bundle
+rm exp-a.bundle
+exec git strand record list
+stdout -count=1 '^\{"commit"'
+stdout '"refs":\["refs/strand/snapshots/exp-a/1"\],"schema":"any\.json","record":\{"run":"here-1","rate":0\.3\}\}$'
+! stderr .
+
+# Nothing is pushed to a bundle, and the records stay as they are.
+exec git strand record add --schema any.json refs/strand/snapshots/exp-a/1 '{"run":"there-1","rate":0.2}'
+! exec git strand record push $WORK/exp-a.bundle
+! exec git strand snapshot push $WORK/exp-a.bundle refs/strand/snapshots/exp-a/1
+exec git strand record list
+stdout -count=2 '^\{"commit"'
+
+# The way back is a bundle from there. The records of the two sides are put
+# together, as with any other remote.
+exec git bundle create --quiet $WORK/back.bundle refs/notes/strand/records
+cd $WORK/here
+exec git strand record add --schema any.json refs/strand/snapshots/exp-a/1 '{"run":"here-2","rate":0.4}'
+exec git strand record fetch $WORK/back.bundle
+exec git strand record list
+stdout -count=3 '^\{"commit"'
+stdout '"run":"here-1"'
+stdout '"run":"here-2"'
+stdout '"run":"there-1"'
+
+-- here/any.json --
+{"$schema": "https://json-schema.org/draft/2020-12/schema"}
+-- here/rate.txt --
+0.5
+-- changed.txt --
+0.3

@@ -1,0 +1,30 @@
+# git runs the binary named git-strand for "git strand".
+exec git strand -h
+stdout '^   git strand \[global options\] <command> \[command options\] \[arguments\]$'
+stdout '^   man +print the manual page$'
+stdout '^   completion +print a shell completion script$'
+! stderr .
+
+# -h after a command is passed through to git-strand, unlike --help.
+exec git strand man -h
+stdout '^   git-strand man - print the manual page$'
+
+exec git strand --version
+stdout '^git-strand version \S+$'
+
+# git changes directory for -C before it starts git-strand.
+exec git -C sub strand --version
+stdout '^git-strand version \S+$'
+
+! exec git strand nope
+! stdout .
+cmp stderr unknown-command.txt
+
+! exec git strand --nope
+! stdout .
+stderr '^See ''git-strand -h''\.$'
+
+-- sub/.keep --
+-- unknown-command.txt --
+git-strand: 'nope' is not a git-strand command
+See 'git-strand -h'.

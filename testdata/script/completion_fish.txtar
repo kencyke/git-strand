@@ -1,0 +1,80 @@
+# Asks fish for the candidates it would offer on TAB. The script is the
+# command-line library's and registers "git-strand" only: fish's git completion
+# hands "git strand ..." to the completions of the git-strand it finds on PATH.
+[!exec:fish] skip 'fish is not installed'
+
+# The script sourced in the shell, as from a config.fish.
+exec git strand completion fish
+cp stdout git-strand.fish
+exec fish sourced.fish
+cmp stdout want.txt
+
+# Pressing TAB only asks git-strand for candidates. fish hands the script a
+# command substitution as a word, and the script does not run it.
+exec fish hostile.fish
+! exists substituted
+
+# The script installed as a file. Nothing sources it: fish loads
+# "git-strand.fish" for the binary, and for "git strand" through git's completion.
+mkdir $HOME/.config/fish/completions
+cp git-strand.fish $HOME/.config/fish/completions/git-strand.fish
+exec fish installed.fish
+cmp stdout want.txt
+
+-- try.fish --
+# try <command line>: completes the end of the command line and prints the
+# candidates. fish puts a tab between a candidate and its description.
+function try
+    echo "$argv[1]<TAB> ->"
+    complete -C $argv[1] | string replace \t ': ' | string replace -r '^' '  '
+end
+-- lines.fish --
+try 'git-strand '
+try 'git-strand wo'
+try 'git strand '
+try 'git strand completion '
+try 'git strand man --'
+# git's options before the command do not reach git-strand.
+try 'git -C . strand worktree '
+-- sourced.fish --
+source try.fish
+source git-strand.fish
+source lines.fish
+-- installed.fish --
+source try.fish
+source lines.fish
+-- hostile.fish --
+source try.fish
+source git-strand.fish
+try 'git-strand (touch substituted) '
+try 'git strand (touch substituted) '
+-- want.txt --
+git-strand <TAB> ->
+  completion: print a shell completion script
+  help: Shows a list of commands or help for one command
+  man: print the manual page
+  record: keep JSON records on commits, each checked against its schema
+  snapshot: record a working tree as a commit, without moving its branch
+  worktree: create and remove worktrees that are ready to work in
+git-strand wo<TAB> ->
+  worktree: create and remove worktrees that are ready to work in
+git strand <TAB> ->
+  completion: print a shell completion script
+  help: Shows a list of commands or help for one command
+  man: print the manual page
+  record: keep JSON records on commits, each checked against its schema
+  snapshot: record a working tree as a commit, without moving its branch
+  worktree: create and remove worktrees that are ready to work in
+git strand completion <TAB> ->
+  bash: print the completion script for bash
+  fish: print the completion script for fish
+  help: Shows a list of commands or help for one command
+  zsh: print the completion script for zsh
+git strand man --<TAB> ->
+  --help: show help
+  --verbose: print each git command before it runs
+git -C . strand worktree <TAB> ->
+  add: create a worktree with its submodules and the ignored files it needs
+  help: Shows a list of commands or help for one command
+  path: print the path of a worktree
+  remove: remove a worktree unless work would be lost with it

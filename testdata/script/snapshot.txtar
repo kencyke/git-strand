@@ -1,0 +1,201 @@
+# "git strand snapshot create" makes a commit of a working tree and a ref for
+# it, and leaves the branch and the index alone. The commit is pushed, picked
+# and removed with git.
+
+exec git init --quiet --bare remote.git
+exec git init --quiet app
+cd app
+exec git add --all
+exec git commit --quiet -m app
+exec git remote add origin $WORK/remote.git
+
+# The work is done in a worktree, which the command does not need.
+exec git strand worktree add topic
+cd .worktrees/topic
+cp $WORK/new.txt app.txt
+cp $WORK/new.txt untracked.txt
+cp $WORK/new.txt .env
+exec git rev-parse topic
+cp stdout $WORK/branch
+
+# Standard output has the commit alone, for commit=$(git strand snapshot create refs/strand/snapshots/topic).
+exec git strand snapshot create refs/strand/snapshots/topic -m 'Change the app'
+stdout '^[0-9a-f]+$'
+! stdout '\n.'
+stderr '^Created refs/strand/snapshots/topic at [0-9a-f]+, which is HEAD and:$'
+stderr '^  M	app\.txt$'
+stderr '^  A	untracked\.txt$'
+! stderr '\.env'
+cp stdout $WORK/commit
+
+# The branch is where it was, and the changes are still not committed.
+exec git rev-parse topic
+cmp stdout $WORK/branch
+! cmp $WORK/commit $WORK/branch
+exec git status --porcelain
+cmp stdout $WORK/status.txt
+
+# Asked again, it is the same commit.
+exec git strand snapshot create refs/strand/snapshots/topic -m 'Change the app'
+cmp stdout $WORK/commit
+stderr '^refs/strand/snapshots/topic is already '
+
+# A snapshot is not moved.
+cp $WORK/newer.txt app.txt
+! exec git strand snapshot create refs/strand/snapshots/topic -m 'Change the app'
+! stdout .
+stderr '^git-strand: the snapshot refs/strand/snapshots/topic exists and is another commit, [0-9a-f]+; a snapshot is not moved$'
+stderr '^To use the ref again, first: git strand snapshot remove refs/strand/snapshots/topic$'
+stderr '^Take another ref if the snapshot was pushed: whoever has fetched it keeps the commit that it was\.$'
+
+# git signs the commit if commit.gpgSign says so, as it signs one of "git
+# commit". Here that is said for one command, and a program stands in for gpg.
+chmod 755 $WORK/sign
+exec git -c commit.gpgSign=true -c gpg.program=$WORK/sign strand snapshot create refs/strand/snapshots/signed
+exec git cat-file commit refs/strand/snapshots/signed
+stdout '^gpgsig -----BEGIN PGP SIGNATURE-----$'
+exec git cat-file commit refs/strand/snapshots/topic
+! stdout gpgsig
+exec git strand snapshot remove refs/strand/snapshots/signed
+
+# git publishes it: an experiment that runs elsewhere fetches the commit from
+# there. git is given the ref that the snapshot was made with.
+exec git push --quiet origin refs/strand/snapshots/topic
+exec git -C $WORK/remote.git rev-parse refs/strand/snapshots/topic
+cmp stdout $WORK/commit
+exec git -C $WORK/remote.git for-each-ref refs/heads
+! stdout .
+
+# The main working tree has the ref as well, and picks the commit.
+cd $WORK/app
+exec git for-each-ref --format=%(refname) refs/strand/snapshots
+stdout '^refs/strand/snapshots/topic$'
+exec git cherry-pick refs/strand/snapshots/topic
+exec git log -1 --format=%s
+stdout '^Change the app$'
+cmp app.txt $WORK/new.txt
+exists untracked.txt
+! exists .env
+
+# Then the snapshot goes, here and on the remote, and the worktree with it.
+exec git strand snapshot remove refs/strand/snapshots/topic
+! stdout .
+stderr '^Removed refs/strand/snapshots/topic \(was [0-9a-f]+\)$'
+exec git push --quiet origin --delete refs/strand/snapshots/topic
+exec git -C $WORK/remote.git for-each-ref
+! stdout .
+exec git strand worktree remove --force topic
+exec git for-each-ref refs/strand/snapshots
+! stdout .
+
+! exec git strand snapshot remove refs/strand/snapshots/topic
+stderr '^git-strand: there is no snapshot refs/strand/snapshots/topic$'
+
+# With the id of the commit, git brings the snapshot back.
+exec sh -c 'git update-ref refs/strand/snapshots/topic "$(cat "$WORK/commit")"'
+exec git strand snapshot remove refs/strand/snapshots/topic
+stderr '^Removed refs/strand/snapshots/topic '
+
+# Where a snapshot is is said with its ref, anywhere that nothing else has.
+exec git strand snapshot create refs/tried/alice/topic
+stderr '^Created refs/tried/alice/topic at '
+exec git strand snapshot remove refs/tried/alice/topic
+stderr '^Removed refs/tried/alice/topic '
+
+# "help" and "h" are parts of a ref like any other; help is -h.
+exec git strand snapshot create refs/strand/snapshots/h
+stdout '^[0-9a-f]+$'
+exec git strand snapshot remove refs/strand/snapshots/h
+stderr '^Removed refs/strand/snapshots/h '
+
+# The paths that git was given are relative to where it was started, and the
+# commands work from the top. There, ../.git is the repository around this one.
+exec git init --quiet $WORK/outer
+exec git -C $WORK/outer commit --quiet --allow-empty -m outer
+exec git clone --quiet $WORK/app $WORK/outer/inner
+mkdir $WORK/outer/inner/docs
+cd $WORK/outer/inner/docs
+cp $WORK/newer.txt note.txt
+cp $WORK/newer.txt local.txt
+cp $WORK/include.txt ../.worktreeinclude
+cp $WORK/include.txt ../.git/info/exclude
+exec git --git-dir=../.git --work-tree=.. strand snapshot create refs/strand/snapshots/relative
+stderr '^  A	docs/note\.txt$'
+exec git rev-parse --verify --quiet refs/strand/snapshots/relative
+exec git -C $WORK/outer for-each-ref refs/strand
+! stdout .
+exec git --git-dir=../.git --work-tree=.. strand worktree add relative
+exists ../.worktrees/relative/docs/local.txt
+cd $WORK/app
+
+# A snapshot is named by its ref and by nothing shorter, and the refs that
+# git and the hosts keep for themselves are none of snapshots: no branch is
+# made or removed.
+! exec git strand snapshot create topic
+stderr '^git-strand: invalid snapshot ref ''topic'': a snapshot is named by its ref, as refs/strand/snapshots/topic, '
+stderr '^See ''git-strand snapshot create -h''\.$'
+! stdout .
+! exec git strand snapshot remove refs/heads/main
+stderr '^git-strand: invalid snapshot ref ''refs/heads/main'': a snapshot is outside of refs/heads, refs/tags, refs/remotes, '
+stderr '^See ''git-strand snapshot remove -h''\.$'
+! exec git strand snapshot create refs/heads/tried
+! exec git strand snapshot create refs/pull/1/head
+! exec git strand snapshot create refs/exps/ab/cdef/tried
+! exec git strand snapshot create refs/tried
+! exec git strand snapshot remove refs/strand/../heads/main
+stderr '^git-strand: invalid snapshot ref ''refs/strand/\.\./heads/main'': '
+exec git for-each-ref refs/heads/tried refs/pull refs/exps refs/tried
+! stdout .
+exec git rev-parse --verify --quiet refs/heads/main
+
+# A symbolic ref is the ref that the command is given, and not the one that
+# it names: no branch is made through one, and none is removed with one.
+exec git symbolic-ref refs/strand/snapshots/link refs/heads/linked
+! exec git strand snapshot create refs/strand/snapshots/link
+stderr 'refs/strand/snapshots/link'
+! stdout .
+exec git for-each-ref refs/heads/linked
+! stdout .
+exec git symbolic-ref refs/strand/snapshots/link
+stdout '^refs/heads/linked$'
+exec git symbolic-ref refs/strand/snapshots/link refs/heads/main
+exec git strand snapshot remove refs/strand/snapshots/link
+stderr '^Removed refs/strand/snapshots/link '
+exec git rev-parse --verify --quiet refs/heads/main
+exec git for-each-ref refs/strand/snapshots/link
+! stdout .
+! exec git symbolic-ref --quiet refs/strand/snapshots/link
+
+# Where an ordinary "git fetch" prunes the snapshots, it removes one that is not
+# pushed. "create" says so as it makes one, and git does it.
+exec git init --quiet --bare $WORK/pruned.git
+exec git remote add pruned file://$WORK/pruned.git
+exec git config remote.pruned.fetch +refs/strand/*:refs/strand/*
+exec git config fetch.prune true
+exec git strand snapshot create refs/strand/snapshots/pruned
+stderr '^Warning: remote\.pruned\.fetch is ''\+refs/strand/\*:refs/strand/\*'' and git prunes, so every "git fetch" from there removes refs/strand/snapshots/pruned here until it is pushed\.'
+stdout -count=1 '^[0-9a-f]+$'
+exec git fetch --quiet pruned
+! exec git rev-parse --verify --quiet refs/strand/snapshots/pruned
+
+-- app/.gitignore --
+.env
+-- app/app.txt --
+old
+-- new.txt --
+new
+-- newer.txt --
+newer
+-- status.txt --
+ M app.txt
+?? untracked.txt
+-- include.txt --
+/docs/local.txt
+/.worktrees/
+-- sign --
+#!/bin/sh
+# git runs this as it runs gpg: what to sign is on standard input, and the
+# line on standard error says that it was signed.
+cat >/dev/null
+printf '%s\n' '-----BEGIN PGP SIGNATURE-----' '' 'not a signature' '-----END PGP SIGNATURE-----'
+printf '\n[GNUPG:] SIG_CREATED \n' >&2

@@ -1,0 +1,302 @@
+# Several people push to one remote, as docs/usage.md shows it. Each of them
+# makes snapshots below a place of their own, by the refs that they give, so
+# all of them use the same names there. Each one gets the records and the
+# snapshots of all, and "git strand record list" prints the same lines for
+# everybody.
+
+exec git init --quiet --bare remote.git
+exec git init --quiet seed
+exec git -C seed add --all
+exec git -C seed commit --quiet -m seed
+exec git -C seed push --quiet $WORK/remote.git main
+exec git clone --quiet file://$WORK/remote.git alice
+exec git clone --quiet file://$WORK/remote.git bob
+exec git clone --quiet file://$WORK/remote.git carol
+
+# Before anybody has added a record, there are none to get, which is no
+# failure. A remote that does not answer is one.
+exec git -C alice strand record fetch origin
+exec git -C alice for-each-ref refs/notes
+! stdout .
+exec git clone --quiet file://$WORK/remote.git lost
+exec git -C lost remote set-url origin file://$WORK/gone.git
+! exec git -C lost strand record fetch origin
+
+exec sh person.sh alice 0.3 refs/strand/snapshots/alice/exp/1
+exec sh person.sh bob 0.2 refs/strand/snapshots/bob/exp/1
+exec sh person.sh carol 0.4 refs/strand/snapshots/carol/exp/1
+exec git -C remote.git for-each-ref --format=%(refname) refs/strand refs/notes
+cmp stdout refs.txt
+
+# With the records alone, a clone prints those of its own snapshot. Bob has
+# the record of Alice, who pushed before him.
+cd $WORK/bob
+exec git strand record list
+stdout -count=1 '^\{"commit"'
+stdout '"refs":\["refs/strand/snapshots/bob/exp/1"\],"schema":"any\.json","record":\{"by":"bob","rate":0\.2\}\}$'
+stderr '^refs/notes/strand/records: 1 record is left out, as its commit is not in this repository$'
+
+# With the snapshots of everybody, each clone prints every record, with the
+# ref of its snapshot, whoever has made it.
+cd $WORK
+exec sh everything.sh alice
+exec sh everything.sh bob
+exec sh everything.sh carol
+cmp alice.list bob.list
+cmp bob.list carol.list
+exec sh -c 'sed "s/\"commit\":\"[0-9a-f]*\"/\"commit\":\"ID\"/" alice.list | sort'
+cmp stdout want.txt
+
+# git takes a ref as the list prints it, and so do the commands here: Bob goes
+# on from what Alice tried, and removes his copy of her snapshot.
+cd $WORK/bob
+exec sh -c 'git strand record list | sed -n "s/.*\"refs\":\[\"\([^\"]*\)\"\].*\"by\":\"alice\".*/\1/p" >$WORK/best'
+exec cat $WORK/best
+stdout '^refs/strand/snapshots/alice/exp/1$'
+exec sh -c 'git merge --quiet --ff-only "$(cat "$WORK/best")"'
+cmp rate.txt $WORK/alice.txt
+exec sh -c 'git strand snapshot remove "$(cat "$WORK/best")"'
+stderr '^Removed refs/strand/snapshots/alice/exp/1 '
+# The fetch brings it back, and keeps a snapshot that Bob has not pushed yet,
+# which a "git fetch" removes with fetch.prune set.
+exec git update-ref refs/strand/snapshots/bob/exp/local HEAD
+exec git -c fetch.prune=true strand snapshot fetch origin 'refs/strand/snapshots/*'
+exec git rev-parse --verify --quiet refs/strand/snapshots/alice/exp/1
+exec git strand snapshot remove refs/strand/snapshots/bob/exp/local
+stderr '^Removed refs/strand/snapshots/bob/exp/local '
+
+# git has either a ref or refs below it under one name. Where the snapshots
+# of Alice are, there is no snapshot at the place that they are below.
+cd $WORK/carol
+! exec git strand snapshot create refs/strand/snapshots/alice
+stderr 'refs/strand/snapshots/alice'
+! stdout .
+# Where they are not, there is, and the remote refuses whichever comes second:
+# that snapshot, if the person has pushed, and else what the person pushes,
+# until the snapshot is deleted there.
+exec git clone --quiet file://$WORK/remote.git $WORK/dana
+cd $WORK/dana
+exec git strand snapshot create refs/strand/snapshots/bob
+! exec git strand snapshot push origin refs/strand/snapshots/bob
+exec git strand snapshot create refs/strand/snapshots/frank
+exec git strand snapshot push origin refs/strand/snapshots/frank
+exec git clone --quiet file://$WORK/remote.git $WORK/frank
+cd $WORK/frank
+exec git strand snapshot create refs/strand/snapshots/frank/exp/1
+! exec git strand snapshot push origin refs/strand/snapshots/frank/exp/1
+exec git -C $WORK/dana push --quiet origin --delete refs/strand/snapshots/frank
+exec git strand snapshot push origin refs/strand/snapshots/frank/exp/1
+# Whoever has fetched it gets all others, and is told what to remove.
+cd $WORK/dana
+exec git strand snapshot remove refs/strand/snapshots/bob
+exec sh -c 'git strand snapshot fetch origin "refs/strand/snapshots/*"; test $? -eq 5'
+stderr '^Fetched refs/strand/snapshots/bob/exp/1 '
+stderr '^  refs/strand/snapshots/frank/exp/1: refs/strand/snapshots/frank is a ref here$'
+stderr '^All others are fetched\.$'
+stderr '^To make room for one, remove what is in its place here, and fetch again\. '
+stderr '^A snapshot goes with: git strand snapshot remove <ref>$'
+exec git strand snapshot remove refs/strand/snapshots/frank
+exec git strand snapshot fetch origin 'refs/strand/snapshots/*'
+stderr '^Fetched refs/strand/snapshots/frank/exp/1 '
+
+# Somebody keeps snapshots in another place. The fetch of refs/strand/snapshots
+# does not bring them, and the list leaves out their records.
+cd $WORK
+exec git clone --quiet file://$WORK/remote.git erin
+exec sh person.sh erin 0.1 refs/erin/exp/1
+cd $WORK/dana
+exec git strand record fetch origin
+exec git strand snapshot fetch origin 'refs/strand/snapshots/*'
+exec git strand record list
+stdout -count=3 '^\{"commit"'
+stderr '^refs/notes/strand/records: 1 record is left out, as its commit is not in this repository$'
+# The refs of the remote whose commits are not here say where to fetch from.
+exec sh $WORK/missing.sh
+stdout -count=1 '^refs/'
+stdout '^refs/erin/exp/1$'
+exec git strand snapshot fetch origin 'refs/erin/*'
+exec sh $WORK/missing.sh
+! stdout .
+exec git strand record list
+stdout -count=4 '^\{"commit"'
+stdout '"refs":\["refs/erin/exp/1"\],"schema":"any\.json","record":\{"by":"erin","rate":0\.1\}\}$'
+! stderr .
+# A partial clone is asked, and does not fetch what it is asked about.
+exec git -C $WORK/remote.git config uploadpack.allowFilter true
+exec git -C $WORK/remote.git config uploadpack.allowAnySHA1InWant true
+exec git clone --quiet --filter=blob:none file://$WORK/remote.git $WORK/partial
+cd $WORK/partial
+exec sh $WORK/missing.sh
+stdout '^refs/erin/exp/1$'
+stdout '^refs/strand/snapshots/alice/exp/1$'
+cd $WORK/dana
+
+# A remote that does not answer has not nothing missing. Where a session goes on
+# with the snapshots that it got, it does not go on without them.
+exec git remote set-url origin file://$WORK/gone.git
+exec sh -c 'git strand snapshot fetch origin "refs/strand/snapshots/*"; test $? -eq 1'
+! exec sh $WORK/missing.sh
+! stdout .
+! exec sh $WORK/here-only.sh
+! stdout .
+exec git remote set-url origin file://$WORK/remote.git
+
+# A snapshot with one part before its name changes what a short name means.
+# With refs/origin/main, origin/main is this snapshot, and no longer the
+# branch main of the remote. git warns of that, and the command that is given
+# the name passes it on.
+cd $WORK/carol
+cp $WORK/alice.txt rate.txt
+exec git strand snapshot create refs/origin/main
+exec git strand record add --schema any.json origin/main '{"by":"carol","rate":0.3}'
+stderr -count=1 'origin/main'
+stdout -count=1 '^.'
+exec git strand record list
+stdout '"refs":\["refs/origin/main"\],"schema":"any\.json","record":\{"by":"carol","rate":0\.3\}\}$'
+exec git strand record add --schema any.json refs/remotes/origin/main '{"by":"carol","rate":0}'
+! stderr .
+
+# A snapshot of a working tree without changes is HEAD itself, which is the
+# commit of others as well. Each line names the refs of both, and one takes out
+# a record of their own, and none of the others.
+exec git clone --quiet file://$WORK/remote.git $WORK/gina
+cd $WORK/gina
+exec git strand snapshot create refs/strand/snapshots/gina/exp/0
+stderr 'which is HEAD\.$'
+exec git strand record add --schema any.json refs/strand/snapshots/gina/exp/0 '{"by":"gina","rate":0}'
+cp stdout $WORK/gina.id
+exec git -C $WORK/alice strand record add --schema any.json main '{"by":"alice","rate":0}'
+exec git -C $WORK/alice strand record push origin
+exec git strand record push origin
+! stderr .
+exec sh -c 'git strand record remove refs/strand/snapshots/gina/exp/0 "$(cat "$WORK/gina.id")"'
+exec git strand record push origin
+exec git -C $WORK/alice strand record fetch origin
+exec git -C $WORK/alice notes --ref=strand/records show main
+stdout '"by":"alice","rate":0'
+! stdout gina
+exec git strand snapshot fetch origin refs/strand/snapshots/alice/exp/1
+exec git merge --quiet --ff-only refs/strand/snapshots/alice/exp/1
+exec git strand snapshot remove refs/strand/snapshots/alice/exp/1
+cp $WORK/gina.txt rate.txt
+
+# Gina makes a snapshot at the ref of Alice, on top of the snapshot of Alice.
+# A plain push would move that one on the remote, to a commit that comes
+# after it. The push that only makes a ref is refused, and for the one who
+# has pushed the snapshot, everything is up to date.
+exec git -C $WORK/remote.git rev-parse refs/strand/snapshots/alice/exp/1
+cp stdout $WORK/alice.id
+exec git strand snapshot create refs/strand/snapshots/alice/exp/1
+! exec git strand snapshot push origin refs/strand/snapshots/alice/exp/1
+stderr '^git-strand: origin has another commit, and a snapshot is not moved; take another ref:$'
+exec git -C $WORK/remote.git rev-parse refs/strand/snapshots/alice/exp/1
+cmp stdout $WORK/alice.id
+exec git -C $WORK/alice strand snapshot push origin refs/strand/snapshots/alice/exp/1
+stderr 'Everything up-to-date'
+exec git strand snapshot remove refs/strand/snapshots/alice/exp/1
+
+# Alice uses her ref again, though it was pushed: "create" says how, and that
+# it is for a snapshot that nobody has fetched. Bob has, and keeps the commit
+# that it was: his fetch says so from then on, until he removes the snapshot.
+cd $WORK/alice
+cp $WORK/gina.txt rate.txt
+! exec git strand snapshot create refs/strand/snapshots/alice/exp/1
+stderr '^To use the ref again, first: git strand snapshot remove refs/strand/snapshots/alice/exp/1$'
+stderr '^Take another ref if the snapshot was pushed: whoever has fetched it keeps the commit that it was\.$'
+exec git strand snapshot remove refs/strand/snapshots/alice/exp/1
+exec git push --quiet origin --delete refs/strand/snapshots/alice/exp/1
+exec git strand snapshot create refs/strand/snapshots/alice/exp/1
+exec git strand snapshot push origin refs/strand/snapshots/alice/exp/1
+cd $WORK/bob
+! exec git strand snapshot fetch origin 'refs/strand/snapshots/*'
+stderr '^  refs/strand/snapshots/alice/exp/1: it is [0-9a-f]+ there, and [0-9a-f]+ here$'
+exec git rev-parse refs/strand/snapshots/alice/exp/1
+cmp stdout $WORK/alice.id
+exec git strand snapshot remove refs/strand/snapshots/alice/exp/1
+exec git strand snapshot fetch origin 'refs/strand/snapshots/*'
+exec git rev-parse refs/strand/snapshots/alice/exp/1
+! cmp stdout $WORK/alice.id
+
+# A snapshot that is deleted on the remote stays where it was fetched. What
+# is here and not there is listed, with what is not pushed yet.
+exec git -C $WORK/alice push --quiet origin --delete refs/strand/snapshots/alice/exp/1
+exec git update-ref refs/strand/snapshots/bob/exp/local HEAD
+exec git strand snapshot fetch origin 'refs/strand/snapshots/*'
+exec sh $WORK/here-only.sh
+cp stdout $WORK/sh.txt
+exec cut -f2 $WORK/sh.txt
+cmp stdout $WORK/here-only.txt
+exec sh $WORK/missing.sh
+stdout '^refs/erin/exp/1$'
+cp stdout $WORK/missing.txt
+# What one person does ends where a line cannot go on, and nowhere else. A
+# record that is refused is not pushed, and the script fails.
+exec git init --quiet --bare $WORK/other.git
+exec git clone --quiet file://$WORK/remote.git $WORK/henry
+exec git -C $WORK/henry remote set-url origin file://$WORK/other.git
+exec git -C $WORK/henry push --quiet origin main main:refs/strand/snapshots/henry/exp/2
+exec sh -c 'cd $WORK && ! sh person.sh henry x refs/strand/snapshots/henry/exp/1'
+exec git -C $WORK/other.git for-each-ref --format=%(refname) refs/strand refs/notes
+cmp stdout $WORK/other.txt
+# A snapshot that the remote does not take does not end it: the record is
+# pushed, and that push says what nobody else can get.
+exec sh -c 'cd $WORK && sh person.sh henry 0.7 refs/strand/snapshots/henry/exp/2'
+stderr '^git-strand: origin has another commit, and a snapshot is not moved; take another ref:$'
+stderr '^  [0-9a-f]+ refs/strand/snapshots/henry/exp/2, which is another commit there$'
+exec git -C $WORK/other.git notes --ref=strand/records list
+stdout -count=1 '^[0-9a-f]+ [0-9a-f]+$'
+
+# So does zsh, where macOS has it.
+[!exec:zsh] stop
+exec zsh -f $WORK/here-only.sh
+cmp stdout $WORK/sh.txt
+exec zsh -f $WORK/missing.sh
+cmp stdout $WORK/missing.txt
+
+-- seed/rate.txt --
+0
+-- seed/any.json --
+{"$schema": "https://json-schema.org/draft/2020-12/schema"}
+-- alice.txt --
+0.3
+-- gina.txt --
+0.5
+-- person.sh --
+# person.sh <person> <rate> <ref>: what one person does, with a snapshot at
+# the ref, as docs/usage.md has it.
+cd "$WORK/$1" || exit
+echo "$2" >rate.txt
+ref=$3
+commit=$(git strand snapshot create "$ref") || exit
+git checkout --quiet -- rate.txt
+git strand snapshot push origin "$ref"
+git strand record add --schema any.json "$commit" "{\"by\":\"$1\",\"rate\":$2}" &&
+  git strand record push origin
+-- everything.sh --
+# everything.sh <person>: the records and the snapshots of everybody, and the
+# list of them.
+cd "$WORK/$1" || exit
+git strand record fetch origin || exit
+git strand snapshot fetch origin 'refs/strand/snapshots/*' || [ $? -eq 5 ] || exit
+git strand record list >"$WORK/$1.list"
+-- other.txt --
+refs/strand/snapshots/henry/exp/1
+refs/strand/snapshots/henry/exp/2
+-- here-only.sh --
+there=$(git ls-remote origin 'refs/strand/snapshots/*') || exit
+git for-each-ref --format='%(objectname)%09%(refname)' refs/strand/snapshots | grep -vxF "$there"
+-- here-only.txt --
+refs/strand/snapshots/alice/exp/1
+refs/strand/snapshots/bob/exp/local
+-- missing.sh --
+refs=$(git ls-remote origin) || exit
+printf '%s\n' "$refs" | while read -r commit ref; do GIT_NO_LAZY_FETCH=1 git cat-file -e "$commit" 2>/dev/null || echo "$ref"; done
+-- refs.txt --
+refs/notes/strand/records
+refs/strand/snapshots/alice/exp/1
+refs/strand/snapshots/bob/exp/1
+refs/strand/snapshots/carol/exp/1
+-- want.txt --
+{"commit":"ID","id":"44b9449700390feb56eaa6456a5526870b6a372f7295c693cd61de7343913159","refs":["refs/strand/snapshots/carol/exp/1"],"schema":"any.json","record":{"by":"carol","rate":0.4}}
+{"commit":"ID","id":"9951519e1ccca1f77a5971e7caea7caffc4b928cc7a0ff9b27eb90058510945e","refs":["refs/strand/snapshots/alice/exp/1"],"schema":"any.json","record":{"by":"alice","rate":0.3}}
+{"commit":"ID","id":"b6a15ff67bef9e18e9be148b16a204818e594c577c161a004d3ca0303b6a37a9","refs":["refs/strand/snapshots/bob/exp/1"],"schema":"any.json","record":{"by":"bob","rate":0.2}}

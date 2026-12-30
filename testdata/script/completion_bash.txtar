@@ -1,0 +1,97 @@
+# Drives bash's programmable completion the way pressing TAB does: bash calls
+# the function registered for the first word of the command line.
+[!exec:bash] skip 'bash is not installed'
+[!git-bash-completion] skip 'bash-completion and git''s completion for it are not installed'
+
+# The script sourced in the shell, as from a .bashrc.
+exec git strand completion bash
+cp stdout git-strand.bash
+exec bash --norc --noprofile sourced.bash
+cmp stdout want.txt
+
+# Pressing TAB only asks git-strand for candidates. It does not run a command
+# substitution that is on the command line, and does not write to the target
+# of a redirection, as evaluating the command line would.
+exec bash --norc --noprofile hostile.bash
+cmp stdout want-hostile.txt
+! exists substituted
+! exists redirected
+! exists --generate-shell-completion
+
+# The script installed as a file. Nothing sources it: bash-completion loads
+# "git-strand" for the binary, and git's completion loads it for "git strand".
+mkdir data/bash-completion/completions
+cp git-strand.bash data/bash-completion/completions/git-strand
+env XDG_DATA_HOME=$WORK/data
+exec bash --norc --noprofile installed.bash
+cmp stdout want-installed.txt
+
+-- try.bash --
+# try <word>...: completes the last word and prints the candidates.
+# LIST=1 try ...: as when bash lists the candidates instead of inserting one.
+try() {
+  COMP_WORDS=("$@")
+  COMP_CWORD=$(( $# - 1 ))
+  COMP_LINE="$*"
+  COMP_POINT=${#COMP_LINE}
+  COMP_TYPE=9
+  if [[ -n "${LIST:-}" ]]; then COMP_TYPE=63; fi
+  COMPREPLY=()
+  local spec fn
+  spec=$(complete -p "$1" 2>/dev/null) || { _completion_loader "$1"; spec=$(complete -p "$1"); }
+  fn=$(sed -n 's/.* -F \([^ ]*\) .*/\1/p' <<<"$spec")
+  "$fn" "$1" "${COMP_WORDS[COMP_CWORD]}" "${COMP_WORDS[COMP_CWORD-1]}"
+  echo "$*<TAB> -> ${COMPREPLY[*]}"
+}
+-- sourced.bash --
+source "$GIT_BASH_COMPLETION"
+source git-strand.bash
+source try.bash
+try git-strand ''
+try git strand ''
+try git strand comp
+try git strand completion ''
+try git strand man --
+try git -C / strand ''
+try git -c a.b=c strand completion ''
+LIST=1 try git strand comp
+# What git-strand prints: "<candidate>:<description>", with "\:" for a colon in the candidate.
+candidates() { printf '%s\n' 'refs\:heads:branches: local' 'plain' 'a\:b\:c'; }
+COMP_TYPE=63 __git_strand_complete candidates ''
+printf '%s\n' "${COMPREPLY[@]}"
+-- hostile.bash --
+source "$GIT_BASH_COMPLETION"
+source git-strand.bash
+source try.bash
+try git-strand '$(touch substituted)' ''
+try git strand '"$(touch substituted)"' ''
+try git-strand completion '>' redirected ''
+try git strand completion '>' redirected ''
+# The target of a redirection is a file name, which bash completes itself.
+try git strand completion '>' redir
+-- installed.bash --
+source "$BASH_COMPLETION"
+source try.bash
+try git strand ''
+try git-strand ''
+-- want.txt --
+git-strand <TAB> -> worktree snapshot record man help completion
+git strand <TAB> -> worktree snapshot record man help completion
+git strand comp<TAB> -> completion
+git strand completion <TAB> -> bash zsh fish help
+git strand man --<TAB> -> --help --verbose
+git -C / strand <TAB> -> worktree snapshot record man help completion
+git -c a.b=c strand completion <TAB> -> bash zsh fish help
+git strand comp<TAB> -> completion  -- print a shell completion script
+refs:heads  -- branches: local
+plain
+a:b:c
+-- want-hostile.txt --
+git-strand $(touch substituted) <TAB> -> worktree snapshot record man help completion
+git strand "$(touch substituted)" <TAB> -> worktree snapshot record man help completion
+git-strand completion > redirected <TAB> -> bash zsh fish help
+git strand completion > redirected <TAB> -> bash zsh fish help
+git strand completion > redir<TAB> -> 
+-- want-installed.txt --
+git strand <TAB> -> worktree snapshot record man help completion
+git-strand <TAB> -> worktree snapshot record man help completion
