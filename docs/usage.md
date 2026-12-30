@@ -357,6 +357,23 @@ Leave `git notes prune` alone. It takes out the records of every commit that is 
 
 ### The records of one commit, and records to take out
 
+With the name of a commit, `git strand record list` prints the records of that commit and of no other. It reads that one note, however many records the repository has:
+
+```sh
+git strand record list refs/strand/snapshots/exp-a/1
+git strand record list main refs/strand/snapshots/exp-a/1     # those of both
+```
+
+A name is read as git reads it, and is that of one commit: an annotated tag is the commit that it names. A name of no commit is a failure, and a commit without records is none.
+
+With `--stdin`, the lines of standard input are names as well, which is how the records of a range are listed:
+
+```sh
+git rev-list main..refs/strand/snapshots/exp-a/1 | git strand record list --stdin
+```
+
+A range without commits has no records, and the command prints nothing for it. Do not write `$(git rev-list ...)` or `xargs` where the names go: without a commit, that is `git strand record list` with no name, which prints the records of all commits, and a loop that takes out what it is given then takes out all of them.
+
 To take a record out, give `git strand record remove` its commit and its id, as the list has them:
 
 ```sh

@@ -351,8 +351,8 @@ The record is in this repository alone until "git strand record push" publishes 
 .TP
 \fB\-\-schema\fR=\fI<path>\fR
 Check the record against the schema at path in the commit, which has to be given.
-.SS "record list"
-Print the records of all commits as JSON Lines.
+.SS "record list [\-\-stdin] [<commit\-ish>...]"
+Print the records of all commits, or of the commits named, as JSON Lines.
 .PP
 Prints every record on standard output as JSON Lines: one JSON object on each line, and no array around them.
 .PP
@@ -363,6 +363,26 @@ Prints every record on standard output as JSON Lines: one JSON object on each li
 .RE
 .PP
 "commit" is the full id of the commit that the record is on, "id" is the id of the record, which "git strand record remove" takes, "refs" are the refs that are this commit, "schema" is the path of the schema that the record was added with, and "record" is the record as it is stored.
+.PP
+With <commit\-ish>, the command prints the records of the commits that are named, and of no others. It reads the notes of these commits alone, however many records the repository has:
+.PP
+.RS "4"
+.nf
+git strand record list refs/strand/snapshots/exp\-a/1
+.fi
+.RE
+.PP
+A name is read as git reads it, and is that of one commit. If a name is that of no commit, the command fails and prints nothing. A commit without records is no failure.
+.PP
+With \-\-stdin, each line of standard input is a name as well, so the commits of a range are what "git rev\-list" prints:
+.PP
+.RS "4"
+.nf
+git rev\-list main..refs/strand/snapshots/exp\-a/1 | git strand record list \-\-stdin
+.fi
+.RE
+.PP
+Without a name, the command then prints nothing: a range without commits is not all commits. So do not put "$(git rev\-list ...)" or xargs in the place of the names. With no name left, that is the command without names, which prints the records of all commits, and a loop that takes out what is printed takes out all of them.
 .PP
 The id of a record is the SHA\-256 of its line in the note of the commit. It is in full, and the same in every repository. A program that reads JSON gives it back as it is, and need not do so with the record: jq writes a number as 3e\-4, and a text with an escape in it, in another way. The lines are in the order of the commit ids, and those of one commit in the order of its note. Sorting and choosing are left to the reader:
 .PP
@@ -381,6 +401,9 @@ The refs are all refs of the repository that are the commit, by their full names
 The note of a commit that has more than 100 MiB is not read: it is named on standard error, its records are left out, and the exit status is 1 as well. "git strand record add" makes no such note. "git strand record fetch" can make one, of the records that two repositories have for one commit, and so can "git notes". "git strand record remove" takes a record out of it.
 .PP
 A record whose commit is not in the repository is left out as well, as its schema is gone with the commit, and standard error says how many such records there are. That is no failure, and the exit status is not 1 for it: nothing is wrong with these records. A commit is not in the repository if the records were fetched and the commit was not, or if it was that of a snapshot that is removed and git has pruned it since, as "git gc" does by itself. "git strand snapshot fetch" gets the snapshots of others in the first case. In the second, the records can stay as they are.
+.TP
+\fB\-\-stdin\fR
+Read names of commits from standard input as well, one on each line, and print nothing if there is no name.
 .SS "record remove <commit\-ish> <id>"
 Take a record out of the records of a commit.
 .PP
@@ -388,7 +411,7 @@ Takes the record with <id> out of those of the commit that <commit\-ish> names. 
 .PP
 .RS "4"
 .nf
-git strand record list
+git strand record list refs/strand/snapshots/exp\-a/1
 git strand record remove refs/strand/snapshots/exp\-a/1 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08
 .fi
 .RE

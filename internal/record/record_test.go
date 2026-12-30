@@ -93,6 +93,15 @@ func list(t *testing.T, repo gittest.Repo) (out, messages string, err error) {
 	return stdout.String(), stderr.String(), err
 }
 
+// listOf returns what ListOf prints for the commits of repo that commitishes
+// name.
+func listOf(t *testing.T, repo gittest.Repo, commitishes ...string) (out, messages string, err error) {
+	t.Helper()
+	var stdout, stderr bytes.Buffer
+	err = record.ListOf(t.Context(), gitIn(repo.Dir), commitishes, &stdout, &stderr)
+	return stdout.String(), stderr.String(), err
+}
+
 func TestCheckReturnsTheRecordOnOneLine(t *testing.T) {
 	tests := []struct{ name, text, want string }{
 		{name: "nothing in it", text: `{}`, want: `{}`},
@@ -957,6 +966,123 @@ func TestListPrintsNothingWithoutRecords(t *testing.T) {
 	}
 }
 
+// With names, List prints the records of the commits that they are, and of
+// no others, in the order that it has without names.
+func TestListPrintsTheRecordsOfTheCommitsThatAreNamed(t *testing.T) {
+	repo := recorded(t)
+	first := repo.Commit("first")
+	second := repo.Commit("second")
+	third := repo.Commit("third")
+	repo.Git("update-ref", "refs/strand/snapshots/exp-a/1", second)
+	repo.Git("tag", "-a", "-m", "v1", "v1", first)
+	add(t, repo, first, rec(`"n":1`))
+	add(t, repo, second, rec(`"n":2`))
+	add(t, repo, second, rec(`"n":3`))
+
+	of := map[string]string{
+		first:  printed(repo, first, kept(`"n":1`)),
+		second: printed(repo, second, kept(`"n":2`)) + printed(repo, second, kept(`"n":3`)),
+	}
+	both := []string{first, second}
+	slices.Sort(both)
+	all := of[both[0]] + of[both[1]]
+	if out, messages, err := list(t, repo); out != all || messages != "" || err != nil {
+		t.Errorf("List printed\n%sand told the user %q, with error %v; want\n%s", out, messages, err, all)
+	}
+	for _, tt := range []struct {
+		name        string
+		commitishes []string
+		want        string
+	}{
+		// A range without commits is not all commits.
+		{"no name", nil, ""},
+		{"a ref", []string{"refs/strand/snapshots/exp-a/1"}, of[second]},
+		{"an id", []string{first}, of[first]},
+		{"an annotated tag is its commit", []string{"v1"}, of[first]},
+		{"what git reads as a commit", []string{"HEAD~1", "HEAD^^"}, all},
+		{"a commit twice", []string{second, "refs/strand/snapshots/exp-a/1", "HEAD~1"}, of[second]},
+		{"a commit without records", []string{third}, ""},
+		{"with one without records", []string{third, first}, of[first]},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			out, messages, err := listOf(t, repo, tt.commitishes...)
+			if out != tt.want || messages != "" || err != nil {
+				t.Errorf("List printed\n%sand told the user %q, with error %v; want\n%s", out, messages, err, tt.want)
+			}
+		})
+	}
+}
+
+// A name that is misspelt is no commit without records.
+func TestListFailsForANameOfNoCommit(t *testing.T) {
+	repo := recorded(t)
+	first := repo.Commit("first")
+	tree := repo.Git("rev-parse", first+"^{tree}")
+	for _, withRecords := range []bool{false, true} {
+		if withRecords {
+			add(t, repo, first, rec(`"n":1`))
+		}
+		for _, name := range []string{"nosuch", tree, strings.Repeat("1", 40), "", "--all", first + ".." + first} {
+			out, messages, err := listOf(t, repo, first, name)
+			if want := "'" + name + "' names no commit"; err == nil || err.Error() != want || out != "" || messages != "" {
+				t.Errorf("List(%q) with records %t printed %q and %q, with error %v; want %q and nothing else", name, withRecords, out, messages, err, want)
+			}
+		}
+	}
+}
+
+// The names can be the commits of a range: one git reads them all, and says
+// what it warns of a name.
+func TestListOfReadsManyNamesAndShowsWhatGitWarnsOfThem(t *testing.T) {
+	repo := recorded(t)
+	base := repo.Commit("base")
+	repo.Git("update-ref", "refs/remotes/origin/main", base)
+	add(t, repo, base, rec(`"n":1`))
+	names := make([]string, 0, 2001)
+	for range 2000 {
+		repo.Git("commit", "--quiet", "--allow-empty", "-m", "more")
+		names = append(names, "HEAD~"+fmt.Sprint(len(names)))
+	}
+	tried := repo.Git("rev-parse", "HEAD")
+	repo.Git("update-ref", "refs/origin/main", tried)
+	add(t, repo, tried, rec(`"n":2`))
+	var out, messages, warnings bytes.Buffer
+	g := git.New(proc.Runner{Stderr: &warnings}).In(repo.Dir)
+
+	if err := record.ListOf(t.Context(), g, append(names, base), &out, &messages); err != nil {
+		t.Fatal(err)
+	}
+	both := []string{printed(repo, base, kept(`"n":1`)), printed(repo, tried, kept(`"n":2`))}
+	slices.Sort(both)
+	if got := out.String(); got != both[0]+both[1] || messages.Len() != 0 || warnings.Len() != 0 {
+		t.Errorf("ListOf printed\n%sand %q, and git warned %q; want the two records", got, messages.String(), warnings.String())
+	}
+
+	// git takes origin/main for the ref that is no branch of a remote.
+	out.Reset()
+	if err := record.ListOf(t.Context(), g, []string{"origin/main"}, &out, &messages); err != nil {
+		t.Fatal(err)
+	}
+	if got := out.String(); got != printed(repo, tried, kept(`"n":2`)) {
+		t.Errorf("ListOf(origin/main) printed %q, want the record of %s", got, tried)
+	}
+	if got := warnings.String(); !strings.Contains(got, "origin/main") || strings.Count(got, "\n") != 1 {
+		t.Errorf("the user was told %q, want the one line of git on the name origin/main", got)
+	}
+
+	// Nothing of git where a name is no commit: the error says it.
+	warnings.Reset()
+	out.Reset()
+	tree := repo.Git("rev-parse", "HEAD^{tree}")
+	for _, name := range []string{tree, "HEAD\nHEAD", "HEAD\x00"} {
+		err := record.ListOf(t.Context(), g, []string{"origin/main", name}, &out, &messages)
+		// As a terminal can show it: the name can be a line of another program.
+		if want := "'" + git.Printable(name) + "' names no commit"; err == nil || err.Error() != want || strings.ContainsAny(want, "\n\x00") || out.Len() != 0 || warnings.Len() != 0 {
+			t.Errorf("ListOf(%q) = %v, printed %q, and git warned %q; want %q alone", name, err, out.String(), warnings.String(), want)
+		}
+	}
+}
+
 // "git notes" writes a record that the commit has once more, in another way.
 // The records of a commit are a set: it is printed once, and goes at once.
 func TestARecordOnTwoLinesIsOne(t *testing.T) {
@@ -967,13 +1093,38 @@ func TestARecordOnTwoLinesIsOne(t *testing.T) {
 	repo.Git("notes", "--ref=strand/records", "append", "-m", `{"schema": "any.json", "record": {"n":1}}`, "-m", `{"record":{"n":1},"schema":"any.json"}`, commit)
 
 	want := printed(repo, commit, kept(`"n":1`)) + printed(repo, commit, kept(`"n":2`))
-	if out, messages, err := list(t, repo); out != want || messages != "" || err != nil {
-		t.Errorf("List printed\n%sand %q, with error %v; want\n%s", out, messages, err, want)
+	for _, names := range [][]string{nil, {commit}} {
+		out, messages, err := list(t, repo)
+		if names != nil {
+			out, messages, err = listOf(t, repo, names...)
+		}
+		if out != want || messages != "" || err != nil {
+			t.Errorf("List of %q printed\n%sand %q, with error %v; want\n%s", names, out, messages, err, want)
+		}
 	}
 	remove(t, repo, commit, rec(`"n":1`))
 	// The empty lines that "git notes append" has put in stay.
 	if got := strings.TrimSpace(repo.Git("notes", "--ref=strand/records", "show", commit)); got != kept(`"n":2`) {
 		t.Errorf("the note is %q", got)
+	}
+}
+
+// The notes of the other commits are not read: what is wrong with them is
+// said where they are asked for.
+func TestListOfACommitLooksAtNoOtherNote(t *testing.T) {
+	repo := recorded(t)
+	first := repo.Commit("first")
+	second := repo.Commit("second")
+	add(t, repo, first, rec(`"n":1`))
+	repo.Git("notes", "--ref=strand/records", "add", "-m", "no record", second)
+	repo.Git("notes", "--ref=strand/records", "add", "-m", "no record", repo.Git("rev-parse", first+"^{tree}"))
+
+	if out, messages, err := listOf(t, repo, first); out != printed(repo, first, kept(`"n":1`)) || messages != "" || err != nil {
+		t.Errorf("List of the first printed %q and %q, with error %v", out, messages, err)
+	}
+	out, messages, err := listOf(t, repo, second)
+	if invalid, ok := errors.AsType[*record.InvalidError](err); !ok || invalid.Lines != 1 || out != "" || !strings.Contains(messages, "line 1 of the note of "+second+" (line "+idOf("no record")+"): ") {
+		t.Errorf("List of the second printed %q and %q, with error %v; want the one line that is no record", out, messages, err)
 	}
 }
 

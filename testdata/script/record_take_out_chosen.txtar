@@ -15,7 +15,7 @@ exec git strand record add --schema any.json main~1 '{"run":"a","seed":3}'
 exec git strand record add --schema any.json main~1 '{"run":"c","seed":4}'
 
 # What jq prints for the first record is not what is stored.
-exec sh -c 'git strand record list | jq -c "select(.record.run == \"a\") | .record"'
+exec sh -c 'git strand record list main | jq -c "select(.record.run == \"a\") | .record"'
 ! stdout '3e-4'
 ! stdout 'u00e9'
 
@@ -37,12 +37,18 @@ cmp stdout $WORK/left.txt
 exec git notes --ref=strand/records show main~1
 cmp stdout $WORK/left-below.txt
 
+# The records of a range that has no commit are none, and none is taken out.
+exec sh $WORK/range.sh main..main
+! stdout .
+! stderr .
+exec git strand record list
+stdout -count=2 '^\{'
+
 # A record that "git notes" has written once more is printed once, so the
 # loop takes it out once. A line goes by what "sha256sum" prints for it as
 # well, also one that is no record.
 exec git notes --ref=strand/records append -m '{"schema": "any.json", "record": {"run":"c","seed":4}}' -m 'loss 0.12' main~1
-env run=c
-exec sh $WORK/chosen.sh
+exec sh $WORK/range.sh --no-walk main~1
 stderr -count=1 '^refs/notes/strand/records: line 5 of the note of [0-9a-f]+ \(line [0-9a-f]{64}\): not one JSON value: '
 ! stderr 'has no record'
 exec git notes --ref=strand/records show main~1
@@ -51,8 +57,8 @@ stdout '^loss 0\.12$'
 exec git strand record remove main~1 40c71f9d5bb3a1f5abb50d9cd541fc31b2a9d3ca292231eda26b3a83c1b84a81
 ! exec git notes --ref=strand/records show main~1
 
-# The list has the id of the record that is left.
-exec sh -c 'git strand record remove main "$(git strand record list | jq -r .id)"'
+# The list of one commit has the id for a record that is seen there.
+exec sh -c 'git strand record remove main "$(git strand record list main | jq -r .id)"'
 ! exec git notes --ref=strand/records show main
 
 -- app/any.json --
@@ -60,6 +66,12 @@ exec sh -c 'git strand record remove main "$(git strand record list | jq -r .id)
 -- chosen.sh --
 git strand record list |
   jq -r 'select(.record.run == env.run) | "\(.commit) \(.id)"' |
+  while read -r commit id; do git strand record remove "$commit" "$id" || exit; done
+-- range.sh --
+# range.sh <range>: takes out the records of the commits of a range, as "git
+# rev-list" takes it.
+git rev-list "$@" | git strand record list --stdin |
+  jq -r '"\(.commit) \(.id)"' |
   while read -r commit id; do git strand record remove "$commit" "$id" || exit; done
 -- left.txt --
 {"schema":"any.json","record":{"run":"b","seed":2}}

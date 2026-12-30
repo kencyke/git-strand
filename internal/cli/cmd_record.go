@@ -5,13 +5,17 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strings"
 
 	"github.com/urfave/cli/v3"
 
 	"github.com/kencyke/git-strand/internal/record"
 )
 
-const flagSchema = "schema"
+const (
+	flagSchema = "schema"
+	flagStdin  = "stdin"
+)
 
 func recordCommand() *cli.Command {
 	return &cli.Command{
@@ -183,7 +187,7 @@ func recordRemoveCommand() *cli.Command {
 		ArgsUsage: "<commit-ish> <id>",
 		Description: `Takes the record with <id> out of those of the commit that <commit-ish> names. <id> is what "git strand record list" prints for the record as "id", and what "git strand record add" has printed:
 
-    git strand record list
+    git strand record list refs/strand/snapshots/exp-a/1
     git strand record remove refs/strand/snapshots/exp-a/1 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08
 
 The id is written in full: its 64 digits, as they are printed. It is the SHA-256 of the line that the record is in the note of the commit, with its newline, so "sha256sum" prints it for a line of "git notes --ref=strand/records show <commit>" that "git strand record add" has written.
@@ -306,13 +310,29 @@ func readAll(ctx context.Context, in io.Reader) (string, error) {
 
 func recordListCommand() *cli.Command {
 	return &cli.Command{
-		Name:  "list",
-		Usage: "print the records of all commits as JSON Lines",
+		Name:      "list",
+		Usage:     "print the records of all commits, or of the commits named, as JSON Lines",
+		ArgsUsage: "[--stdin] [<commit-ish>...]",
+		Flags: []cli.Flag{
+			&cli.BoolFlag{Name: flagStdin, Usage: "read names of commits from standard input as well, one on each line, and print nothing if there is no name"},
+		},
 		Description: `Prints every record on standard output as JSON Lines: one JSON object on each line, and no array around them.
 
     {"commit":"1a2b3c4...","id":"9f86d08...","refs":["refs/strand/snapshots/exp-a/1"],"schema":"schemas/train.schema.yaml","record":{"metrics":{"loss":0.12},"seed":1}}
 
 "commit" is the full id of the commit that the record is on, "id" is the id of the record, which "git strand record remove" takes, "refs" are the refs that are this commit, "schema" is the path of the schema that the record was added with, and "record" is the record as it is stored.
+
+With <commit-ish>, the command prints the records of the commits that are named, and of no others. It reads the notes of these commits alone, however many records the repository has:
+
+    git strand record list refs/strand/snapshots/exp-a/1
+
+A name is read as git reads it, and is that of one commit. If a name is that of no commit, the command fails and prints nothing. A commit without records is no failure.
+
+With --stdin, each line of standard input is a name as well, so the commits of a range are what "git rev-list" prints:
+
+    git rev-list main..refs/strand/snapshots/exp-a/1 | git strand record list --stdin
+
+Without a name, the command then prints nothing: a range without commits is not all commits. So do not put "$(git rev-list ...)" or xargs in the place of the names. With no name left, that is the command without names, which prints the records of all commits, and a loop that takes out what is printed takes out all of them.
 
 The id of a record is the SHA-256 of its line in the note of the commit. It is in full, and the same in every repository. A program that reads JSON gives it back as it is, and need not do so with the record: jq writes a number as 3e-4, and a text with an escape in it, in another way. The lines are in the order of the commit ids, and those of one commit in the order of its note. Sorting and choosing are left to the reader:
 
@@ -328,7 +348,21 @@ The note of a commit that has more than 100 MiB is not read: it is named on stan
 
 A record whose commit is not in the repository is left out as well, as its schema is gone with the commit, and standard error says how many such records there are. That is no failure, and the exit status is not 1 for it: nothing is wrong with these records. A commit is not in the repository if the records were fetched and the commit was not, or if it was that of a snapshot that is removed and git has pruned it since, as "git gc" does by itself. "git strand snapshot fetch" gets the snapshots of others in the first case. In the second, the records can stay as they are.`,
 		Action: func(ctx context.Context, cmd *cli.Command) error {
-			return record.List(ctx, gitFrom(ctx), cmd.Root().Writer, cmd.Root().ErrWriter)
+			names := cmd.Args().Slice()
+			if cmd.Bool(flagStdin) {
+				text, err := readAll(ctx, cmd.Root().Reader)
+				if err != nil {
+					return fmt.Errorf("standard input: %w", err)
+				}
+				for line := range strings.Lines(text) {
+					names = append(names, strings.TrimSuffix(line, "\n"))
+				}
+			} else if len(names) == 0 {
+				return record.List(ctx, gitFrom(ctx), cmd.Root().Writer, cmd.Root().ErrWriter)
+			}
+			// With --stdin and no name, there is nothing to print: the
+			// names are all that another command has found.
+			return record.ListOf(ctx, gitFrom(ctx), names, cmd.Root().Writer, cmd.Root().ErrWriter)
 		},
 	}
 }

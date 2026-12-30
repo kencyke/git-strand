@@ -412,7 +412,11 @@ func commitOf(ctx context.Context, g git.Git, commitish string) (string, error) 
 // noCommitError reports that a name is that of no commit.
 type noCommitError struct{ commitish string }
 
-func (e *noCommitError) Error() string { return fmt.Sprintf("'%s' names no commit", e.commitish) }
+// The name is that of the user, and with ListOf it is what another program
+// has written: a terminal acts on what such a text can have.
+func (e *noCommitError) Error() string {
+	return fmt.Sprintf("'%s' names no commit", git.Printable(e.commitish))
+}
 
 // contentOf returns the text of the one note that git reads notes as, those of
 // one object, without its last newline, which a note may also lack.
@@ -903,6 +907,69 @@ func (e *InvalidError) Error() string {
 // counted in the InvalidError. Add makes no such note. A merge of the notes of
 // two repositories can, and so can "git notes".
 func List(ctx context.Context, g git.Git, out, messages io.Writer) error {
+	return list(ctx, g, nil, out, messages)
+}
+
+// ListOf is List for the commits that commitishes name: it writes their
+// records and no others, and reads no other note. A name of no commit is an
+// error, and nothing is written then.
+//
+// Without a name it writes nothing. That is what tells it from List: the
+// names can be what another command has found, as the commits of a range,
+// and a range without commits is not all commits.
+func ListOf(ctx context.Context, g git.Git, commitishes []string, out, messages io.Writer) error {
+	// The names first: one that is no commit is an error where there are no
+	// records as well.
+	wanted, err := commitsOf(ctx, g, commitishes)
+	if err != nil {
+		return err
+	}
+	return list(ctx, g, wanted, out, messages)
+}
+
+// commitsOf returns the ids of the commits that commitishes name, and shows
+// what git warns of the names. It asks this repository alone, as List does
+// for the commits of the records.
+//
+// One git reads all names: there can be as many as a range has commits, and a
+// git for each of them takes longer than to list every record.
+func commitsOf(ctx context.Context, g git.Git, commitishes []string) (map[string]bool, error) {
+	commits := make(map[string]bool, len(commitishes))
+	if len(commitishes) == 0 {
+		return commits, nil
+	}
+	var names strings.Builder
+	for _, commitish := range commitishes {
+		// A line is a name to "git cat-file --batch-check".
+		if strings.ContainsAny(commitish, "\n\x00") {
+			return nil, &noCommitError{commitish}
+		}
+		names.WriteString(commitish + "^{commit}\n")
+	}
+	g = g.WithoutLazyFetch()
+	answers, err := batchCheck(ctx, g, names.String(), len(commitishes))
+	if err != nil {
+		return nil, err
+	}
+	for i, answer := range answers {
+		id, kind, _, there := objectOf(answer)
+		if !there || kind != "commit" {
+			return nil, &noCommitError{commitishes[i]}
+		}
+		commits[id] = true
+	}
+	// Once more for what git warns of a name, as that it is one of two refs.
+	// It says why a name is no commit in the same place, which the error
+	// above has said.
+	if _, err := g.WithStdin(strings.NewReader(names.String())).OutputWithWarnings(ctx, "cat-file", "--batch-check"); err != nil {
+		return nil, err
+	}
+	return commits, nil
+}
+
+// list writes the records of the commits in wanted, which are all commits if
+// wanted is nil, as List has it.
+func list(ctx context.Context, g git.Git, wanted map[string]bool, out, messages io.Writer) error {
 	tip, err := tipOf(ctx, g)
 	if err != nil {
 		return err
@@ -912,6 +979,9 @@ func List(ctx context.Context, g git.Git, out, messages io.Writer) error {
 		return err
 	}
 	notes := files.notes
+	if wanted != nil {
+		maps.DeleteFunc(notes, func(commit string, _ []note) bool { return !wanted[commit] })
+	}
 	if len(notes) == 0 {
 		return nil
 	}

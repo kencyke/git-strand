@@ -65,13 +65,45 @@ stderr '^git-strand: missing <json>$'
 ! exec git strand record add --schema any.json main '{}' '{}'
 stderr '^git-strand: unexpected argument ''\{\}''$'
 ! exec git strand record list all
-stderr '^git-strand: unexpected argument ''all''$'
+! stdout .
+stderr '^git-strand: ''all'' names no commit$'
 exec sh $WORK/nosuch.sh
 stderr '^git-strand: ''nosuch'' names no commit$'
 
 # None of these wrote anything.
 exec sh $WORK/list.sh
 cmp stdout $WORK/want.txt
+
+# With the name of a commit, the list has the records of that commit alone.
+exec git strand record list refs/strand/snapshots/exp-a/1
+stdout -count=2 '^\{"commit":"[0-9a-f]+","id":"[0-9a-f]{64}","refs":\["refs/strand/snapshots/exp-a/1"\],'
+stdout -count=2 '^.'
+exec git strand record list main refs/strand/snapshots/exp-a/1 origin/main
+stdout -count=3 '^.'
+exec git strand record list HEAD~0 main
+stdout -count=1 '^.'
+
+# With --stdin, the names are the lines that another command prints, as the
+# commits of a range. A range without commits is not all commits: nothing is
+# printed for it.
+exec sh -c 'git rev-list main~0..refs/strand/snapshots/exp-a/1 | git strand record list --stdin'
+stdout -count=2 '^.'
+exec sh -c 'git rev-list main..main | git strand record list --stdin'
+! stdout .
+! stderr .
+exec sh -c 'git rev-list main..main | git strand record list --stdin main'
+stdout -count=1 '^.'
+exec sh -c 'echo nosuch | git strand record list --stdin main; test $? = 1'
+! stdout .
+stderr '^git-strand: ''nosuch'' names no commit$'
+# A line is what another program has written: it is named as a terminal can
+# show it.
+exec sh -c 'printf "a\033[31mb\r\n" | git strand record list --stdin; test $? = 1'
+! stderr '\x1b'
+! stderr '\r'
+stderr 'names no commit$'
+exec sh -c 'echo | git strand record list --stdin; test $? = 1'
+stderr '^git-strand: '''' names no commit$'
 
 # The experiment ran on another machine as well, which has the snapshot and
 # the records from the remote and adds a record of its own.

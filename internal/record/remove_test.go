@@ -221,7 +221,7 @@ func TestRemoveTakesOutWhatListNames(t *testing.T) {
 	}
 	repo.Git("notes", "--ref=strand/records", "add", "-C", blob, commit)
 
-	out, messages, err := list(t, repo)
+	out, messages, err := listOf(t, repo, commit)
 	if invalid, ok := errors.AsType[*record.InvalidError](err); !ok || invalid.Lines != 2 || out != printed(repo, commit, kept(`"n":1`)) {
 		t.Fatalf("List printed %q, with error %v; want the one record and two lines that are none", out, err)
 	}
@@ -232,7 +232,7 @@ func TestRemoveTakesOutWhatListNames(t *testing.T) {
 			t.Errorf("Remove of what List names as %q: %v", line, err)
 		}
 	}
-	if out, messages, err := list(t, repo); err != nil || messages != "" || out != printed(repo, commit, kept(`"n":1`)) {
+	if out, messages, err := listOf(t, repo, commit); err != nil || messages != "" || out != printed(repo, commit, kept(`"n":1`)) {
 		t.Errorf("List then printed %q and %q, with error %v", out, messages, err)
 	}
 }
