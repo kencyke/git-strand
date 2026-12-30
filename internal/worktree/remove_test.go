@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -77,7 +78,7 @@ func refsOf(t *testing.T, repo gittest.Repo) string {
 	t.Helper()
 	var all strings.Builder
 	for _, gitDir := range []string{modules(repo), modules(repo, "vendor/middle"), modules(repo, "vendor/middle", "deps/leaf")} {
-		if _, err := os.Stat(gitDir); os.IsNotExist(err) {
+		if _, err := os.Stat(gitDir); errors.Is(err, fs.ErrNotExist) {
 			continue
 		}
 		refs, err := inGitDir(gitDir).Output(t.Context(), "for-each-ref")
@@ -113,7 +114,7 @@ func only(submodule, subject string) string {
 
 func checkRemoved(t *testing.T, path string) {
 	t.Helper()
-	if _, err := os.Stat(path); !os.IsNotExist(err) {
+	if _, err := os.Stat(path); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("the worktree is still there: %v", err)
 	}
 }

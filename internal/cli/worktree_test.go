@@ -1,6 +1,8 @@
 package cli
 
 import (
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -137,7 +139,7 @@ func TestWorktreeRemoveExitsWith3IfWorkWouldBeLost(t *testing.T) {
 	if code != exitOK || stdout != "" || stderr != "" {
 		t.Errorf("with -f: exit code = %d, stdout = %q, stderr = %q, want silent success", code, stdout, stderr)
 	}
-	if _, err := os.Stat(path); !os.IsNotExist(err) {
+	if _, err := os.Stat(path); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("the worktree is still there: %v", err)
 	}
 }

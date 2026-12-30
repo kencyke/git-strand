@@ -1809,7 +1809,7 @@ func TestAddInARepositoryThatDoesNotNameItsWorkingTree(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "strand.worktreeDir") {
 		t.Errorf("error = %v, want one that names strand.worktreeDir", err)
 	}
-	if _, err := os.Stat(filepath.Join(gitDir, ".worktrees")); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(gitDir, ".worktrees")); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("the directory of the repository was touched: %v", err)
 	}
 
