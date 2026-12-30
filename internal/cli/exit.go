@@ -27,8 +27,11 @@ const (
 	exitIncomplete = 4
 	// exitLeftOut: "snapshot fetch" got all snapshots but those that it named.
 	exitLeftOut = 5
-	// exitInterrupted: ended by Ctrl-C or SIGTERM; 128 + SIGINT, as shells report it.
-	exitInterrupted = 130
+	// exitSignal plus the number of the signal is what a shell reports for a
+	// program that died of the signal: 130 for Ctrl-C, 143 for SIGTERM. A
+	// command that such a signal ends dies of it, and exits with this code
+	// only where it cannot.
+	exitSignal = 128
 )
 
 const libraryUnknownHelpTopic = 3

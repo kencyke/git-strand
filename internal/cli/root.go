@@ -6,6 +6,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"io"
 	"os"
 	"os/signal"
@@ -28,18 +29,47 @@ type Options struct {
 	Stderr  io.Writer
 }
 
-// Main runs the command line and returns the process exit code.
-func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
+// Main runs the command line. It returns the exit code and, if Ctrl-C or
+// SIGTERM ended the command, that signal: the caller is to die of it, as git
+// does, and exits with the code only where it cannot.
+func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) (code int, ended os.Signal) {
+	ctx, cancel := context.WithCancelCause(context.Background())
+	defer cancel(nil)
+	// Not stopped before the process ends: a second Ctrl-C, while the
+	// programs that were started end, is to end nothing in the middle.
+	received := make(chan os.Signal, 1)
+	signal.Notify(received, os.Interrupt, syscall.SIGTERM)
+	go func() {
+		select {
+		case sig := <-received:
+			cancel(&signalError{signal: sig})
+		case <-ctx.Done():
+		}
+	}()
 	root := New(Options{Version: buildinfo.Version(), Stdin: stdin, Stdout: stdout, Stderr: stderr})
 	err := root.Run(ctx, args)
-	if ctx.Err() != nil {
-		// The user interrupted the command; whatever error that produced on
-		// the way out is not worth reading.
-		return exitInterrupted
+	if by, ok := errors.AsType[*signalError](context.Cause(ctx)); ok {
+		// The user ended the command; whatever error that produced on the
+		// way out is not worth reading.
+		return by.exitCode(), by.signal
 	}
-	return report(err, stderr)
+	return report(err, stderr), nil
+}
+
+// signalError is why the context of a command ended: a signal was received.
+type signalError struct {
+	signal os.Signal
+}
+
+func (e *signalError) Error() string { return "received signal: " + e.signal.String() }
+
+// exitCode is what a shell reports for a program that died of the signal.
+func (e *signalError) exitCode() int {
+	number, ok := e.signal.(syscall.Signal)
+	if !ok {
+		return exitFailure
+	}
+	return exitSignal + int(number)
 }
 
 // New builds the command tree.

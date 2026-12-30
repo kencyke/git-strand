@@ -74,7 +74,7 @@ dir=$(git strand worktree add fix\-login) && cd "$dir"
 .PP
 With \-\-lock, git locks the worktree as it makes it, and the worktree is locked while its submodules are checked out. That says that it is in use: "git strand worktree remove" leaves it alone until "git worktree unlock".
 .PP
-If a step after the creation of the worktree fails, the worktree is kept, the message says how to go on or how to start again, and the exit status is 4. That is also so if git made the worktree and failed all the same, as it does when the post\-checkout hook fails. A command that is interrupted, which ends with exit status 130, can leave a worktree as well. After a failure with another exit status, there is no worktree that the command made.
+If a step after the creation of the worktree fails, the worktree is kept, the message says how to go on or how to start again, and the exit status is 4. That is also so if git made the worktree and failed all the same, as it does when the post\-checkout hook fails. A command that Ctrl\-C or SIGTERM ends can leave a worktree as well: it dies of the signal, which a shell reports as exit status 130 or 143. After a failure with another exit status, there is no worktree that the command made.
 .TP
 \fB\-b\fR \fI<new\-branch>\fR
 Create the branch new\-branch at <commit\-ish>, or at HEAD, and check it out.

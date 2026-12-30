@@ -69,7 +69,7 @@ The path of the new worktree is printed on standard output and everything else o
 
 With --lock, git locks the worktree as it makes it, and the worktree is locked while its submodules are checked out. That says that it is in use: "git strand worktree remove" leaves it alone until "git worktree unlock".
 
-If a step after the creation of the worktree fails, the worktree is kept, the message says how to go on or how to start again, and the exit status is 4. That is also so if git made the worktree and failed all the same, as it does when the post-checkout hook fails. A command that is interrupted, which ends with exit status 130, can leave a worktree as well. After a failure with another exit status, there is no worktree that the command made.`,
+If a step after the creation of the worktree fails, the worktree is kept, the message says how to go on or how to start again, and the exit status is 4. That is also so if git made the worktree and failed all the same, as it does when the post-checkout hook fails. A command that Ctrl-C or SIGTERM ends can leave a worktree as well: it dies of the signal, which a shell reports as exit status 130 or 143. After a failure with another exit status, there is no worktree that the command made.`,
 		Flags: []cli.Flag{
 			&cli.StringFlag{Name: flagNewBranch, Usage: "create the branch `new-branch` at <commit-ish>, or at HEAD, and check it out"},
 			&cli.StringFlag{Name: flagResetBranch, Usage: "as -b, but reset `new-branch` if it exists"},
