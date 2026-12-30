@@ -23,6 +23,26 @@ The commands are for people and agents that know git. Each does one thing, and l
 3. Add or update tests with the change: unit tests next to the code, and a scenario in `testdata/script` for anything a user can see.
 4. Run `make fmt`, then `make check`. CI runs the same checks on Linux, and a pull request is merged only when they pass. The macOS jobs are switched off for now, so say in the pull request if a change may behave differently there.
 
+## git versions
+
+git-strand needs git 2.36 or later. `git strand worktree` reads the worktrees with `git worktree list --porcelain -z`, which an older git does not have.
+
+CI and the devcontainer each run the tests with one git, a recent one. On 2026-12-30 the tests also ran with three older ones, each built from its source:
+
+| git | Result of `go test ./...` |
+|---|---|
+| 2.56.1, of the devcontainer | all tests pass |
+| 2.43.0 | all pass but those of the two differences below |
+| 2.39.5 | all pass but those of the first difference |
+| 2.34.1 | the tests of `worktree` fail, as each command of it does; those of `snapshot` and `record` pass but those of the two differences |
+
+What an older git does in another way:
+
+- A symbolic ref that names no ref can be where a snapshot goes. git 2.56.1 refuses to make a ref there. With 2.43.0 and 2.39.5, `snapshot create` puts the snapshot in its place, and with all three older ones `snapshot fetch` does. With each of the four, no branch is made, moved or removed through a symbolic ref. `TestFetchGetsAllButWhatGitDoesNotMake` and `TestScript/snapshot` fail for it.
+- git 2.43.0 and 2.34.1 do not know `GIT_NO_LAZY_FETCH`. In a partial clone, `record list` then fetches each commit that it asks about. `TestListFetchesNoCommitInAPartialClone` and `TestScript/people` fail for it.
+
+To run the tests with another git, put it first on `PATH`: `PATH=<prefix>/bin:$PATH go test ./...`. Add a row above when you do.
+
 ## Make targets
 
 | Command | Does |

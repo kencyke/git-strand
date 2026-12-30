@@ -42,7 +42,7 @@ This installs the binary, the manual page and the shell completions under `~/.lo
 | `GIT_STRAND_PREFIX` | directory to install under | `~/.local` |
 | `GIT_STRAND_VERSION` | release to install, such as `v1.2.3` | the latest release |
 
-Once `git-strand` is on `PATH`, git runs it as `git strand`.
+Once `git-strand` is on `PATH`, git runs it as `git strand`. It needs git 2.36 or later; [CONTRIBUTING.md](CONTRIBUTING.md#git-versions) lists the versions that the tests ran with.
 
 <details>
 <summary>Install from a release archive by hand</summary>
