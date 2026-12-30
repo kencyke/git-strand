@@ -321,7 +321,7 @@ func merge(ctx context.Context, g git.Git, tip, theirs string) ([]goneLine, erro
 	free := here.places()
 	for _, path := range slices.Sorted(maps.Keys(there.others)) {
 		was := slices.ContainsFunc(bases, func(t tree) bool { _, ok := t.others[path]; return ok })
-		if !was && free.free(path) {
+		if !was && free.isFree(path) {
 			free.take(path)
 			c.changes = append(c.changes, there.others[path])
 		}

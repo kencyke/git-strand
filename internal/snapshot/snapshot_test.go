@@ -569,13 +569,13 @@ func TestCreateDuringAMergeRecordsTheMerge(t *testing.T) {
 
 func TestPlainNames(t *testing.T) {
 	for _, name := range []string{"a", "exp-1", "fix_login.v2", "team/exp/3", "20261224-101500", "refs/heads/main", "refs/strand/snapshots/exp-a/1"} {
-		if !snapshot.PlainName(name) {
-			t.Errorf("PlainName(%q) = false, want true", name)
+		if !snapshot.IsPlainName(name) {
+			t.Errorf("IsPlainName(%q) = false, want true", name)
 		}
 	}
 	for _, name := range []string{"", ".", "..", "../heads/main", "/a", "a/", "a//b", "-a", "a/-b", ".a", "a b", "a:b", "a^", "a~1", "refs\\x", "refs/heads/\xff", "refs/heads/x$(id);y"} {
-		if snapshot.PlainName(name) {
-			t.Errorf("PlainName(%q) = true, want false", name)
+		if snapshot.IsPlainName(name) {
+			t.Errorf("IsPlainName(%q) = true, want false", name)
 		}
 	}
 }

@@ -39,9 +39,9 @@ func rec(rest string) string {
 	return "{" + rest + "}"
 }
 
-// stored returns the line of a note that has record with the schema at path.
-func stored(path, record string) string {
-	return fmt.Sprintf(`{"schema":"%s","record":%s}`, strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(path), record)
+// stored returns the line of a note that has the record text with the schema at path.
+func stored(path, text string) string {
+	return fmt.Sprintf(`{"schema":"%s","record":%s}`, strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(path), text)
 }
 
 // kept returns the line of a note that has rec(rest) with the schema

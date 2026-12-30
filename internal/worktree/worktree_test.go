@@ -1307,14 +1307,14 @@ func TestAddLeavesAWorktreeThatAnotherCommandMadeMeanwhile(t *testing.T) {
 	repo.Commit("first")
 	path := filepath.Join(repo.Dir, ".worktrees", "same")
 	// The other command runs as git is asked for the ignored files, once.
-	real := filepath.Join(repo.Git("--exec-path"), "git")
+	realGit := filepath.Join(repo.Git("--exec-path"), "git")
 	bin, marker := t.TempDir(), filepath.Join(t.TempDir(), "done")
 	wrapper := "#!/bin/sh\n" +
 		"if [ \"$1\" = status ] && [ ! -e '" + marker + "' ]; then\n" +
 		"  : >'" + marker + "'\n" +
-		"  '" + real + "' worktree add --quiet '" + path + "' >/dev/null 2>&1\n" +
+		"  '" + realGit + "' worktree add --quiet '" + path + "' >/dev/null 2>&1\n" +
 		"fi\n" +
-		"exec '" + real + "' \"$@\"\n"
+		"exec '" + realGit + "' \"$@\"\n"
 	if err := os.WriteFile(filepath.Join(bin, "git"), []byte(wrapper), 0o700); err != nil { //nolint:gosec // G306: a program
 		t.Fatal(err)
 	}

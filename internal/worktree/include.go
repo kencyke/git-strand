@@ -141,7 +141,7 @@ func selectIgnored(ctx context.Context, g git.Git, source, worktrees string) (ig
 	files.paths = append(files.paths, contents...)
 
 	rest := slices.DeleteFunc(dirs, func(dir string) bool { return !closed[dir] })
-	if paths, any := pathPatterns(string(patterns)); any && len(rest) > 0 {
+	if paths, found := pathPatterns(string(patterns)); found && len(rest) > 0 {
 		reached, err := listMatches(ctx, top, paths, rest)
 		if err != nil {
 			return files, err
@@ -242,7 +242,7 @@ func listMatches(ctx context.Context, top git.Git, patterns string, dirs []strin
 // at the very start is not counted. A backslash is taken for a wildcard, as
 // it stands before one that is meant as it is. A pattern that takes files
 // back, with "!", stays in any case: it copies nothing.
-func pathPatterns(content string) (lines string, any bool) {
+func pathPatterns(content string) (lines string, found bool) {
 	var kept strings.Builder
 	for line := range strings.Lines(content) {
 		// git leaves these out of a pattern as well.
@@ -256,10 +256,10 @@ func pathPatterns(content string) (lines string, any bool) {
 		if !named && !negated {
 			continue
 		}
-		any = any || !negated
+		found = found || !negated
 		kept.WriteString(strings.TrimRight(line, "\r\n") + "\n")
 	}
-	return kept.String(), any
+	return kept.String(), found
 }
 
 // ignoredOf returns those of paths that git ignores in the working tree that

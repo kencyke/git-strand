@@ -253,8 +253,8 @@ func (l layout) named(name string) (entry, error) {
 	path := l.path(name)
 	i := slices.IndexFunc(l.linked, func(e entry) bool { return e.path == path })
 	if i < 0 {
-		real := resolved(path)
-		i = slices.IndexFunc(l.linked, func(e entry) bool { return resolved(e.path) == real })
+		target := resolved(path)
+		i = slices.IndexFunc(l.linked, func(e entry) bool { return resolved(e.path) == target })
 	}
 	if i < 0 {
 		return entry{}, fmt.Errorf("there is no worktree '%s': git lists none at %s", name, path)

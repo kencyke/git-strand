@@ -68,8 +68,8 @@ func isRepository(dir string) (bool, error) {
 // directory are equal. What does not exist has none, but the directories
 // above it can.
 func resolved(path string) string {
-	if real, err := filepath.EvalSymlinks(path); err == nil {
-		return real
+	if target, err := filepath.EvalSymlinks(path); err == nil {
+		return target
 	}
 	if parent := filepath.Dir(path); parent != path {
 		return filepath.Join(resolved(parent), filepath.Base(path))

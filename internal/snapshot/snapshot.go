@@ -64,11 +64,11 @@ var takenRefs = slices.Concat([]string{
 // A name is parts that git and a shell take as they are, separated by slashes.
 var validName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*(/[A-Za-z0-9][A-Za-z0-9._-]*)*$`)
 
-// PlainName reports whether name has only the parts that the ref of a
+// IsPlainName reports whether name has only the parts that the ref of a
 // snapshot has: those that start with a letter or a digit and have only
 // letters, digits, '.', '_' and '-'. git takes more in the name of a ref, as
 // bytes that are no UTF-8.
-func PlainName(name string) bool {
+func IsPlainName(name string) bool {
 	return validName.MatchString(name)
 }
 

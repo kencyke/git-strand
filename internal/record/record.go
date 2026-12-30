@@ -591,9 +591,9 @@ func (p *places) take(path string) {
 	}
 }
 
-// free reports whether the tree has nothing at path, and no file where a
+// isFree reports whether the tree has nothing at path, and no file where a
 // directory of it would be.
-func (p *places) free(path string) bool {
+func (p *places) isFree(path string) bool {
 	if p.files[path] || p.directories[path] {
 		return false
 	}
@@ -632,7 +632,7 @@ func (p *places) forNote(object string) (string, error) {
 		first = 1
 	}
 	for _, path := range slices.Concat(paths[first:first+1], paths) {
-		if p.free(path) {
+		if p.isFree(path) {
 			p.take(path)
 			p.notes++
 			return path, nil
@@ -743,7 +743,7 @@ func refsOf(ctx context.Context, g git.Git) (map[string][]string, error) {
 	refs := make(map[string][]string)
 	for line := range strings.Lines(out) {
 		at, ref, _ := strings.CutLast(strings.TrimSuffix(line, "\n"), " ")
-		if !snapshot.PlainName(ref) {
+		if !snapshot.IsPlainName(ref) {
 			continue
 		}
 		if _, named, tag := strings.Cut(at, " "); tag && named != "" {
