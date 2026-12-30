@@ -10,10 +10,10 @@ exec git commit --quiet -m app
 exec git remote add origin $WORK/remote.git
 exec git push --quiet origin main
 
-# A record that is what its schema says goes in without a word. Another one
-# has another schema.
+# A record that is what its schema says goes in, and the command prints its
+# id. Another one has another schema.
 exec git strand record add --schema schemas/train.schema.yaml main '{"metrics":{"loss":0.30},"seed":1}'
-! stdout .
+stdout '^[0-9a-f]{64}$'
 ! stderr .
 exec git strand record add --schema schemas/eval.schema.json main '{"metrics":{"accuracy":0.9}}'
 
@@ -88,7 +88,7 @@ cmp stdout $WORK/both.txt
 # record has it read from standard input.
 stdin $WORK/report.json
 exec git strand record add --schema schemas/eval.schema.json refs/strand/snapshots/exp-a/1 -
-! stdout .
+stdout '^[0-9a-f]{64}$'
 ! stderr .
 exec git notes --ref=strand/records show refs/strand/snapshots/exp-a/1
 stdout '^\{"schema":"schemas/eval\.schema\.json","record":\{"metrics":\{"accuracy":0\.7\},"runs":\[1,2\]\}\}$'
@@ -121,8 +121,8 @@ exec git notes --ref=strand/records append -m '{"schema":"schemas/train.schema.y
 exec sh $WORK/code.sh 1 list
 stdout '"seed":3\}\}$'
 ! stdout '0\.5'
-stderr '^refs/notes/strand/records: line 6 of the note of [0-9a-f]+: does not match schemas/train.schema.yaml: at ''/metrics/loss'': got string, want number$'
-stderr '^refs/notes/strand/records: line 8 of the note of [0-9a-f]+: does not match schemas/train.schema.yaml: at '''': missing property ''seed''$'
+stderr '^refs/notes/strand/records: line 6 of the note of [0-9a-f]+ \(record [0-9a-f]{64}\): does not match schemas/train.schema.yaml: at ''/metrics/loss'': got string, want number$'
+stderr '^refs/notes/strand/records: line 8 of the note of [0-9a-f]+ \(record [0-9a-f]{64}\): does not match schemas/train.schema.yaml: at '''': missing property ''seed''$'
 stderr '^git-strand: refs/notes/strand/records has 2 lines that are no records$'
 
 -- app/schemas/train.schema.yaml --
@@ -195,19 +195,19 @@ sed -e "s/$(git rev-parse --verify --quiet refs/strand/snapshots/exp-a/1 || echo
 grep TRIED "$WORK/named"
 grep MAIN "$WORK/named"
 -- want.txt --
-{"commit":"MAIN","refs":["refs/heads/main","refs/remotes/origin/main"],"schema":"schemas/train.schema.yaml","record":{"metrics":{"loss":0.30},"seed":1}}
-{"commit":"MAIN","refs":["refs/heads/main","refs/remotes/origin/main"],"schema":"schemas/eval.schema.json","record":{"metrics":{"accuracy":0.9}}}
-{"commit":"MAIN","refs":["refs/heads/main","refs/remotes/origin/main"],"schema":"schemas/eval.schema.json","record":{"$schema":"https://example.com/report.json","metrics":{"accuracy":0.8}}}
+{"commit":"MAIN","id":"2cceaaa59bf9a6e10ae9231a5b9b91d875b4afeedab7bf1b0d715959110a9b3b","refs":["refs/heads/main","refs/remotes/origin/main"],"schema":"schemas/train.schema.yaml","record":{"metrics":{"loss":0.30},"seed":1}}
+{"commit":"MAIN","id":"0a791750adbd617b9ac787387f8c3c61088f3240a6ad3ff36df0fdd0125004ad","refs":["refs/heads/main","refs/remotes/origin/main"],"schema":"schemas/eval.schema.json","record":{"metrics":{"accuracy":0.9}}}
+{"commit":"MAIN","id":"9ec54afd9f5bade07a78235d1a717010901fc3aa0cf4227359720c5da026a1e4","refs":["refs/heads/main","refs/remotes/origin/main"],"schema":"schemas/eval.schema.json","record":{"$schema":"https://example.com/report.json","metrics":{"accuracy":0.8}}}
 -- both.txt --
-{"commit":"TRIED","refs":["refs/strand/snapshots/exp-a/1"],"schema":"schemas/train.schema.yaml","record":{"metrics":{"loss":0.12,"accuracy":0.9},"seed":2}}
-{"commit":"MAIN","refs":["refs/heads/main","refs/remotes/origin/main"],"schema":"schemas/train.schema.yaml","record":{"metrics":{"loss":0.30},"seed":1}}
-{"commit":"MAIN","refs":["refs/heads/main","refs/remotes/origin/main"],"schema":"schemas/eval.schema.json","record":{"metrics":{"accuracy":0.9}}}
-{"commit":"MAIN","refs":["refs/heads/main","refs/remotes/origin/main"],"schema":"schemas/eval.schema.json","record":{"$schema":"https://example.com/report.json","metrics":{"accuracy":0.8}}}
-{"commit":"MAIN","refs":["refs/heads/main","refs/remotes/origin/main"],"schema":"schemas/train.schema.yaml","record":{"metrics":{"loss":0.25},"seed":3}}
+{"commit":"TRIED","id":"666074b632f5d8ba0ed6a479e3154adaf3f75a838ff5b0fd952ad172b230d183","refs":["refs/strand/snapshots/exp-a/1"],"schema":"schemas/train.schema.yaml","record":{"metrics":{"loss":0.12,"accuracy":0.9},"seed":2}}
+{"commit":"MAIN","id":"2cceaaa59bf9a6e10ae9231a5b9b91d875b4afeedab7bf1b0d715959110a9b3b","refs":["refs/heads/main","refs/remotes/origin/main"],"schema":"schemas/train.schema.yaml","record":{"metrics":{"loss":0.30},"seed":1}}
+{"commit":"MAIN","id":"0a791750adbd617b9ac787387f8c3c61088f3240a6ad3ff36df0fdd0125004ad","refs":["refs/heads/main","refs/remotes/origin/main"],"schema":"schemas/eval.schema.json","record":{"metrics":{"accuracy":0.9}}}
+{"commit":"MAIN","id":"9ec54afd9f5bade07a78235d1a717010901fc3aa0cf4227359720c5da026a1e4","refs":["refs/heads/main","refs/remotes/origin/main"],"schema":"schemas/eval.schema.json","record":{"$schema":"https://example.com/report.json","metrics":{"accuracy":0.8}}}
+{"commit":"MAIN","id":"a994afb80f17f2ea64114b0e63bc457f51d74ec68c1082c8fdd957152c682c72","refs":["refs/heads/main","refs/remotes/origin/main"],"schema":"schemas/train.schema.yaml","record":{"metrics":{"loss":0.25},"seed":3}}
 -- all.txt --
-{"commit":"TRIED","refs":["refs/strand/snapshots/exp-a/1"],"schema":"schemas/train.schema.yaml","record":{"metrics":{"loss":0.12,"accuracy":0.9},"seed":2}}
-{"commit":"TRIED","refs":["refs/strand/snapshots/exp-a/1"],"schema":"schemas/eval.schema.json","record":{"metrics":{"accuracy":0.7},"runs":[1,2]}}
-{"commit":"MAIN","refs":["refs/heads/main","refs/remotes/origin/HEAD","refs/remotes/origin/main"],"schema":"schemas/train.schema.yaml","record":{"metrics":{"loss":0.30},"seed":1}}
-{"commit":"MAIN","refs":["refs/heads/main","refs/remotes/origin/HEAD","refs/remotes/origin/main"],"schema":"schemas/eval.schema.json","record":{"metrics":{"accuracy":0.9}}}
-{"commit":"MAIN","refs":["refs/heads/main","refs/remotes/origin/HEAD","refs/remotes/origin/main"],"schema":"schemas/eval.schema.json","record":{"$schema":"https://example.com/report.json","metrics":{"accuracy":0.8}}}
-{"commit":"MAIN","refs":["refs/heads/main","refs/remotes/origin/HEAD","refs/remotes/origin/main"],"schema":"schemas/train.schema.yaml","record":{"metrics":{"loss":0.25},"seed":3}}
+{"commit":"TRIED","id":"666074b632f5d8ba0ed6a479e3154adaf3f75a838ff5b0fd952ad172b230d183","refs":["refs/strand/snapshots/exp-a/1"],"schema":"schemas/train.schema.yaml","record":{"metrics":{"loss":0.12,"accuracy":0.9},"seed":2}}
+{"commit":"TRIED","id":"0c03798b2137d07a3f070ab6155eb6f8251d1da919508f1da523a92676dd6d1e","refs":["refs/strand/snapshots/exp-a/1"],"schema":"schemas/eval.schema.json","record":{"metrics":{"accuracy":0.7},"runs":[1,2]}}
+{"commit":"MAIN","id":"2cceaaa59bf9a6e10ae9231a5b9b91d875b4afeedab7bf1b0d715959110a9b3b","refs":["refs/heads/main","refs/remotes/origin/HEAD","refs/remotes/origin/main"],"schema":"schemas/train.schema.yaml","record":{"metrics":{"loss":0.30},"seed":1}}
+{"commit":"MAIN","id":"0a791750adbd617b9ac787387f8c3c61088f3240a6ad3ff36df0fdd0125004ad","refs":["refs/heads/main","refs/remotes/origin/HEAD","refs/remotes/origin/main"],"schema":"schemas/eval.schema.json","record":{"metrics":{"accuracy":0.9}}}
+{"commit":"MAIN","id":"9ec54afd9f5bade07a78235d1a717010901fc3aa0cf4227359720c5da026a1e4","refs":["refs/heads/main","refs/remotes/origin/HEAD","refs/remotes/origin/main"],"schema":"schemas/eval.schema.json","record":{"$schema":"https://example.com/report.json","metrics":{"accuracy":0.8}}}
+{"commit":"MAIN","id":"a994afb80f17f2ea64114b0e63bc457f51d74ec68c1082c8fdd957152c682c72","refs":["refs/heads/main","refs/remotes/origin/HEAD","refs/remotes/origin/main"],"schema":"schemas/train.schema.yaml","record":{"metrics":{"loss":0.25},"seed":3}}

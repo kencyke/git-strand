@@ -256,11 +256,13 @@ No setting switches this off. What it asks for is that a schema is named, and ho
 $schema: https://json-schema.org/draft/2020-12/schema
 ```
 
-`git strand record list` prints the records of all commits as JSON Lines: one JSON object on each line, and no array around them. Each line has a record with the full id of its commit, the refs that are this commit, and the path of its schema:
+`git strand record list` prints the records of all commits as JSON Lines: one JSON object on each line, and no array around them. Each line has a record with the full id of its commit, an id of its own, the refs that are this commit, and the path of its schema:
 
 ```jsonl
-{"commit":"1a2b3c4...","refs":["refs/strand/snapshots/exp-a/1"],"schema":"schemas/train.schema.yaml","record":{"run":"alice-exp-a-1","metrics":{"loss":0.12,"accuracy":0.97},"tags":["warmup"],"description":"500 steps of warmup","seed":1}}
+{"commit":"1a2b3c4...","id":"9f86d08...","refs":["refs/strand/snapshots/exp-a/1"],"schema":"schemas/train.schema.yaml","record":{"run":"alice-exp-a-1","metrics":{"loss":0.12,"accuracy":0.97},"tags":["warmup"],"description":"500 steps of warmup","seed":1}}
 ```
+
+The id of a record is the SHA-256 of its line in the note of the commit, in full. Nothing stores it, and a record has the same id in every repository. `git strand record add` prints it, and `git strand record remove` takes it.
 
 The refs are all refs of the repository that are the commit, by their full names: a snapshot wherever its ref is, and a branch, a remote-tracking branch and a tag as well, where an annotated tag is the commit that it names. So the lines are the same in every repository that has the same refs, and a ref goes to git, or to `git strand snapshot remove`, as it is printed. A ref is not named if a part of its name is none that the ref of a snapshot can have, as one with a letter that is not of ASCII: git takes more in the name of a ref, and a fetch brings such a ref along.
 
@@ -355,19 +357,10 @@ Leave `git notes prune` alone. It takes out the records of every commit that is 
 
 ### The records of one commit, and records to take out
 
-The records of a commit are the lines of its note, each with the path of its schema, and `git notes` shows them:
+To take a record out, give `git strand record remove` its commit and its id, as the list has them:
 
 ```sh
-git notes --ref=strand/records show refs/strand/snapshots/exp-a/1     # the lines as they are stored, checked by nothing
-git strand record list | jq -c --arg c "$(git rev-parse refs/strand/snapshots/exp-a/1)" 'select(.commit == $c) | .record'   # those that are records
-```
-
-`git notes show` fails with "no note found" for a commit without records. It reads the note of the very object that it is given, and the records are on the commit: for an annotated tag, write `v1.0^{commit}`, in `git rev-parse` as well.
-
-To take a record out, give `git strand record remove` what it was added with:
-
-```sh
-git strand record remove --schema schemas/train.schema.yaml refs/strand/snapshots/exp-a/1 '{"run":"alice-exp-a-1","metrics":{"loss":0.12,"accuracy":0.97},"seed":1}' &&
+git strand record remove refs/strand/snapshots/exp-a/1 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08 &&
   git strand record push origin
 ```
 
@@ -375,7 +368,35 @@ That one record goes, and every other one stays: those of others on the same com
 
 - After the push, the record is gone wherever the records are fetched, also where others were added to the same commit.
 - It is out of `git strand record list` and still in the commits of `refs/notes/strand/records`, where `git log -p refs/notes/strand/records` shows it. A remote that it was pushed to has it there as well.
-- For a commit that git has pruned, write its full id.
+- What `git strand record list` leaves out is named on standard error with an id, and goes in the same way: a record that is not what its schema says, and a line that is no record.
+
+`git strand record add` prints the id of the record that it adds, so a script that keeps it needs no list to take the record back:
+
+```sh
+id=$(git strand record add --schema schemas/train.schema.yaml "$commit" - <metrics.json) || exit
+git strand record remove "$commit" "$id"
+```
+
+A script takes out the records that `jq` chooses, each by its commit and its id:
+
+```sh
+git strand record list |
+  jq -r 'select(.record.run == "alice-exp-a-1") | "\(.commit) \(.id)"' |
+  while read -r commit id; do git strand record remove "$commit" "$id" || exit; done
+```
+
+Hand on the id, and not the record. `jq` gives a text of digits back as it is. It writes a record anew, and a number as `3e-4`, or a text with `\u00e9` in it, comes out in another way than it is stored.
+
+The records of a commit are the lines of its note, each with the path of its schema, and `git notes` shows them as they are stored, checked by nothing. `git strand record remove` takes any line of the note by what `sha256sum` prints for it, which is the id of a record that `git strand record add` has written:
+
+```sh
+git notes --ref=strand/records show refs/strand/snapshots/exp-a/1
+git notes --ref=strand/records show refs/strand/snapshots/exp-a/1 | sed -n 2p | sha256sum     # the id of the second record
+```
+
+`git notes show` fails with "no note found" for a commit without records. It reads the note of the very object that it is given, and the records are on the commit: for an annotated tag, write `v1.0^{commit}`. That is the way to what the list names no id for: the records of a commit that the repository does not have. For a commit that git has pruned, write its full id, for `git notes show` and for `git strand record remove`. An empty line is no line, and `sha256sum` has another id for a last line without a newline at its end, as `sed` adds none.
+
+A record that `git notes` has written a second time, in another way, is one record: the list prints it once, and its id takes both lines out.
 
 Leave the writing to `git strand record`. `git notes` can remove and merge as well, and does not look whether a record was added since it read the notes: that record is gone then, and neither command says so.
 

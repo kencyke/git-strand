@@ -19,18 +19,22 @@ exec git strand record list
 cp $WORK/tried.txt rate.txt
 exec git strand snapshot create refs/strand/snapshots/exp-a/1
 
-# A record goes in without a word, on one line, whatever commit is named. Its
-# schema is an option, before or after the rest.
+# A record goes in on one line, whatever commit is named, and the command
+# prints its id and nothing else. Its schema is an option, before or after the
+# rest.
 exec git strand record add --schema any.json refs/strand/snapshots/exp-a/1 '{ "metrics": {"loss": 0.12}, "tags": ["result"], "seed": 1 }'
-! stdout .
+stdout '^[0-9a-f]{64}$'
+stdout -count=1 '^.'
 ! stderr .
 exec git strand record add refs/strand/snapshots/exp-a/1 '{"metrics":{"loss":0.10},"seed":2}' --schema=any.json
+cp stdout $WORK/second.id
 exec git strand record add --schema any.json main '{"metrics":{"loss":0.30},"description":"the start"}'
 
 # A record that the commit has is not added a second time, however it is
-# spaced. The command says so, and that is no failure.
+# spaced. The command says so, prints the id that the record has, and that is
+# no failure.
 exec git strand record add --schema any.json refs/strand/snapshots/exp-a/1 '{"metrics": {"loss":0.10}, "seed":2}'
-! stdout .
+cmp stdout $WORK/second.id
 stderr '^Nothing is added: the commit has this record already, with this schema\.$'
 
 # Each record comes with its commit and the refs that are this commit. A
@@ -100,8 +104,8 @@ stdout '"schema":"any\.json","record":\{"metrics":\{"loss":0\.30\},"description"
 stdout '"seed":4'
 ! stdout 'loss 0\.12'
 ! stdout '0\.5'
-stderr '^refs/notes/strand/records: line 3 of the note of [0-9a-f]+: not one JSON value: invalid character ''l'' at start of value$'
-stderr '^refs/notes/strand/records: line 5 of the note of [0-9a-f]+: a line is \{"schema":<path>,"record":<record>\}, and this has no "schema"$'
+stderr '^refs/notes/strand/records: line 3 of the note of [0-9a-f]+ \(line [0-9a-f]{64}\): not one JSON value: invalid character ''l'' at start of value$'
+stderr '^refs/notes/strand/records: line 5 of the note of [0-9a-f]+ \(line [0-9a-f]{64}\): a line is \{"schema":<path>,"record":<record>\}, and this has no "schema"$'
 stderr '^git-strand: refs/notes/strand/records has 2 lines that are no records$'
 
 -- app/rate.txt --
@@ -121,12 +125,12 @@ sed -e "s/$(git rev-parse refs/strand/snapshots/exp-a/1)/TRIED/" -e "s/$(git rev
 grep TRIED "$WORK/named"
 grep MAIN "$WORK/named"
 -- want.txt --
-{"commit":"TRIED","refs":["refs/strand/snapshots/exp-a/1"],"schema":"any.json","record":{"metrics":{"loss":0.12},"tags":["result"],"seed":1}}
-{"commit":"TRIED","refs":["refs/strand/snapshots/exp-a/1"],"schema":"any.json","record":{"metrics":{"loss":0.10},"seed":2}}
-{"commit":"MAIN","refs":["refs/heads/main","refs/remotes/origin/main"],"schema":"any.json","record":{"metrics":{"loss":0.30},"description":"the start"}}
+{"commit":"TRIED","id":"528ed03a2fe3bd9c334cd70e22e67069991c6bdc805ab5dfb23e367e2c0170ec","refs":["refs/strand/snapshots/exp-a/1"],"schema":"any.json","record":{"metrics":{"loss":0.12},"tags":["result"],"seed":1}}
+{"commit":"TRIED","id":"9eceb4bfb9f16b504b61addc8b795fcfc9abee5b582dac5344d13f31a694ba84","refs":["refs/strand/snapshots/exp-a/1"],"schema":"any.json","record":{"metrics":{"loss":0.10},"seed":2}}
+{"commit":"MAIN","id":"ad6ad409f604446347bd866acaba2d0269f50efeeeb4ee1f51416998f24f7ce6","refs":["refs/heads/main","refs/remotes/origin/main"],"schema":"any.json","record":{"metrics":{"loss":0.30},"description":"the start"}}
 -- merged.txt --
-{"commit":"TRIED","refs":["refs/strand/snapshots/exp-a/1"],"schema":"any.json","record":{"metrics":{"loss":0.09},"seed":4}}
-{"commit":"TRIED","refs":["refs/strand/snapshots/exp-a/1"],"schema":"any.json","record":{"metrics":{"loss":0.10},"seed":2}}
-{"commit":"TRIED","refs":["refs/strand/snapshots/exp-a/1"],"schema":"any.json","record":{"metrics":{"loss":0.11},"seed":3}}
-{"commit":"TRIED","refs":["refs/strand/snapshots/exp-a/1"],"schema":"any.json","record":{"metrics":{"loss":0.12},"tags":["result"],"seed":1}}
-{"commit":"MAIN","refs":["refs/heads/main","refs/remotes/origin/HEAD","refs/remotes/origin/main"],"schema":"any.json","record":{"metrics":{"loss":0.30},"description":"the start"}}
+{"commit":"TRIED","id":"3a488ec937cb836df2941552147afde8affe7d09551f4ac7107b89d9647e832f","refs":["refs/strand/snapshots/exp-a/1"],"schema":"any.json","record":{"metrics":{"loss":0.09},"seed":4}}
+{"commit":"TRIED","id":"9eceb4bfb9f16b504b61addc8b795fcfc9abee5b582dac5344d13f31a694ba84","refs":["refs/strand/snapshots/exp-a/1"],"schema":"any.json","record":{"metrics":{"loss":0.10},"seed":2}}
+{"commit":"TRIED","id":"ba60174a6f3987266496f34a667b234ac8948e5987c7c8d1086f075e04307caa","refs":["refs/strand/snapshots/exp-a/1"],"schema":"any.json","record":{"metrics":{"loss":0.11},"seed":3}}
+{"commit":"TRIED","id":"528ed03a2fe3bd9c334cd70e22e67069991c6bdc805ab5dfb23e367e2c0170ec","refs":["refs/strand/snapshots/exp-a/1"],"schema":"any.json","record":{"metrics":{"loss":0.12},"tags":["result"],"seed":1}}
+{"commit":"MAIN","id":"ad6ad409f604446347bd866acaba2d0269f50efeeeb4ee1f51416998f24f7ce6","refs":["refs/heads/main","refs/remotes/origin/HEAD","refs/remotes/origin/main"],"schema":"any.json","record":{"metrics":{"loss":0.30},"description":"the start"}}

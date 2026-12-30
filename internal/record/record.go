@@ -10,6 +10,8 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
@@ -87,7 +89,7 @@ func checkRecord(value jsontext.Value) (string, error) {
 	}
 	// What List cannot print is no record: it would stop there, at a line
 	// that "git notes" wrote as well as at one that Add took.
-	if _, err := lineOf("", nil, "", string(value)); err != nil {
+	if _, err := lineOf("", "", nil, "", string(value)); err != nil {
 		return "", errTooDeep
 	}
 	if err := checkNumbers(value); err != nil {
@@ -180,6 +182,48 @@ type stored struct {
 func storedOf(schemaPath, record string) (string, error) {
 	line, err := json.Marshal(stored{Schema: schemaPath, Record: jsontext.Value(record)}, jsontext.PreserveRawStrings(true))
 	return string(escaped(line)), err
+}
+
+// idLength is how many digits the id of a record has.
+const idLength = 2 * sha256.Size
+
+// idOf returns the id of the record whose line in a note is line, as storedOf
+// returns it: the SHA-256 of the line with its newline, which is what
+// "sha256sum" prints for that line of "git notes show".
+//
+// The id is not stored: it is the line by another name. The records of a
+// commit are a set of lines, so what is one record to Add and to Fetch has
+// one id, and that is the same in every repository. A program that reads
+// JSON gives it back as it is, which it does not do with the record: jq
+// writes 3e-4, and a string with an escape, in another way.
+func idOf(line string) string {
+	sum := sha256.Sum256([]byte(line + "\n"))
+	return hex.EncodeToString(sum[:])
+}
+
+// ID returns the id of the record that text is, with the schema at
+// schemaPath: the one that List prints for it, and that Remove takes.
+func ID(schemaPath, text string) (string, error) {
+	if err := CheckSchemaPath(schemaPath); err != nil {
+		return "", fmt.Errorf("the schema %w", err)
+	}
+	record, err := Check(text)
+	if err != nil {
+		return "", err
+	}
+	line, err := storedOf(schemaPath, record)
+	if err != nil {
+		return "", err
+	}
+	return idOf(line), nil
+}
+
+// CheckID reports why id is not written as the id of a record is.
+func CheckID(id string) error {
+	if len(id) != idLength || strings.Trim(id, "0123456789abcdef") != "" {
+		return fmt.Errorf("the id of a record has %d digits of 0-9 and a-f, as \"git strand record list\" prints it", idLength)
+	}
+	return nil
 }
 
 // parseLine returns the record that text, a line of a note, has, as Check
@@ -736,15 +780,16 @@ func joined(texts []string) string {
 // listed is a line of what List prints.
 type listed struct {
 	Commit string         `json:"commit"`
+	ID     string         `json:"id"`
 	Refs   []string       `json:"refs"`
 	Schema string         `json:"schema"`
 	Record jsontext.Value `json:"record"`
 }
 
-// lineOf returns the line that List prints for a record of commit, which
-// refs are, without its newline.
-func lineOf(commit string, refs []string, schemaPath, record string) ([]byte, error) {
-	line, err := json.Marshal(listed{Commit: commit, Refs: refs, Schema: schemaPath, Record: jsontext.Value(record)}, jsontext.PreserveRawStrings(true))
+// lineOf returns the line that List prints for the record with id of commit,
+// which refs are, without its newline.
+func lineOf(commit, id string, refs []string, schemaPath, record string) ([]byte, error) {
+	line, err := json.Marshal(listed{Commit: commit, ID: id, Refs: refs, Schema: schemaPath, Record: jsontext.Value(record)}, jsontext.PreserveRawStrings(true))
 	return escaped(line), err
 }
 
@@ -834,13 +879,20 @@ func (e *InvalidError) Error() string {
 }
 
 // List writes every record to out as a line of JSON: an object with the
-// commit that the record is on, the refs that are this commit, as refsOf
-// has them, the path of the schema of the record, and the record itself.
+// commit that the record is on, the id of the record, the refs that are this
+// commit, as refsOf has them, the path of the schema of the record, and the
+// record itself.
+//
+// A record that the note of a commit has on two lines, as one that "git
+// notes" has written in another way, is written once: the records of a commit
+// are a set, and Remove takes both lines out by the one id.
 //
 // "git notes" writes any text. A line that is none as Add writes them is
 // named in messages and left out, and List returns an InvalidError once all
 // records are written. So is a record that is not what its schema says, or
-// whose schema cannot be read, as the file of its commit is no schema.
+// whose schema cannot be read, as the file of its commit is no schema. Each
+// is named with the id that Remove takes for it: that of the record, or that
+// of the line as it is.
 //
 // The records of a commit that the repository does not have are left out as
 // well, as their schemas are gone with it, and messages say how many. That
@@ -856,10 +908,13 @@ func List(ctx context.Context, g git.Git, out, messages io.Writer) error {
 		return err
 	}
 	files, err := treeAt(ctx, g, tip)
-	if err != nil || len(files.notes) == 0 {
+	if err != nil {
 		return err
 	}
 	notes := files.notes
+	if len(notes) == 0 {
+		return nil
+	}
 	refs, err := refsOf(ctx, g)
 	if err != nil {
 		return err
@@ -893,7 +948,11 @@ func List(ctx context.Context, g git.Git, out, messages io.Writer) error {
 		number     int
 		record     string
 		schemaPath string
-		err        error
+		// id is the id of the record, and for a line that is no record that
+		// of the line as it is: what Remove takes for it.
+		id       string
+		isRecord bool
+		err      error
 		// tooLarge is the size of the note if it is not read. There is no
 		// line then.
 		tooLarge int
@@ -923,7 +982,16 @@ func List(ctx context.Context, g git.Git, out, messages io.Writer) error {
 				continue
 			}
 			record, schemaPath, err := parseLine(text)
-			lines = append(lines, line{commit: commit, number: number, record: record, schemaPath: schemaPath, err: err})
+			id, isRecord := idOf(text), false
+			if err == nil {
+				// As Add would store it, which a line of "git notes" need
+				// not be: Remove finds the record by this id.
+				var stored string
+				if stored, err = storedOf(schemaPath, record); err == nil {
+					id, isRecord = idOf(stored), true
+				}
+			}
+			lines = append(lines, line{commit: commit, number: number, record: record, schemaPath: schemaPath, id: id, isRecord: isRecord, err: err})
 			if at := (source{commit: commit, path: schemaPath}); err == nil && !seen[at] {
 				seen[at] = true
 				sources = append(sources, at)
@@ -940,6 +1008,8 @@ func List(ctx context.Context, g git.Git, out, messages io.Writer) error {
 	// that still run. One is not enough to tell: a record can be the one
 	// that takes long, with a schema that is quick for all others.
 	givenUp := map[*jsonschema.Schema]int{}
+	// The records that are written, by commit and id.
+	written := make(map[[2]string]bool, len(lines))
 	for _, l := range lines {
 		if l.tooLarge > 0 {
 			large++
@@ -969,12 +1039,24 @@ func List(ctx context.Context, g git.Git, out, messages io.Writer) error {
 		}
 		if l.err != nil {
 			invalid++
-			if _, err := fmt.Fprintf(messages, "%s: line %d of the note of %s: %v\n", Ref, l.number, l.commit, l.err); err != nil {
+			// With the id that takes it out. To have the user work it out
+			// goes wrong for the last line of a note without a newline at
+			// its end, and for a line that is counted wrongly.
+			what := "line"
+			if l.isRecord {
+				what = "record"
+			}
+			at := fmt.Sprintf("line %d of the note of %s (%s %s)", l.number, l.commit, what, l.id)
+			if _, err := fmt.Fprintf(messages, "%s: %s: %v\n", Ref, at, l.err); err != nil {
 				return err
 			}
 			continue
 		}
-		entry, err := lineOf(l.commit, refs[l.commit], l.schemaPath, l.record)
+		if written[[2]string{l.commit, l.id}] {
+			continue
+		}
+		written[[2]string{l.commit, l.id}] = true
+		entry, err := lineOf(l.commit, l.id, refs[l.commit], l.schemaPath, l.record)
 		if err != nil {
 			return err
 		}

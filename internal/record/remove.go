@@ -9,28 +9,30 @@ import (
 	"github.com/kencyke/git-strand/internal/git"
 )
 
-// Remove takes the record that text is, with the schema at schemaPath, out of
-// the records of the commit that commitish names. It is what undoes an Add
-// with the same arguments.
+// Remove takes the record with id, as List prints it and ID returns it, out
+// of the records of the commit that commitish names.
+//
+// A line of the note goes by its own id as well: the SHA-256 of the line as
+// it is, which "sha256sum" prints for it. For a line that Add has written,
+// that is the id of the record. For one that "git notes" has written in
+// another way, and for one that is no record, it is the id that there is
+// where List does not print the record, as for a commit that is gone. An
+// empty line is no line in this.
 //
 // Every other record of the commit stays, whoever has added it: a commit can
 // be that of several people, as a snapshot of a working tree without changes
 // is HEAD itself. It is an error if the commit has no such record, and
 // nothing is written then.
 //
-// The record is compared as List prints it, so the whitespace between its
-// parts makes no difference. It is not checked against the schema: a record
-// that is not what its schema says can be taken out as well.
+// The record is not checked against its schema: one that is not what its
+// schema says can be taken out as well, and List names it with its id. Where
+// "git notes" has written the same record on two lines, both go.
 //
 // If the repository does not have the commit any more, its full id names it.
 //
 // As with Add, no record that is added at the same moment is lost.
-func Remove(ctx context.Context, g git.Git, commitish, schemaPath, text string) error {
-	if err := CheckSchemaPath(schemaPath); err != nil {
-		return fmt.Errorf("the schema %w", err)
-	}
-	record, err := Check(text)
-	if err != nil {
+func Remove(ctx context.Context, g git.Git, commitish, id string) error {
+	if err := CheckID(id); err != nil {
 		return err
 	}
 	commit, err := commitOf(ctx, g.WithoutLazyFetch(), commitish)
@@ -52,14 +54,16 @@ func Remove(ctx context.Context, g git.Git, commitish, schemaPath, text string) 
 		var left []string
 		found := false
 		for line := range strings.SplitSeq(content, "\n") {
-			if has, path, err := parseLine(line); err == nil && has == record && path == schemaPath {
+			// An empty line is none to List, and there is one where there
+			// is no note: its id takes nothing out.
+			if strings.TrimSpace(line) != "" && has(line, id) {
 				found = true
 				continue
 			}
 			left = append(left, line)
 		}
 		if !found {
-			return fmt.Errorf("commit %s has no such record with the schema %s", commit, git.Printable(schemaPath))
+			return fmt.Errorf("commit %s has no record %s", commit, id)
 		}
 		lines := strings.Join(left, "\n")
 		if strings.TrimSpace(lines) == "" {
@@ -71,6 +75,20 @@ func Remove(ctx context.Context, g git.Git, commitish, schemaPath, text string) 
 		}
 		return c.make(ctx, g)
 	})
+}
+
+// has reports whether line, a line of a note, is the record with id, or has
+// id as it is written.
+func has(line, id string) bool {
+	if idOf(line) == id {
+		return true
+	}
+	record, schemaPath, err := parseLine(line)
+	if err != nil {
+		return false
+	}
+	stored, err := storedOf(schemaPath, record)
+	return err == nil && idOf(stored) == id
 }
 
 // isFullID reports whether name is written as the full id of an object, of

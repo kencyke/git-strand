@@ -88,7 +88,7 @@ git strand completion bash   # or zsh, fish; `git strand completion -h` says whe
 | `git strand snapshot fetch <remote> <ref>...` | gets the snapshots of a remote, and leaves those here alone |
 | `git strand record add --schema <path> <commit-ish> <json>` | adds a record to the records of a commit |
 | `git strand record list` | prints the records of all commits as JSON Lines |
-| `git strand record remove --schema <path> <commit-ish> <json>` | takes a record out of the records of a commit |
+| `git strand record remove <commit-ish> <id>` | takes a record out of the records of a commit, by its id |
 | `git strand record push <remote>` | publishes the records to a remote, together with those that it has |
 | `git strand record fetch <remote>` | gets the records of a remote, together with those that are here |
 | `git strand completion bash\|zsh\|fish` | prints a shell completion script |

@@ -26,6 +26,7 @@ exec git strand record push origin
 # which had the records from before: a hook of the remote stands in for that
 # session. The remote rejects the first push, and the command goes on by itself.
 exec git strand record add --schema any.json main '{"seed":2}'
+cp stdout $WORK/two.id
 exec git rev-parse refs/notes/strand/records
 cp stdout $WORK/before
 cp $WORK/pre-receive $WORK/remote.git/hooks/pre-receive
@@ -53,7 +54,7 @@ stdout -count=1 'refs'
 
 # A record is taken out for everybody, also where another was added to the
 # same commit since.
-exec git strand record remove --schema any.json main '{ "seed": 2 }'
+exec sh -c 'git strand record remove main "$(cat "$WORK/two.id")"'
 exec git strand record push origin
 cd $WORK/other
 exec git strand record add --schema any.json main '{"seed":6}'

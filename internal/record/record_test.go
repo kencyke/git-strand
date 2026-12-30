@@ -2,6 +2,8 @@ package record_test
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"slices"
@@ -57,7 +59,14 @@ func printed(repo gittest.Repo, commit, line string) string {
 	if names := repo.Git("for-each-ref", "--format=%(refname)", "--points-at="+commit); names != "" {
 		refs = `["` + strings.ReplaceAll(names, "\n", `","`) + `"]`
 	}
-	return fmt.Sprintf("{\"commit\":\"%s\",\"refs\":%s,%s\n", commit, refs, strings.TrimPrefix(line, "{"))
+	return fmt.Sprintf("{\"commit\":\"%s\",\"id\":\"%s\",\"refs\":%s,%s\n", commit, idOf(line), refs, strings.TrimPrefix(line, "{"))
+}
+
+// idOf returns the id of the record that line, a line of a note, is: what
+// "sha256sum" prints for the line.
+func idOf(line string) string {
+	sum := sha256.Sum256([]byte(line + "\n"))
+	return hex.EncodeToString(sum[:])
 }
 
 // add adds a record to the records of a commit of repo, with the schema
@@ -608,7 +617,8 @@ func TestARecordIsNoDeeperThanListCanPrint(t *testing.T) {
 		t.Errorf("List printed %d lines, want the record that is 9999 deep and the one of the other commit", strings.Count(out, "\n"))
 	}
 	// The line is deeper than a JSON value is read.
-	if wantMessages := fmt.Sprintf("refs/notes/strand/records: line 3 of the note of %s: not one JSON value: exceeded max depth\n", first); messages != wantMessages {
+	tooDeep := strings.Split(repo.Git("notes", "--ref=strand/records", "show", first), "\n")[2]
+	if wantMessages := fmt.Sprintf("refs/notes/strand/records: line 3 of the note of %s (line %s): not one JSON value: exceeded max depth\n", first, idOf(tooDeep)); messages != wantMessages {
 		t.Errorf("List told the user\n%swant\n%s", messages, wantMessages)
 	}
 }
@@ -853,9 +863,9 @@ func TestListNamesTheRefsOfACommit(t *testing.T) {
 		t.Fatal(err)
 	}
 	lines := []string{
-		fmt.Sprintf(`{"commit":"%s","refs":["refs/remotes/origin/exp","refs/strand/snapshots/exp-a/1"],"schema":"any.json","record":{"metrics":{"loss":0.1}}}`, tried),
-		fmt.Sprintf(`{"commit":"%s","refs":["refs/heads/main","refs/strand/snapshots/base","refs/strand/snapshots/start","refs/tags/v1"],"schema":"any.json","record":{"metrics":{"loss":0.3}}}`, base),
-		fmt.Sprintf(`{"commit":"%s","refs":[],"schema":"any.json","record":{"metrics":{"loss":0.2}}}`, last),
+		fmt.Sprintf(`{"commit":"%s","id":"%s","refs":["refs/remotes/origin/exp","refs/strand/snapshots/exp-a/1"],"schema":"any.json","record":{"metrics":{"loss":0.1}}}`, tried, idOf(kept(`"metrics":{"loss":0.1}`))),
+		fmt.Sprintf(`{"commit":"%s","id":"%s","refs":["refs/heads/main","refs/strand/snapshots/base","refs/strand/snapshots/start","refs/tags/v1"],"schema":"any.json","record":{"metrics":{"loss":0.3}}}`, base, idOf(kept(`"metrics":{"loss":0.3}`))),
+		fmt.Sprintf(`{"commit":"%s","id":"%s","refs":[],"schema":"any.json","record":{"metrics":{"loss":0.2}}}`, last, idOf(kept(`"metrics":{"loss":0.2}`))),
 	}
 	// By the id of the commit, as git has the notes.
 	slices.Sort(lines)
@@ -873,7 +883,7 @@ func TestListNamesTheSnapshotsOfEverybodyByTheirRefs(t *testing.T) {
 	repo.Git("update-ref", "refs/bob/exp/1", base)
 	add(t, repo, base, rec(`"seed":1`))
 
-	want := fmt.Sprintf("{\"commit\":\"%s\",\"refs\":[\"refs/bob/exp/1\",\"refs/heads/main\",\"refs/strand/snapshots/alice/exp/1\"],\"schema\":\"any.json\",\"record\":{\"seed\":1}}\n", base)
+	want := fmt.Sprintf("{\"commit\":\"%s\",\"id\":\"%s\",\"refs\":[\"refs/bob/exp/1\",\"refs/heads/main\",\"refs/strand/snapshots/alice/exp/1\"],\"schema\":\"any.json\",\"record\":{\"seed\":1}}\n", base, idOf(kept(`"seed":1`)))
 	if out, messages, err := list(t, repo); out != want || messages != "" || err != nil {
 		t.Errorf("List printed\n%sand told the user %q, with error %v; want\n%s", out, messages, err, want)
 	}
@@ -894,7 +904,7 @@ func TestListLeavesOutTheRefsWithOtherNamesThanSnapshotsHave(t *testing.T) {
 	add(t, repo, base, rec(`"seed":1`))
 
 	out, messages, err := list(t, repo)
-	want := fmt.Sprintf("{\"commit\":\"%s\",\"refs\":[\"refs/heads/main\",\"refs/strand/snapshots/exp-a/1\"],\"schema\":\"any.json\",\"record\":{\"seed\":1}}\n", base)
+	want := fmt.Sprintf("{\"commit\":\"%s\",\"id\":\"%s\",\"refs\":[\"refs/heads/main\",\"refs/strand/snapshots/exp-a/1\"],\"schema\":\"any.json\",\"record\":{\"seed\":1}}\n", base, idOf(kept(`"seed":1`)))
 	if out != want || messages != "" || err != nil {
 		t.Errorf("List printed\n%sand told the user %q, with error %v; want\n%s", out, messages, err, want)
 	}
@@ -947,6 +957,26 @@ func TestListPrintsNothingWithoutRecords(t *testing.T) {
 	}
 }
 
+// "git notes" writes a record that the commit has once more, in another way.
+// The records of a commit are a set: it is printed once, and goes at once.
+func TestARecordOnTwoLinesIsOne(t *testing.T) {
+	repo := recorded(t)
+	commit := repo.Commit("first")
+	add(t, repo, commit, rec(`"n":1`))
+	add(t, repo, commit, rec(`"n":2`))
+	repo.Git("notes", "--ref=strand/records", "append", "-m", `{"schema": "any.json", "record": {"n":1}}`, "-m", `{"record":{"n":1},"schema":"any.json"}`, commit)
+
+	want := printed(repo, commit, kept(`"n":1`)) + printed(repo, commit, kept(`"n":2`))
+	if out, messages, err := list(t, repo); out != want || messages != "" || err != nil {
+		t.Errorf("List printed\n%sand %q, with error %v; want\n%s", out, messages, err, want)
+	}
+	remove(t, repo, commit, rec(`"n":1`))
+	// The empty lines that "git notes append" has put in stay.
+	if got := strings.TrimSpace(repo.Git("notes", "--ref=strand/records", "show", commit)); got != kept(`"n":2`) {
+		t.Errorf("the note is %q", got)
+	}
+}
+
 func TestListNamesTheLinesThatAreNoRecords(t *testing.T) {
 	repo := recorded(t)
 	commit := repo.Commit("first")
@@ -971,7 +1001,8 @@ func TestListNamesTheLinesThatAreNoRecords(t *testing.T) {
 	var wantMessages strings.Builder
 	for i, l := range lines {
 		arguments = append(arguments, "-m", l.text)
-		fmt.Fprintf(&wantMessages, "refs/notes/strand/records: line %d of the note of %s: %s\n", 3+2*i, commit, l.why)
+		// With the id of the line as it is, which takes it out.
+		fmt.Fprintf(&wantMessages, "refs/notes/strand/records: line %d of the note of %s (line %s): %s\n", 3+2*i, commit, idOf(l.text), l.why)
 	}
 	// The names in the other order are a line as well.
 	arguments = append(arguments, "-m", `{"record":{"metrics":{"loss":0.15}},"schema":"any.json"}`)

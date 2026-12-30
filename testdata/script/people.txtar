@@ -150,7 +150,7 @@ cp $WORK/alice.txt rate.txt
 exec git strand snapshot create refs/origin/main
 exec git strand record add --schema any.json origin/main '{"by":"carol","rate":0.3}'
 stderr -count=1 'origin/main'
-! stdout .
+stdout -count=1 '^.'
 exec git strand record list
 stdout '"refs":\["refs/origin/main"\],"schema":"any\.json","record":\{"by":"carol","rate":0\.3\}\}$'
 exec git strand record add --schema any.json refs/remotes/origin/main '{"by":"carol","rate":0}'
@@ -164,11 +164,12 @@ cd $WORK/gina
 exec git strand snapshot create refs/strand/snapshots/gina/exp/0
 stderr 'which is HEAD\.$'
 exec git strand record add --schema any.json refs/strand/snapshots/gina/exp/0 '{"by":"gina","rate":0}'
+cp stdout $WORK/gina.id
 exec git -C $WORK/alice strand record add --schema any.json main '{"by":"alice","rate":0}'
 exec git -C $WORK/alice strand record push origin
 exec git strand record push origin
 ! stderr .
-exec git strand record remove --schema any.json refs/strand/snapshots/gina/exp/0 '{"by":"gina","rate":0}'
+exec sh -c 'git strand record remove refs/strand/snapshots/gina/exp/0 "$(cat "$WORK/gina.id")"'
 exec git strand record push origin
 exec git -C $WORK/alice strand record fetch origin
 exec git -C $WORK/alice notes --ref=strand/records show main
@@ -296,6 +297,6 @@ refs/strand/snapshots/alice/exp/1
 refs/strand/snapshots/bob/exp/1
 refs/strand/snapshots/carol/exp/1
 -- want.txt --
-{"commit":"ID","refs":["refs/strand/snapshots/alice/exp/1"],"schema":"any.json","record":{"by":"alice","rate":0.3}}
-{"commit":"ID","refs":["refs/strand/snapshots/bob/exp/1"],"schema":"any.json","record":{"by":"bob","rate":0.2}}
-{"commit":"ID","refs":["refs/strand/snapshots/carol/exp/1"],"schema":"any.json","record":{"by":"carol","rate":0.4}}
+{"commit":"ID","id":"44b9449700390feb56eaa6456a5526870b6a372f7295c693cd61de7343913159","refs":["refs/strand/snapshots/carol/exp/1"],"schema":"any.json","record":{"by":"carol","rate":0.4}}
+{"commit":"ID","id":"9951519e1ccca1f77a5971e7caea7caffc4b928cc7a0ff9b27eb90058510945e","refs":["refs/strand/snapshots/alice/exp/1"],"schema":"any.json","record":{"by":"alice","rate":0.3}}
+{"commit":"ID","id":"b6a15ff67bef9e18e9be148b16a204818e594c577c161a004d3ca0303b6a37a9","refs":["refs/strand/snapshots/bob/exp/1"],"schema":"any.json","record":{"by":"bob","rate":0.2}}

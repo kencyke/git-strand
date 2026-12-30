@@ -590,11 +590,12 @@ func TestListLeavesOutTheRecordsThatAreNotWhatTheirSchemaSays(t *testing.T) {
 	if out != wantOut {
 		t.Errorf("List printed\n%swant\n%s", out, wantOut)
 	}
-	at := "refs/notes/strand/records: line %d of the note of " + commit + ": "
-	wantMessages := fmt.Sprintf(at+"does not match s.yaml: at '': missing property 'loss'\n", 3) +
-		fmt.Sprintf(at+"schema 'gone.json': the commit has no such file\n", 5) +
-		fmt.Sprintf(at+"schema 'bad.json': it has no \"$schema\", which has to name the draft: \"https://json-schema.org/draft/2020-12/schema\", or that of draft 2019-09, 7, 6 or 4\n", 7) +
-		fmt.Sprintf(at+"\"schema\" has to be the path of a file in the commit, as \"schemas/train.schema.json\", and has the part '.'\n", 9)
+	// A line that is read as a record has an id, which takes it out.
+	at := "refs/notes/strand/records: line %d of the note of " + commit
+	wantMessages := fmt.Sprintf(at+" (record %s): does not match s.yaml: at '': missing property 'loss'\n", 3, idOf(stored("s.yaml", rec(`"accuracy":1`)))) +
+		fmt.Sprintf(at+" (record %s): schema 'gone.json': the commit has no such file\n", 5, idOf(stored("gone.json", rec("")))) +
+		fmt.Sprintf(at+" (record %s): schema 'bad.json': it has no \"$schema\", which has to name the draft: \"https://json-schema.org/draft/2020-12/schema\", or that of draft 2019-09, 7, 6 or 4\n", 7, idOf(stored("bad.json", rec("")))) +
+		fmt.Sprintf(at+" (line %s): \"schema\" has to be the path of a file in the commit, as \"schemas/train.schema.json\", and has the part '.'\n", 9, idOf(stored("./s.yaml", rec(`"loss":1`))))
 	if messages != wantMessages {
 		t.Errorf("List told the user\n%swant\n%s", messages, wantMessages)
 	}
@@ -651,7 +652,7 @@ func TestListGoesOnOnceGitHasPrunedTheCommitOfARecord(t *testing.T) {
 	if want := printed(repo, commit, stored("s.yaml", rec(`"seed":1`))); out != want {
 		t.Errorf("List printed\n%swant\n%s", out, want)
 	}
-	want := "refs/notes/strand/records: line 3 of the note of " + tried + ": not one JSON value: invalid character 'l' at start of value\n" +
+	want := "refs/notes/strand/records: line 3 of the note of " + tried + " (line " + idOf("loss 0.12") + "): not one JSON value: invalid character 'l' at start of value\n" +
 		"refs/notes/strand/records: 1 record is left out, as its commit is not in this repository\n"
 	if messages != want {
 		t.Errorf("List told the user\n%swant\n%s", messages, want)
@@ -683,7 +684,7 @@ func TestListNamesARecordThatIsOnNoCommit(t *testing.T) {
 			if out != "" {
 				t.Errorf("List printed\n%swant nothing", out)
 			}
-			if want := "refs/notes/strand/records: line 1 of the note of " + object + ": schema 's.yaml': the note is on a " + kind + ", and a schema is a file of a commit\n"; messages != want {
+			if want := "refs/notes/strand/records: line 1 of the note of " + object + " (record " + idOf(stored("s.yaml", rec(`"seed":1`))) + "): schema 's.yaml': the note is on a " + kind + ", and a schema is a file of a commit\n"; messages != want {
 				t.Errorf("List told the user\n%swant\n%s", messages, want)
 			}
 		})
@@ -760,16 +761,21 @@ func TestAddAndListGiveUpACheckThatDoesNotEnd(t *testing.T) {
 	if want := printed(repo, commit, stored("any.json", rec(`"n":1`))); out != want {
 		t.Errorf("List printed %q, want %q", out, want)
 	}
-	want := record.Ref + ": line 3 of the note of " + commit + ": " + gaveUp + "\n" +
-		record.Ref + ": line 5 of the note of " + commit + ": " + gaveUp + "\n" +
-		record.Ref + ": line 7 of the note of " + commit + ": schema 's.json': the checks of 2 records with it have not ended, and this one is not checked\n"
+	// Each with its id, as that is what takes it out.
+	ids := make([]string, 3)
+	for i := range ids {
+		ids[i] = idOf(stored("s.json", rec(fmt.Sprintf(`"n":%d`, i+2))))
+	}
+	want := record.Ref + ": line 3 of the note of " + commit + " (record " + ids[0] + "): " + gaveUp + "\n" +
+		record.Ref + ": line 5 of the note of " + commit + " (record " + ids[1] + "): " + gaveUp + "\n" +
+		record.Ref + ": line 7 of the note of " + commit + " (record " + ids[2] + "): schema 's.json': the checks of 2 records with it have not ended, and this one is not checked\n"
 	if messages != want {
 		t.Errorf("List told the user\n%swant\n%s", messages, want)
 	}
 	// What is in the way goes without its check.
-	for _, text := range []string{rec(`"n":2`), rec(`"n":3`), rec(`"n":4`)} {
-		if err := record.Remove(t.Context(), gitIn(repo.Dir), commit, "s.json", text); err != nil {
-			t.Errorf("Remove(%s): %v", text, err)
+	for _, id := range ids {
+		if err := record.Remove(t.Context(), gitIn(repo.Dir), commit, id); err != nil {
+			t.Errorf("Remove(%s): %v", id, err)
 		}
 	}
 	if _, messages, err := list(t, repo); err != nil || messages != "" {
