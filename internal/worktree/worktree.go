@@ -19,6 +19,7 @@ import (
 	"strings"
 
 	"github.com/kencyke/git-strand/internal/git"
+	"github.com/kencyke/git-strand/internal/proc"
 )
 
 const (
@@ -183,6 +184,8 @@ func Add(ctx context.Context, g git.Git, o AddOptions, messages io.Writer) (stri
 // Path returns the path of the worktree called name, as git lists it. It
 // returns none where there is no worktree to open at that path: the directory
 // is gone, or git finds no worktree in it. git still lists such a worktree.
+// Nor does it return one where it cannot look whether a directory is there,
+// as below a directory that became a file: that is the error then.
 func Path(ctx context.Context, g git.Git, name string) (string, error) {
 	if err := CheckName(name); err != nil {
 		return "", err
@@ -211,6 +214,10 @@ func Path(ctx context.Context, g git.Git, name string) (string, error) {
 		// The directory is there, with whatever is in it, and is no
 		// worktree: a git command in it is one in the worktree above.
 		return "", fmt.Errorf("git lists the worktree '%s' at %s, and finds none there: %s", name, git.Printable(target.path), git.Printable(target.why))
+	case err != nil:
+		// Not known to be gone, and not known to be there. The error of the
+		// system has the path as it is, so only what went wrong is taken.
+		return "", fmt.Errorf("git lists the worktree '%s' at %s, which cannot be looked at: %w", name, git.Printable(target.path), proc.WithoutPath(err))
 	}
 	return target.path, nil
 }

@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/kencyke/git-strand/internal/git"
@@ -1724,6 +1725,38 @@ func TestPathOfAWorktreeThatIsNotThere(t *testing.T) {
 		if err == nil || path != "" || !strings.HasPrefix(err.Error(), want) || strings.Contains(err.Error(), "remove") {
 			t.Errorf("Path(%s) = %q, %v; want %q", name, path, err, want)
 		}
+	}
+}
+
+// Where nothing tells whether the directory is there, it is not said to be
+// there, nor to be gone: a directory above it became a file, and git keeps the
+// worktree on the list as it is locked.
+func TestPathOfAWorktreeThatCannotBeLookedAt(t *testing.T) {
+	repo := gittest.NewRepo(t)
+	repo.Commit("first")
+	outside, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(outside, "worktrees")
+	repo.Git("config", "strand.worktreeDir", dir)
+	added, _ := add(t, repo.Dir, worktree.AddOptions{Name: "topic", Lock: true})
+	if err := os.Rename(dir, dir+".moved"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(dir, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	path, err := worktree.Path(t.Context(), gitIn(repo.Dir), "topic")
+
+	want := "git lists the worktree 'topic' at " + added + ", which cannot be looked at: stat: "
+	if err == nil || path != "" || !strings.HasPrefix(err.Error(), want) || !errors.Is(err, syscall.ENOTDIR) {
+		t.Errorf("Path = %q, %v; want no path and %q with what the system says", path, err, want)
+	}
+	// The error of the system would name it once more, as it is.
+	if err != nil && strings.Count(err.Error(), added) != 1 {
+		t.Errorf("error = %v, want the path in it once", err)
 	}
 }
 

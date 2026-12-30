@@ -103,7 +103,7 @@ dir=$(git strand worktree path fix\-login 2>/dev/null || git strand worktree add
 .fi
 .RE
 .PP
-git also lists a worktree whose directory is gone, until "git worktree prune" or "git strand worktree remove". The command fails for such a worktree as well, and for one where git finds no worktree in the directory: there is nothing to open, and it says so. "git strand worktree add" then fails too: with what git says of a worktree that it lists where the directory is gone, and as for any path that exists where it is there.
+git also lists a worktree whose directory is gone, until "git worktree prune" or "git strand worktree remove". The command fails for such a worktree as well, and for one where git finds no worktree in the directory: there is nothing to open, and it says so. It fails as well where it cannot look whether the directory is there, as below a directory that became a file, with what the system says of that. "git strand worktree add" then fails too: with what git says of a worktree that it lists where the directory is gone, and as for any path that exists where it is there.
 .SS "worktree remove <name>"
 Remove a worktree unless work would be lost with it.
 .PP
