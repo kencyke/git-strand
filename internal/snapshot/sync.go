@@ -343,7 +343,13 @@ func missingOf(remote string, there, here map[string]string) (missing []string, 
 			continue
 		}
 		if others := below[ref]; len(others) > 0 {
-			keepOut(ref, strings.Join(others, ", ")+" is below it here", others...)
+			// These need not be snapshots: a ref here has whatever name
+			// git takes.
+			names := make([]string, len(others))
+			for i, other := range others {
+				names[i] = git.Printable(other)
+			}
+			keepOut(ref, strings.Join(names, ", ")+" is below it here", others...)
 			continue
 		}
 		blocked := false

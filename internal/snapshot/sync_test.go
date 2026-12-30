@@ -223,6 +223,31 @@ func TestFetchGetsAllButWhatHasNoPlace(t *testing.T) {
 	bob.Git("rev-parse", "--verify", "refs/strand/snapshots/c/1", "--")
 }
 
+// git takes more in the name of a ref than a terminal shows as it is: one
+// that turns the text around, or that begins a code. A ref here can be from
+// anywhere, as from a "git fetch" with a refspec.
+func TestFetchNamesWhatIsInThePlaceWithoutItsCodes(t *testing.T) {
+	remote, _, bob := twoClones(t)
+	head := remote.Git("rev-parse", "main")
+	remote.Git("update-ref", "refs/strand/snapshots/a", head)
+	for _, name := range []string{"x\u202ey", "z\u009b2J"} {
+		bob.Git("update-ref", "refs/strand/snapshots/a/"+name, head)
+	}
+	_, err := fetch(t, bob, all)
+	left, ok := errors.AsType[*snapshot.NotFetchedError](err)
+	if !ok {
+		t.Fatalf("Fetch = %v, want a snapshot that is left out", err)
+	}
+	const want = `refs/strand/snapshots/a: "refs/strand/snapshots/a/x\u202ey", "refs/strand/snapshots/a/z\u009b2J" is below it here`
+	if len(left.Reasons) != 1 || left.Reasons[0] != want {
+		t.Errorf("the reasons are %q, want %q", left.Reasons, want)
+	}
+	// The refs themselves are as git has them, for whoever removes them.
+	if len(left.InPlace) != 2 || left.InPlace[0] != "refs/strand/snapshots/a/x\u202ey" {
+		t.Errorf("in the place are %q", left.InPlace)
+	}
+}
+
 // A commit of a submodule that nobody else has is missing where the submodule
 // is checked out, and keeps nobody from the snapshots: also not from that one.
 func TestFetchLeavesTheSubmodulesAlone(t *testing.T) {
